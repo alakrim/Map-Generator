@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>ATLAS — Living 3D Text-to-Map Cartography Engine</title>
-  <meta name="description" content="Turn text into living 3D maps combining Skyrim topographic relief and real-time drifting clouds with Age of Civilizations borders, diplomacy, multiple artistic styles, and AllSim integration." />
+  <meta name="description" content="Turn explicit instructions into ultra-crisp 3D maps combining Skyrim topographic relief and drifting clouds with Age of Civilizations borders, Chinese Cultivation Scrolls (Qinglü Shanshui), and AllSim integration." />
   <link rel="stylesheet" href="./styles/fonts.css" />
   <link rel="stylesheet" href="./styles/studio.css" />
 </head>
-<body data-ui-theme="dark">
+<body data-ui-theme="parchment">
   <!-- Full-bleed live WebGL2 + 2D Cartographic Viewport -->
   <main id="map-viewport" aria-label="Interactive 3D Map Viewport"></main>
 
@@ -47,46 +47,88 @@
   <!-- Left Collapsible Cartographer's Drawer -->
   <aside id="studio-drawer" class="studio-drawer" aria-label="Cartographer Controls">
     <div class="drawer-tabs" role="tablist">
-      <button class="drawer-tab active" data-tab="forge" role="tab" aria-selected="true">Text Forge</button>
+      <button class="drawer-tab active" data-tab="forge" role="tab" aria-selected="true">Map Spec</button>
       <button class="drawer-tab" data-tab="atmosphere" role="tab" aria-selected="false">Styles & Sky</button>
       <button class="drawer-tab" data-tab="atlas" role="tab" aria-selected="false">Atlas Index</button>
     </div>
 
-    <!-- TAB 1: TEXT TO MAP FORGE -->
+    <!-- TAB 1: STRICT SPECIFICATION & TEXT FORGE -->
     <section id="tab-forge" class="drawer-pane active">
-      <div class="field-block">
-        <div class="field-header">
-          <label for="prompt-input">Describe Your World</label>
-          <span class="field-hint">Ctrl+Enter to forge</span>
-        </div>
-        <textarea id="prompt-input" rows="7" spellcheck="false" placeholder="Describe continents, seas, mountain ranges, kingdoms, wars, alliances, capitals, ports, and trade roads…"></textarea>
+      <div class="charter-banner">
+        <strong>Zero-Invention Spec Engine</strong> — Draws strictly what you specify. Missing mandatory parameters are always asked, never guessed.
       </div>
 
+      <div class="field-block">
+        <div class="field-header">
+          <label for="prompt-input">Map Instructions</label>
+          <button id="btn-clear-spec" class="link-btn" type="button" title="Start a blank map specification">New Blank</button>
+        </div>
+        <textarea id="prompt-input" rows="5" spellcheck="false" placeholder="Describe landform, climate, artistic style, and optional explicit territories, settlements, or routes. ATLAS never fabricates factions or alliances."></textarea>
+      </div>
+
+      <!-- Mandatory Map Specification Controls -->
+      <div class="spec-grid">
+        <div class="spec-field" data-field="landform">
+          <label for="spec-landform">Landform <span class="req-star">*</span> <span id="hint-landform" class="spec-hint"></span></label>
+          <select id="spec-landform"></select>
+        </div>
+        <div class="spec-field" data-field="climateId">
+          <label for="spec-climate">Climate <span class="req-star">*</span> <span id="hint-climate" class="spec-hint"></span></label>
+          <select id="spec-climate"></select>
+        </div>
+        <div class="spec-field" data-field="style">
+          <label for="spec-style">Map Style <span class="req-star">*</span> <span id="hint-style" class="spec-hint"></span></label>
+          <select id="spec-style"></select>
+        </div>
+        <div class="spec-field" data-field="scope">
+          <label for="spec-scope">Scope <span class="req-star">*</span> <span id="hint-scope" class="spec-hint"></span></label>
+          <select id="spec-scope"></select>
+        </div>
+      </div>
+
+      <!-- Missing Mandatory Parameters Prompt Panel (shown whenever required fields are missing!) -->
+      <div id="validation-panel" class="validation-panel" hidden role="alert"></div>
+
+      <!-- Explicit Territory Editor (Strictly User-Defined, Zero Invention) -->
+      <details id="territories-details" class="explicit-box">
+        <summary>Explicit Territories & Roads (<span id="explicit-count">0</span> added)</summary>
+        <div class="explicit-body">
+          <p class="small-copy">Only territories listed here or named in your instructions are drawn. Leave empty for pure physical terrain.</p>
+          <div class="territory-add-row">
+            <input id="input-realm-name" type="text" placeholder="Territory / Sect / Kingdom name" />
+            <select id="input-realm-dir" aria-label="Compass Position">
+              <option value="">Auto</option>
+              <option value="north">North</option>
+              <option value="south">South</option>
+              <option value="east">East</option>
+              <option value="west">West</option>
+              <option value="northwest">NW</option>
+              <option value="northeast">NE</option>
+              <option value="southwest">SW</option>
+              <option value="southeast">SE</option>
+              <option value="central">Center</option>
+            </select>
+            <button id="btn-add-realm" class="icon-btn" type="button" title="Add Explicit Territory">+</button>
+          </div>
+          <div id="explicit-realm-list" class="explicit-list"></div>
+          <label class="inline-check">
+            <input id="chk-connect-roads" type="checkbox" />
+            <span>Auto-connect named settlements with roads</span>
+          </label>
+        </div>
+      </details>
+
       <div class="forge-controls">
-        <button id="btn-forge" class="btn-primary">Forge World</button>
-        <button id="btn-variant" class="btn-secondary" title="Keep text, roll new geography seed">New Variant</button>
+        <button id="btn-forge" class="btn-primary">Forge Map</button>
+        <button id="btn-variant" class="btn-secondary" title="Keep spec, roll a new geography seed">New Seed</button>
       </div>
 
       <div class="seed-row">
         <label for="seed-input">Seed</label>
-        <input id="seed-input" type="text" placeholder="Auto from text" />
-        <label class="inline-check">
-          <input id="chk-autostyle" type="checkbox" checked />
-          <span>Auto style</span>
-        </label>
+        <input id="seed-input" type="text" placeholder="Auto from spec" />
       </div>
 
-      <details class="llm-architect">
-        <summary>Optional AI Architect (OpenRouter BYOK)</summary>
-        <div class="llm-body">
-          <p class="small-copy">100% of ATLAS runs offline locally. Optionally add an OpenRouter API key to let an LLM expand short ideas into richer lore blueprints.</p>
-          <input id="llm-key" type="password" placeholder="sk-or-v1-… (stored in session only)" autocomplete="off" />
-          <input id="llm-model" type="text" value="openai/gpt-4o-mini" placeholder="Model ID" />
-          <button id="btn-forge-llm" class="btn-secondary full-w">Forge with AI Architect</button>
-        </div>
-      </details>
-
-      <div class="section-heading">Curated Worlds & AllSim Demo</div>
+      <div class="section-heading">Complete Spec Examples & AllSim Demo</div>
       <div id="preset-list" class="preset-list"></div>
     </section>
 
@@ -95,25 +137,25 @@
       <div class="section-heading">Artistic Map Styles</div>
       <div id="style-gallery" class="style-gallery"></div>
 
-      <div class="section-heading">Time of Day & Sunlight</div>
+      <div class="section-heading">Time of Day & Cast Relief Shadows</div>
       <div class="time-presets">
         <button class="mini-pill" data-hour="6.8">Dawn</button>
         <button class="mini-pill" data-hour="12.5">Noon</button>
-        <button class="mini-pill" data-hour="17.4">Golden</button>
-        <button class="mini-pill" data-hour="19.2">Dusk</button>
+        <button class="mini-pill" data-hour="17.2">Golden</button>
+        <button class="mini-pill" data-hour="19.0">Dusk</button>
         <button class="mini-pill" data-hour="22.5">Night</button>
       </div>
       <div class="slider-row">
         <label for="slider-time">Sun Hour</label>
-        <input id="slider-time" type="range" min="0" max="24" step="0.1" value="15.2" />
-        <span id="val-time" class="mono-val">15:12</span>
+        <input id="slider-time" type="range" min="0" max="24" step="0.1" value="14.8" />
+        <span id="val-time" class="mono-val">14:48</span>
       </div>
 
-      <div class="section-heading">Skyrim Clouds & Weather</div>
+      <div class="section-heading">Drifting Clouds & Terrain Relief</div>
       <div class="slider-row">
         <label for="slider-clouds">Cloud Cover</label>
-        <input id="slider-clouds" type="range" min="0" max="1" step="0.02" value="0.56" />
-        <span id="val-clouds" class="mono-val">56%</span>
+        <input id="slider-clouds" type="range" min="0" max="1" step="0.02" value="0.50" />
+        <span id="val-clouds" class="mono-val">50%</span>
       </div>
       <div class="slider-row">
         <label for="slider-wind">Wind Speed</label>
@@ -128,9 +170,9 @@
       <div class="slider-row">
         <label for="select-weather">Weather</label>
         <select id="select-weather">
+          <option value="mist">Highland Mist</option>
           <option value="clouds">High Clouds</option>
           <option value="snow">Nordic Snowfall</option>
-          <option value="mist">Valley Mist</option>
           <option value="storm">Tempest Front</option>
           <option value="embers">Volcanic Embers</option>
           <option value="sandstorm">Desert Dust</option>
@@ -148,24 +190,24 @@
       </div>
     </section>
 
-    <!-- TAB 3: ATLAS INDEX (REALMS & PLACES SEARCH) -->
+    <!-- TAB 3: ATLAS INDEX (DECLARED TERRITORIES & PLACES) -->
     <section id="tab-atlas" class="drawer-pane">
       <div class="field-block">
-        <input id="atlas-search" type="search" placeholder="Filter realms, cities, fortresses…" aria-label="Filter realms and settlements" />
+        <input id="atlas-search" type="search" placeholder="Filter declared territories & places…" aria-label="Filter territories and settlements" />
       </div>
-      <div class="section-heading">Realms & Powers</div>
+      <div class="section-heading">Declared Territories</div>
       <div id="realm-index" class="index-list"></div>
-      <div class="section-heading">Settlements & Landmarks</div>
+      <div class="section-heading">Declared Places & Landmarks</div>
       <div id="settlement-index" class="index-list"></div>
     </section>
   </aside>
 
-  <!-- Right Context-Sensitive Dossier Card (Hidden until a Realm/Province/Settlement is selected) -->
+  <!-- Right Context-Sensitive Dossier Card (Hidden until a Territory/Region/Place is selected) -->
   <aside id="dossier-card" class="dossier-card" hidden aria-label="Selected Location Dossier">
     <div class="dossier-head">
       <div class="dossier-eyebrow">
         <span id="dossier-swatch" class="swatch-dot"></span>
-        <span id="dossier-kind">SETTLEMENT</span>
+        <span id="dossier-kind">PLACE</span>
       </div>
       <button id="btn-close-dossier" class="icon-btn small" aria-label="Close Dossier">✕</button>
     </div>
@@ -177,19 +219,27 @@
     <div id="dossier-extra"></div>
   </aside>
 
-  <!-- Bottom-Center Era Chronicle / Geopolitical Timeline Bar -->
-  <section class="chronicle-bar" aria-label="Era Chronicle History Simulator">
-    <div class="chronicle-controls">
-      <button id="btn-hist-play" class="icon-btn accent" title="Play / Pause Living Borders (Space)" aria-label="Play Era Chronicle">▶</button>
-      <button id="btn-hist-step" class="icon-btn" title="Advance +1 Year" aria-label="Step Forward One Year">⏭</button>
-      <button id="btn-hist-reset" class="icon-btn" title="Reset Borders to Year 0" aria-label="Reset History">↺</button>
-      <div class="year-readout">
-        <span class="year-label">YEAR</span>
-        <strong id="val-year">1142</strong>
+  <!-- Bottom-Center Live Atmosphere & Lighting Strip -->
+  <section class="atmosphere-bar" aria-label="Live Sun, Shadows and Cloud Atmosphere">
+    <div class="atmo-row">
+      <div class="atmo-group">
+        <button class="mini-pill atmo-hour-btn" data-hour="6.8" title="Dawn Cast Shadows">Dawn</button>
+        <button class="mini-pill atmo-hour-btn" data-hour="12.5" title="High Noon">Noon</button>
+        <button class="mini-pill atmo-hour-btn" data-hour="17.2" title="Golden Hour">Golden</button>
+        <button class="mini-pill atmo-hour-btn" data-hour="22.5" title="Moonlight & Lights">Night</button>
       </div>
-      <input id="slider-history" type="range" min="0" max="0" value="0" aria-label="History Timeline Scrubber" />
+      <div class="atmo-slider">
+        <label for="bar-time">Sun</label>
+        <input id="bar-time" type="range" min="0" max="24" step="0.1" value="14.8" aria-label="Sun Hour" />
+        <span id="bar-time-val" class="mono-val">14:48</span>
+      </div>
+      <div class="atmo-slider">
+        <label for="bar-clouds">Clouds</label>
+        <input id="bar-clouds" type="range" min="0" max="1" step="0.02" value="0.50" aria-label="Cloud Cover" />
+        <span id="bar-clouds-val" class="mono-val">50%</span>
+      </div>
     </div>
-    <div id="chronicle-ticker" class="chronicle-ticker">Drag to pan · Scroll to zoom through clouds · Right-drag or Shift-drag to tilt & orbit</div>
+    <div class="atmo-hint">Drag to pan · Scroll to zoom through clouds · Right-drag or Shift-drag to tilt &amp; orbit</div>
   </section>
 
   <!-- Bottom-Right Cartographic Instruments (Compass Rose, Zoom/Tilt, Live Telemetry) -->
@@ -210,7 +260,7 @@
     <div class="nav-stack">
       <button id="btn-zoom-in" class="icon-btn" title="Zoom In (+)" aria-label="Zoom In">+</button>
       <button id="btn-zoom-out" class="icon-btn" title="Zoom Out (-)" aria-label="Zoom Out">−</button>
-      <button id="btn-tilt-low" class="icon-btn" title="Lower Horizon (Skyrim 3D View)" aria-label="Tilt Lower">◿</button>
+      <button id="btn-tilt-low" class="icon-btn" title="Lower Horizon (3D Mountain View)" aria-label="Tilt Lower">◿</button>
       <button id="btn-tilt-top" class="icon-btn" title="Top-Down Strategy View" aria-label="Tilt Top-Down">⊞</button>
       <button id="btn-reset-view" class="icon-btn" title="Reset Camera (R)" aria-label="Reset Camera">⌖</button>
     </div>
@@ -225,13 +275,13 @@
   <div id="export-modal" class="modal-backdrop" hidden>
     <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
       <div class="dossier-head">
-        <h2 id="export-modal-title">Export & Embed Map</h2>
+        <h2 id="export-modal-title">Export &amp; Embed Map</h2>
         <button id="btn-export-close" class="icon-btn small" aria-label="Close Export Modal">✕</button>
       </div>
-      <p class="small-copy">Export a crisp live snapshot, save the reproducible world blueprint JSON, or embed the zero-dependency ES module directly into AllSim or any web app.</p>
+      <p class="small-copy">Export a crisp live PNG snapshot, save the reproducible world spec JSON, or embed the zero-dependency ES module directly into AllSim or any web app.</p>
       <div class="export-actions">
         <button id="btn-dl-png" class="btn-primary">Download PNG Snapshot</button>
-        <button id="btn-dl-json" class="btn-secondary">Download Blueprint JSON</button>
+        <button id="btn-dl-json" class="btn-secondary">Download Spec JSON</button>
       </div>
       <div class="section-heading">AllSim / Web SDK Integration Snippet</div>
       <pre id="sdk-snippet" class="code-box"></pre>

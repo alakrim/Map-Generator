@@ -1,11 +1,14 @@
 // ATLAS Studio Application Controller.
-// Connects the floating cartographic HUD to the embeddable MapEngine SDK.
+// Enforces the Strict Zero-Invention Charter: asks for missing mandatory map specs, never fabricates factions/stats.
 
 import {
   createMapEngine,
   MAP_STYLES,
   STYLE_LIST,
   MAP_MODES,
+  LANDFORMS,
+  CLIMATES,
+  SCOPES,
   WORLD_PRESETS,
   createSampleAllSimRun,
   formatTravelTime,
@@ -21,7 +24,7 @@ function formatHour(h) {
 }
 
 function formatPop(n) {
-  if (!n) return 'Uninhabited';
+  if (n === null || n === undefined) return null;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
   return String(n);
@@ -32,20 +35,181 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.remove('show'), 2400);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
 }
 
 // Boot the live 3D WebGL2 MapEngine inside #map-viewport
 const viewport = $('map-viewport');
 const engine = createMapEngine(viewport, {
-  style: 'skyrim',
+  style: 'xianxia',
   mode: 'hybrid',
-  cloudDensity: 0.56,
+  cloudDensity: 0.50,
   windSpeed: 1.0,
 });
 
 let activePresetId = WORLD_PRESETS[0].id;
 let selectedTarget = null;
+let explicitRealms = [];
+
+// ---------------- MANDATORY SPEC CONTROLS ----------------
+function populateSpecDropdowns() {
+  const fill = (selectEl, items, placeholder) => {
+    selectEl.innerHTML = `<option value="">${placeholder}</option>` + items
+      .map((item) => `<option value="${item.id}">${item.label || item.name}</option>`)
+      .join('');
+  };
+  fill($('spec-landform'), LANDFORMS, '— Auto or Select —');
+  fill($('spec-climate'), CLIMATES, '— Auto or Select —');
+  fill($('spec-style'), STYLE_LIST.map((s) => ({ id: s.id, label: s.name })), '— Auto or Select —');
+  fill($('spec-scope'), SCOPES, '— Auto or Select —');
+}
+
+function buildCurrentSpecOptions({ randomizeSeed = false } = {}) {
+  let seed = $('seed-input').value.trim();
+  if (randomizeSeed) {
+    seed = String(Math.floor(Math.random() * 999999));
+    $('seed-input').value = seed;
+  }
+  const opts = {
+    seed: seed ? (Number(seed) || seed) : undefined,
+    landform: $('spec-landform').value || undefined,
+    climateId: $('spec-climate').value || undefined,
+    style: $('spec-style').value || undefined,
+    scope: $('spec-scope').value || undefined,
+    realms: explicitRealms.length ? explicitRealms.map((r) => ({ ...r })) : undefined,
+    connectSettlements: $('chk-connect-roads').checked,
+    autoStyle: true,
+  };
+  return opts;
+}
+
+function updateSpecStatusHints() {
+  const prompt = $('prompt-input').value.trim();
+  const opts = buildCurrentSpecOptions();
+  const res = engine.validateTextSpec(prompt, opts);
+  const bp = res.blueprint;
+
+  const updateHint = (hintId, selectedVal, detectedVal) => {
+    const el = $(hintId);
+    if (!el) return;
+    if (selectedVal) {
+      el.textContent = 'Set';
+      el.classList.remove('missing');
+    } else if (detectedVal) {
+      el.textContent = 'From text';
+      el.classList.remove('missing');
+    } else {
+      el.textContent = 'Required';
+      el.classList.add('missing');
+    }
+  };
+
+  updateHint('hint-landform', opts.landform, bp.landform);
+  updateHint('hint-climate', opts.climateId, bp.climateId);
+  updateHint('hint-style', opts.style, bp.style);
+  updateHint('hint-scope', opts.scope, bp.scope);
+
+  // If the validation alert is already visible, refresh it dynamically as the user fills in answers!
+  if (!$('validation-panel').hidden) {
+    if (res.valid) {
+      clearValidationErrors();
+    } else {
+      renderValidationErrors(res.missing);
+    }
+  }
+}
+
+function clearValidationErrors() {
+  const panel = $('validation-panel');
+  panel.hidden = true;
+  panel.innerHTML = '';
+  document.querySelectorAll('.spec-field').forEach((f) => f.classList.remove('is-missing'));
+}
+
+function renderValidationErrors(missing) {
+  const panel = $('validation-panel');
+  panel.hidden = false;
+  const missingFields = new Set(missing.map((m) => m.field));
+
+  document.querySelectorAll('.spec-field').forEach((f) => {
+    f.classList.toggle('is-missing', missingFields.has(f.dataset.field));
+  });
+
+  panel.innerHTML = `<div class="val-title">Mandatory Information Required (${missing.length})</div>`;
+
+  const fieldToSelect = {
+    landform: 'spec-landform',
+    climateId: 'spec-climate',
+    style: 'spec-style',
+    scope: 'spec-scope',
+  };
+
+  for (const item of missing) {
+    const wrap = document.createElement('div');
+    wrap.className = 'val-item';
+    wrap.innerHTML = `<strong>${item.label}</strong><p>${item.prompt}</p>`;
+
+    const chips = document.createElement('div');
+    chips.className = 'val-chips';
+
+    if (item.field === 'realms') {
+      const physBtn = document.createElement('button');
+      physBtn.type = 'button';
+      physBtn.className = 'val-chip';
+      physBtn.textContent = 'Use Physical Only (0 Factions)';
+      physBtn.addEventListener('click', () => {
+        $('spec-scope').value = 'physical';
+        updateSpecStatusHints();
+      });
+      chips.appendChild(physBtn);
+
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'val-chip';
+      addBtn.textContent = '+ Add Explicit Territory Below';
+      addBtn.addEventListener('click', () => {
+        $('territories-details').open = true;
+        $('input-realm-name').focus();
+      });
+      chips.appendChild(addBtn);
+    } else if (item.options?.length) {
+      const selectId = fieldToSelect[item.field];
+      for (const opt of item.options.slice(0, 8)) {
+        const label = item.field === 'style' ? (MAP_STYLES[opt.id]?.shortName || opt.label) : opt.label;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'val-chip';
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          if (selectId && $(selectId)) $(selectId).value = opt.id;
+          updateSpecStatusHints();
+        });
+        chips.appendChild(btn);
+      }
+    }
+
+    wrap.appendChild(chips);
+    panel.appendChild(wrap);
+  }
+}
+
+function renderExplicitRealms() {
+  $('explicit-count').textContent = String(explicitRealms.length);
+  const wrap = $('explicit-realm-list');
+  wrap.innerHTML = '';
+  for (let i = 0; i < explicitRealms.length; i++) {
+    const r = explicitRealms[i];
+    const tag = document.createElement('span');
+    tag.className = 'realm-tag';
+    tag.innerHTML = `<span>${r.name}${r.direction ? ` (${r.direction})` : ''}</span><button type="button" aria-label="Remove ${r.name}">✕</button>`;
+    tag.querySelector('button').addEventListener('click', () => {
+      explicitRealms.splice(i, 1);
+      renderExplicitRealms();
+      updateSpecStatusHints();
+    });
+    wrap.appendChild(tag);
+  }
+}
 
 // ---------------- POPULATE DYNAMIC HUD CONTROLS ----------------
 function renderQuickBars() {
@@ -111,21 +275,43 @@ function renderPresets() {
 
 function loadPreset(preset) {
   activePresetId = preset.id;
+  explicitRealms = [];
+  renderExplicitRealms();
+  clearValidationErrors();
   renderPresets();
+
   $('prompt-input').value = preset.prompt;
   $('seed-input').value = preset.seed ? String(preset.seed) : '';
+  $('spec-landform').value = preset.landform || '';
+  $('spec-climate').value = preset.climateId || '';
+  $('spec-style').value = preset.style || '';
+  $('spec-scope').value = preset.scope || '';
+  $('chk-connect-roads').checked = !!preset.connectSettlements;
 
   if (preset.isAllSimDemo) {
     const sampleRun = createSampleAllSimRun();
     engine.loadAllSim(sampleRun, { fogOfWar: true, autoStyle: false });
     engine.setStyle(preset.style || 'warroom');
     engine.setMode('fog');
-    showToast('Loaded AllSim Run with Live Fog of War');
+    updateSpecStatusHints();
+    showToast('Loaded AllSim Live Run (Zero Invented Entities)');
   } else {
-    engine.loadFromText(preset.prompt, { seed: preset.seed, autoStyle: false });
-    engine.setStyle(preset.style || 'skyrim');
-    engine.setMode(preset.mode || 'hybrid');
-    showToast(`Forged ${preset.name}`);
+    const res = engine.loadFromText(preset.prompt, {
+      seed: preset.seed,
+      landform: preset.landform,
+      climateId: preset.climateId,
+      style: preset.style,
+      scope: preset.scope,
+      connectSettlements: !!preset.connectSettlements,
+      autoStyle: true,
+      mode: preset.mode || null,
+    });
+    updateSpecStatusHints();
+    if (res.ok) {
+      showToast(`Forged ${preset.name}`);
+    } else {
+      renderValidationErrors(res.missing);
+    }
   }
 }
 
@@ -134,7 +320,6 @@ function syncUIState() {
   const style = MAP_STYLES[st.styleId] || MAP_STYLES.skyrim;
   document.body.dataset.uiTheme = style.uiTheme || 'dark';
 
-  // Quick pills & gallery active states
   document.querySelectorAll('#quick-styles .pill-btn, #style-gallery .style-card').forEach((el) => {
     el.classList.toggle('active', el.dataset.style === st.styleId);
   });
@@ -142,11 +327,19 @@ function syncUIState() {
     el.classList.toggle('active', el.dataset.mode === st.mapMode);
   });
 
-  // Sliders & checkboxes
+  const timeStr = formatHour(st.timeOfDay);
+  const cloudPct = `${Math.round(st.cloudDensity * 100)}%`;
+
   $('slider-time').value = st.timeOfDay.toFixed(1);
-  $('val-time').textContent = formatHour(st.timeOfDay);
+  $('val-time').textContent = timeStr;
+  $('bar-time').value = st.timeOfDay.toFixed(1);
+  $('bar-time-val').textContent = timeStr;
+
   $('slider-clouds').value = st.cloudDensity.toFixed(2);
-  $('val-clouds').textContent = `${Math.round(st.cloudDensity * 100)}%`;
+  $('val-clouds').textContent = cloudPct;
+  $('bar-clouds').value = st.cloudDensity.toFixed(2);
+  $('bar-clouds-val').textContent = cloudPct;
+
   $('slider-wind').value = st.windSpeed.toFixed(2);
   $('val-wind').textContent = `${st.windSpeed.toFixed(1)}×`;
   $('slider-relief').value = st.reliefMultiplier.toFixed(2);
@@ -168,38 +361,53 @@ function renderAtlasIndex(filter = '') {
 
   const rWrap = $('realm-index');
   rWrap.innerHTML = '';
-  for (const r of realms) {
-    if (q && !r.name.toLowerCase().includes(q) && !r.government.toLowerCase().includes(q)) continue;
-    const btn = document.createElement('button');
-    btn.className = 'index-row';
-    btn.innerHTML = `
-      <span class="index-left">
-        <span class="swatch-dot" style="background:${r.color}"></span>
-        <strong>${r.name}</strong>
-      </span>
-      <span class="index-meta">${r.provinceCount} prov · ${formatPop(r.population)}</span>
-    `;
-    btn.addEventListener('click', () => engine.flyToRealm(r.id));
-    rWrap.appendChild(btn);
+  if (realms.length === 0) {
+    rWrap.innerHTML = '<p class="small-copy">Pure physical map — 0 territories declared.</p>';
+  } else {
+    for (const r of realms) {
+      if (q && !r.name.toLowerCase().includes(q) && !r.government.toLowerCase().includes(q)) continue;
+      const popStr = formatPop(r.population);
+      const meta = [
+        `${r.provinceCount} ${r.provinceCount === 1 ? 'region' : 'regions'}`,
+        popStr ? `pop ${popStr}` : r.government,
+      ].join(' · ');
+      const btn = document.createElement('button');
+      btn.className = 'index-row';
+      btn.innerHTML = `
+        <span class="index-left">
+          <span class="swatch-dot" style="background:${r.color}"></span>
+          <strong>${r.name}</strong>
+        </span>
+        <span class="index-meta">${meta}</span>
+      `;
+      btn.addEventListener('click', () => engine.flyToRealm(r.id));
+      rWrap.appendChild(btn);
+    }
   }
 
   const sWrap = $('settlement-index');
   sWrap.innerHTML = '';
-  for (const s of settlements) {
-    if (engine.state.fogOfWar && s.discovery === 'unknown') continue;
-    if (q && !s.name.toLowerCase().includes(q) && !s.kind.toLowerCase().includes(q)) continue;
-    const r = realmById.get(s.realmId);
-    const btn = document.createElement('button');
-    btn.className = 'index-row';
-    btn.innerHTML = `
-      <span class="index-left">
-        <span class="swatch-dot" style="background:${r?.color || '#d7a64a'}"></span>
-        <strong>${s.isPlayerHere ? '★ ' : ''}${s.name}</strong>
-      </span>
-      <span class="index-meta">${s.kind} · ${formatPop(s.population)}</span>
-    `;
-    btn.addEventListener('click', () => engine.flyToSettlement(s.id));
-    sWrap.appendChild(btn);
+  if (settlements.length === 0) {
+    sWrap.innerHTML = '<p class="small-copy">No settlements declared in this specification.</p>';
+  } else {
+    for (const s of settlements) {
+      if (engine.state.fogOfWar && s.discovery === 'unknown') continue;
+      if (q && !s.name.toLowerCase().includes(q) && !s.kind.toLowerCase().includes(q)) continue;
+      const r = realmById.get(s.realmId);
+      const popStr = formatPop(s.population);
+      const meta = popStr ? `${s.kind} · ${popStr}` : s.kind;
+      const btn = document.createElement('button');
+      btn.className = 'index-row';
+      btn.innerHTML = `
+        <span class="index-left">
+          <span class="swatch-dot" style="background:${r?.color || '#d7a64a'}"></span>
+          <strong>${s.isPlayerHere ? '★ ' : ''}${s.name}</strong>
+        </span>
+        <span class="index-meta">${meta}</span>
+      `;
+      btn.addEventListener('click', () => engine.flyToSettlement(s.id));
+      sWrap.appendChild(btn);
+    }
   }
 }
 
@@ -219,43 +427,59 @@ function renderDossier(payload) {
 
   $('dossier-swatch').style.background = realm?.color || '#d7a64a';
 
+  const makeMetric = (label, val) => `<div class="metric-box"><span class="metric-label">${label}</span><span class="metric-val">${val}</span></div>`;
+
   if (settlement) {
     $('dossier-kind').textContent = `${settlement.kind.toUpperCase()}${settlement.isPlayerHere ? ' · YOU ARE HERE' : ''}${settlement.discovery === 'known' ? ' · RUMORED' : ''}`;
     $('dossier-name').textContent = settlement.name;
     $('dossier-sub').textContent = realm ? `${realm.name} · ${settlement.biome}` : settlement.biome;
-    $('dossier-desc').textContent = settlement.description || `A strategic ${settlement.kind} nestled in ${province?.name || 'the frontier'}.`;
+    $('dossier-desc').textContent = settlement.description || '';
 
     const altM = Math.max(0, Math.round(((settlement.elevation - engine.world.terrain.seaLevel) / (1 - engine.world.terrain.seaLevel)) * 4600));
-    $('dossier-metrics').innerHTML = `
-      <div class="metric-box"><span class="metric-label">Population</span><span class="metric-val">${formatPop(settlement.population)}</span></div>
-      <div class="metric-box"><span class="metric-label">Prosperity</span><span class="metric-val">${settlement.prosperity ?? 55}%</span></div>
-      <div class="metric-box"><span class="metric-label">Elevation</span><span class="metric-val">${altM} m</span></div>
-      <div class="metric-box"><span class="metric-label">Province</span><span class="metric-val">${province?.name || 'Frontier'}</span></div>
-    `;
+    const boxes = [
+      makeMetric('Elevation', `${altM} m`),
+      makeMetric('Terrain', settlement.biome),
+    ];
+    if (settlement.population !== null && settlement.population !== undefined) {
+      boxes.unshift(makeMetric('Population', formatPop(settlement.population)));
+    }
+    if (settlement.prosperity !== null && settlement.prosperity !== undefined) {
+      boxes.push(makeMetric('Prosperity', `${settlement.prosperity}%`));
+    }
+    if (province?.name) {
+      boxes.push(makeMetric('Region', province.name));
+    }
+    $('dossier-metrics').innerHTML = boxes.join('');
   } else if (province) {
-    $('dossier-kind').textContent = province.contested ? 'CONTESTED PROVINCE' : 'PROVINCE';
+    $('dossier-kind').textContent = 'TERRITORIAL REGION';
     $('dossier-name').textContent = province.name;
     $('dossier-sub').textContent = realm ? `${realm.name} · ${province.biome}` : province.biome;
-    $('dossier-desc').textContent = realm?.lore || 'A territorial subdivision bounded by natural ridges and rivers.';
+    $('dossier-desc').textContent = realm?.lore || '';
 
-    $('dossier-metrics').innerHTML = `
-      <div class="metric-box"><span class="metric-label">Population</span><span class="metric-val">${formatPop(province.population)}</span></div>
-      <div class="metric-box"><span class="metric-label">Garrison</span><span class="metric-val">${formatPop(province.garrison)}</span></div>
-      <div class="metric-box"><span class="metric-label">Prosperity</span><span class="metric-val">${province.prosperity}%</span></div>
-      <div class="metric-box"><span class="metric-label">Coastline</span><span class="metric-val">${province.coastal ? 'Maritime' : 'Inland'}</span></div>
-    `;
+    const boxes = [
+      makeMetric('Biome', province.biome),
+      makeMetric('Coastline', province.coastal ? 'Maritime' : 'Inland'),
+    ];
+    if (province.population !== null && province.population !== undefined) {
+      boxes.unshift(makeMetric('Population', formatPop(province.population)));
+    }
+    $('dossier-metrics').innerHTML = boxes.join('');
   } else if (realm) {
     $('dossier-kind').textContent = realm.government.toUpperCase();
     $('dossier-name').textContent = realm.name;
-    $('dossier-sub').textContent = `${realm.provinceCount} Provinces · Power ${realm.power}/10`;
+    $('dossier-sub').textContent = `${realm.provinceCount} ${realm.provinceCount === 1 ? 'Region' : 'Regions'}`;
     $('dossier-desc').textContent = realm.lore || '';
-    $('dossier-metrics').innerHTML = `
-      <div class="metric-box"><span class="metric-label">Population</span><span class="metric-val">${formatPop(realm.population)}</span></div>
-      <div class="metric-box"><span class="metric-label">Provinces</span><span class="metric-val">${realm.provinceCount}</span></div>
-    `;
+
+    const boxes = [
+      makeMetric('Regions', String(realm.provinceCount)),
+      makeMetric('Type', realm.government),
+    ];
+    if (realm.population !== null && realm.population !== undefined) {
+      boxes.unshift(makeMetric('Population', formatPop(realm.population)));
+    }
+    $('dossier-metrics').innerHTML = boxes.join('');
   }
 
-  // Build Extra Section: Diplomacy, Connected Routes, Route Planner, and AllSim Sub-Locations
   const extra = $('dossier-extra');
   extra.innerHTML = '';
 
@@ -264,7 +488,7 @@ function renderDossier(payload) {
     if (relEntries.length) {
       const h = document.createElement('div');
       h.className = 'section-heading';
-      h.textContent = 'Diplomatic Stance';
+      h.textContent = 'Declared Relations';
       extra.appendChild(h);
 
       const list = document.createElement('div');
@@ -285,8 +509,7 @@ function renderDossier(payload) {
     }
   }
 
-  if (settlement) {
-    // Route Planner
+  if (settlement && routes.length > 0) {
     const h = document.createElement('div');
     h.className = 'section-heading';
     h.textContent = 'Route & Travel Planner';
@@ -315,12 +538,11 @@ function renderDossier(payload) {
       extra.appendChild(sum);
     }
 
-    // Direct Connections
     const direct = routes.filter((r) => r.fromId === settlement.id || r.toId === settlement.id);
     if (direct.length) {
       const ch = document.createElement('div');
       ch.className = 'section-heading';
-      ch.textContent = 'Direct Ways Out';
+      ch.textContent = 'Connected Routes';
       extra.appendChild(ch);
       const ul = document.createElement('div');
       ul.className = 'index-list';
@@ -339,48 +561,36 @@ function renderDossier(payload) {
       }
       extra.appendChild(ul);
     }
-
-    // AllSim child locations (districts/buildings inside a settlement!)
-    if (settlement.children?.length) {
-      const ih = document.createElement('div');
-      ih.className = 'section-heading';
-      ih.textContent = 'Local Districts (AllSim)';
-      extra.appendChild(ih);
-      const ul = document.createElement('div');
-      ul.className = 'index-list';
-      for (const child of settlement.children) {
-        const div = document.createElement('div');
-        div.className = 'index-row';
-        div.innerHTML = `<strong>${child.name}</strong><span class="index-meta">${child.type || 'district'}</span>`;
-        ul.appendChild(div);
-      }
-      extra.appendChild(ul);
-    }
   }
-}
 
-function syncHistoryUI(info) {
-  if (!engine.history) return;
-  const snap = info?.snap || engine.history.current;
-  const cursor = info?.cursor ?? engine.history.cursor;
-  const len = info?.length ?? engine.history.length;
-  const playing = info?.playing ?? engine.isPlayingHistory;
-
-  $('val-year').textContent = String(snap.year);
-  $('chronicle-ticker').textContent = snap.eventText || '';
-  const slider = $('slider-history');
-  slider.max = String(Math.max(0, len - 1));
-  slider.value = String(cursor);
-  $('btn-hist-play').textContent = playing ? '⏸' : '▶';
+  if (settlement?.children?.length) {
+    const ih = document.createElement('div');
+    ih.className = 'section-heading';
+    ih.textContent = 'Local Districts (AllSim)';
+    extra.appendChild(ih);
+    const ul = document.createElement('div');
+    ul.className = 'index-list';
+    for (const child of settlement.children) {
+      const div = document.createElement('div');
+      div.className = 'index-row';
+      div.innerHTML = `<strong>${child.name}</strong><span class="index-meta">${child.type || 'district'}</span>`;
+      ul.appendChild(div);
+    }
+    extra.appendChild(ul);
+  }
 }
 
 // ---------------- ENGINE EVENTS ----------------
 engine.on('worldLoaded', ({ world }) => {
-  $('world-title-badge').textContent = `${world.blueprint.title} · ${world.blueprint.subtitle}`;
+  $('world-title-badge').textContent = `${world.blueprint.title}${world.blueprint.subtitle ? ` · ${world.blueprint.subtitle}` : ''}`;
   syncUIState();
-  syncHistoryUI();
   renderAtlasIndex($('atlas-search').value);
   $('dossier-card').hidden = true;
+});
+
+engine.on('worldUpdated', () => {
+  renderAtlasIndex($('atlas-search').value);
+  if (selectedTarget) renderDossier(selectedTarget);
 });
 
 engine.on('stateChange', () => {
@@ -392,12 +602,6 @@ engine.on('select', (payload) => {
   renderDossier(payload);
 });
 
-engine.on('historyUpdate', (info) => {
-  syncHistoryUI(info);
-  renderAtlasIndex($('atlas-search').value);
-  if (selectedTarget) renderDossier(selectedTarget);
-});
-
 engine.on('hover', (info) => {
   if (!info || !info.hit) {
     $('telemetry-place').textContent = 'Open Atlas';
@@ -405,7 +609,7 @@ engine.on('hover', (info) => {
   }
   const latStr = `${Math.abs(info.lat).toFixed(1)}°${info.lat >= 0 ? 'N' : 'S'}`;
   const lonStr = `${Math.abs(info.lon).toFixed(1)}°${info.lon >= 0 ? 'E' : 'W'}`;
-  const elevStr = info.elevationMeters >= 0 ? `${info.elevationMeters}m` : `${info.elevationMeters}m`;
+  const elevStr = `${info.elevationMeters}m`;
   $('telemetry-coords').textContent = `${latStr} · ${lonStr} · ${elevStr}`;
   if (info.settlement) {
     $('telemetry-place').textContent = `${info.settlement.name} (${info.settlement.kind})`;
@@ -442,23 +646,20 @@ document.querySelectorAll('.drawer-tab').forEach((tab) => {
 
 function triggerForge({ randomizeSeed = false } = {}) {
   const prompt = $('prompt-input').value.trim();
-  if (!prompt) {
-    showToast('Enter a world description first');
-    return;
-  }
-  let seed = $('seed-input').value.trim();
-  if (randomizeSeed) {
-    seed = String(Math.floor(Math.random() * 999999));
-    $('seed-input').value = seed;
-  }
-  const autoStyle = $('chk-autostyle').checked;
+  const opts = buildCurrentSpecOptions({ randomizeSeed });
+
   activePresetId = null;
   renderPresets();
-  engine.loadFromText(prompt, {
-    seed: seed ? Number(seed) || seed : undefined,
-    autoStyle,
-  });
-  showToast(`Forged ${engine.world.blueprint.title}`);
+
+  const res = engine.loadFromText(prompt, opts);
+  if (!res.ok) {
+    renderValidationErrors(res.missing);
+    showToast(`Missing ${res.missing.length} mandatory parameter${res.missing.length === 1 ? '' : 's'}`);
+    return;
+  }
+  clearValidationErrors();
+  updateSpecStatusHints();
+  showToast(`Forged ${res.world.blueprint.title}`);
 }
 
 $('btn-forge').addEventListener('click', () => triggerForge({ randomizeSeed: false }));
@@ -470,31 +671,53 @@ $('prompt-input').addEventListener('keydown', (e) => {
   }
 });
 
-$('btn-forge-llm').addEventListener('click', async () => {
-  const apiKey = $('llm-key').value.trim();
-  const model = $('llm-model').value.trim() || 'openai/gpt-4o-mini';
-  const prompt = $('prompt-input').value.trim();
-  if (!apiKey) {
-    showToast('Add an OpenRouter API key or use instant offline Forge');
-    return;
-  }
-  $('btn-forge-llm').disabled = true;
-  $('btn-forge-llm').textContent = 'Drafting Blueprint…';
-  try {
-    await engine.loadFromTextWithLLM(prompt, { apiKey, model, autoStyle: $('chk-autostyle').checked });
-    showToast(engine.world.blueprint.llmEnhanced ? 'AI Architect Blueprint Forged' : 'Used Local Semantic Fallback');
-  } finally {
-    $('btn-forge-llm').disabled = false;
-    $('btn-forge-llm').textContent = 'Forge with AI Architect';
+$('btn-clear-spec').addEventListener('click', () => {
+  $('prompt-input').value = '';
+  $('seed-input').value = '';
+  $('spec-landform').value = '';
+  $('spec-climate').value = '';
+  $('spec-style').value = '';
+  $('spec-scope').value = '';
+  $('chk-connect-roads').checked = false;
+  explicitRealms = [];
+  activePresetId = null;
+  renderExplicitRealms();
+  renderPresets();
+  clearValidationErrors();
+  updateSpecStatusHints();
+  $('prompt-input').focus();
+  showToast('Blank spec ready — mandatory fields will be verified before forging');
+});
+
+for (const id of ['prompt-input', 'spec-landform', 'spec-climate', 'spec-style', 'spec-scope']) {
+  $(id).addEventListener('input', updateSpecStatusHints);
+  $(id).addEventListener('change', updateSpecStatusHints);
+}
+
+$('btn-add-realm').addEventListener('click', () => {
+  const name = $('input-realm-name').value.trim();
+  if (!name) return;
+  const dir = $('input-realm-dir').value;
+  explicitRealms.push({ name, direction: dir || undefined });
+  $('input-realm-name').value = '';
+  renderExplicitRealms();
+  updateSpecStatusHints();
+});
+$('input-realm-name').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    $('btn-add-realm').click();
   }
 });
 
-// Atmosphere controls
-document.querySelectorAll('.time-presets .mini-pill').forEach((btn) => {
+// Atmosphere controls (drawer + bottom live strip synchronized!)
+document.querySelectorAll('.time-presets .mini-pill, .atmo-hour-btn').forEach((btn) => {
   btn.addEventListener('click', () => engine.setTimeOfDay(Number(btn.dataset.hour)));
 });
 $('slider-time').addEventListener('input', (e) => engine.setTimeOfDay(Number(e.target.value)));
+$('bar-time').addEventListener('input', (e) => engine.setTimeOfDay(Number(e.target.value)));
 $('slider-clouds').addEventListener('input', (e) => engine.setCloudDensity(Number(e.target.value)));
+$('bar-clouds').addEventListener('input', (e) => engine.setCloudDensity(Number(e.target.value)));
 $('slider-wind').addEventListener('input', (e) => engine.setWindSpeed(Number(e.target.value)));
 $('slider-relief').addEventListener('input', (e) => engine.setReliefMultiplier(Number(e.target.value)));
 $('select-weather').addEventListener('change', (e) => engine.setWeather(e.target.value));
@@ -508,12 +731,6 @@ $('chk-weather').addEventListener('change', (e) => engine.setLayerFlags({ showWe
 $('atlas-search').addEventListener('input', (e) => renderAtlasIndex(e.target.value));
 $('btn-close-dossier').addEventListener('click', () => engine.clearSelection());
 
-// History controls
-$('btn-hist-play').addEventListener('click', () => engine.toggleHistoryPlay());
-$('btn-hist-step').addEventListener('click', () => engine.stepHistory());
-$('btn-hist-reset').addEventListener('click', () => engine.scrubHistory(0));
-$('slider-history').addEventListener('input', (e) => engine.scrubHistory(Number(e.target.value)));
-
 // Navigation instruments
 $('compass-rose').addEventListener('click', () => engine.resetNorth());
 $('btn-zoom-in').addEventListener('click', () => engine.zoomIn());
@@ -526,21 +743,23 @@ $('btn-reset-view').addEventListener('click', () => engine.resetView());
 const SDK_SNIPPET = `import { createMapEngine } from './Map-Generator/src/index.js';
 
 const map = createMapEngine(document.getElementById('map-root'), {
-  style: 'warroom', // skyrim | parchment | political | warroom | celestial | orbital
-  mode: 'fog',      // hybrid | terrain | political | diplomacy | prosperity | fog
+  style: 'xianxia', // skyrim | xianxia | parchment | political | warroom | orbital
+  mode: 'hybrid',   // hybrid | terrain | political | diplomacy | fog
 });
 
-// Option A: Generate directly from text prompt
-map.loadFromText("A shattered northern empire of frozen fjords...");
+// Option A: Strict Spec Text-to-Map (never fabricates factions; returns missing fields if incomplete)
+const res = map.loadFromText("Title: Jade Peaks...", {
+  landform: 'karst_peaks',
+  climateId: 'misty_highland',
+  style: 'xianxia',
+  scope: 'physical', // or 'political' with explicit realms
+});
+if (!res.ok) console.log('Ask user for mandatory fields:', res.missing);
 
-// Option B: Feed an AllSim Run state directly (auto Fog of War from places_known.json!)
+// Option B: Feed an AllSim Run state directly (zero invention + live Fog of War!)
 map.loadAllSim(allSimRunState, {
   actorId: allSimRunState.meta.ui.userActorId,
   fogOfWar: true,
-});
-
-map.on('select', ({ settlement, realm }) => {
-  console.log('Clicked:', settlement?.name, realm?.name);
 });`;
 
 $('btn-export-open').addEventListener('click', () => {
@@ -564,12 +783,11 @@ $('btn-dl-png').addEventListener('click', () => {
 $('btn-dl-json').addEventListener('click', () => {
   const blob = new Blob([engine.exportBlueprintJSON()], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
   a.href = url;
   a.download = `${(engine.world?.blueprint?.title || 'atlas-world').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
   a.click();
   URL.revokeObjectURL(url);
-  showToast('Blueprint JSON Exported');
+  showToast('Spec JSON Exported');
 });
 
 $('btn-copy-snippet').addEventListener('click', async () => {
@@ -588,6 +806,8 @@ if (window.innerWidth < 860) {
 }
 
 // Initial render & showcase load
+populateSpecDropdowns();
+renderExplicitRealms();
 renderQuickBars();
 renderStyleGallery();
 renderPresets();

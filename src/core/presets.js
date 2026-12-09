@@ -1,80 +1,105 @@
-// Curated showcase worlds demonstrating all archetypes, styles, and AllSim integration.
+// Curated complete world specification examples (every mandatory field explicitly declared — zero invention!).
+// Includes a dedicated Chinese Cultivation World (Qinglü Shanshui), Nordic Fjordland,
+// Pure Physical Wilderness (zero factions), Mediterranean Inner Sea, and AllSim Live World.
 
 export const WORLD_PRESETS = [
   {
-    id: 'northern_reaches',
+    id: 'xianxia_nine_heavens',
+    name: 'Nine-Heavens Cultivation Scroll (青绿山水)',
+    badge: 'Chinese Cultivation',
+    landform: 'karst_peaks',
+    climateId: 'misty_highland',
+    style: 'xianxia',
+    scope: 'political',
+    mode: 'hybrid',
+    seed: 77889,
+    connectSettlements: true,
+    prompt: `Title: Nine-Heavens Spirit Mountains
+A vast Chinese cultivation continent of towering karst peaks, bamboo gorges, and jade rivers feeding the Celadon Sea.
+In the north sits the Azure Crane Sect atop Cloudrest Sanctuary, allied with the Jade Peak Pavilion in the central highlands.
+In the east rules the Crimson Lotus Dynasty from its capital Vermilion Gate, locked in war against the Obsidian River Clan along the southern port of Jade Harbor.
+Mountain roads connect Cloudrest Sanctuary through Nine-Bridges Pass to Vermilion Gate and south to Jade Harbor.`,
+  },
+  {
+    id: 'nordic_vaelor',
     name: 'Frozen Fjords of Vaelor',
-    badge: 'Skyrim × Strategy',
+    badge: 'Skyrim × Borders',
+    landform: 'fjordland',
+    climateId: 'frozen_nordic',
     style: 'skyrim',
+    scope: 'political',
     mode: 'hybrid',
     seed: 84219,
-    prompt: `A shattered northern empire of frozen fjords, snow-capped mountains, and deep pine valleys.
+    connectSettlements: true,
+    prompt: `Title: Northern Marches of Vaelor
+A frozen Nordic fjordland of snow-capped mountains and deep pine valleys.
 In the west lies the Iron Crown of Vaelor with its fortress capital Coldspire, locked in war against the Sunlit Republic of Aurelia in the south across the Ashen Sea.
-A vast volcanic ridge called the Dragonspine Peaks splits the east where the Ashborn Clans hold the mountain citadel of Highwatch.
-In the far north sits the Frostmarch Compact guarding the port of Saltmere, allied with Vaelor.
-Trade roads connect Saltmere through Whisperwood Pass to Highwatch and south toward the port of Aurelia.`,
+In the east the Ashborn Clans hold the mountain citadel of Highwatch along the Dragonspine Peaks.
+In the far north the Frostmarch Compact guards the port of Saltmere, allied with Iron Crown of Vaelor.
+Trade roads connect Saltmere through Whisperwood Pass to Highwatch and Coldspire.`,
+  },
+  {
+    id: 'uncharted_wilds',
+    name: 'Uncharted Alpine Frontier (Zero Factions)',
+    badge: 'Physical Terrain Only',
+    landform: 'continent',
+    climateId: 'temperate',
+    style: 'skyrim',
+    scope: 'physical',
+    mode: 'terrain',
+    seed: 51204,
+    connectSettlements: false,
+    prompt: `Title: The Uncharted Frontier
+Pure physical terrain only, no factions and no borders.
+A rugged temperate continent with the Ironback Mountains running through the north, the Whispering Woods in the central basin, and the Sapphire Bay cutting into the southern coast.`,
   },
   {
     id: 'mare_solis',
-    name: 'Empires of the Inner Sea',
+    name: 'Mare Solis (Illuminated Parchment)',
     badge: 'Parchment Atlas',
+    landform: 'inland_sea',
+    climateId: 'mediterranean',
     style: 'parchment',
+    scope: 'political',
     mode: 'hybrid',
     seed: 314159,
+    connectSettlements: true,
     prompt: `Title: Mare Solis
-An ancient Mediterranean world surrounding the great inland sea of Mare Solis.
-In the north rules the Valerian Empire from its marble capital Valerion, rivals of the Qadiri Sultanate across the southern deserts and sandstone canyons.
-In the west the Maritime Republic of Cyrene commands rich port cities and sea lanes from Cyrene Harbor.
-In the east the Highland Kingdom of Thracia guards the Redstone Sierra and Silverwood Pass, allied with Valerian Empire against Qadiri raiders.`,
-  },
-  {
-    id: 'jade_heavens',
-    name: 'Peaks of the Celestial Mist',
-    badge: 'Sumi-e Scroll',
-    style: 'celestial',
-    mode: 'hybrid',
-    seed: 77721,
-    prompt: `Title: Nine-Heavens Scroll
-A misty mountain basin of towering jade peaks, bamboo valleys, and great rivers feeding the Celadon Sea.
-In the north the Azure Crane Sect meditates atop Cloudrest Sanctuary, allied with the Jade Peak Pavilion in the central highlands.
-In the east the Crimson Lotus Dynasty rules from Vermilion Gate, locked in war against the Obsidian River Syndicate along the southern estuary port of Jade Harbor.
-Mountain roads weave from Cloudrest through Nine-Bridges to Vermilion Gate.`,
+A Mediterranean world ringing the central inland sea of Mare Solis.
+In the north rules the Valerian Empire from its capital Valerion, rivals of the Qadiri Sultanate across the southern desert.
+In the west the Maritime Republic of Cyrene holds Cyrene Harbor.
+In the east the Highland Kingdom of Thracia guards the Redstone Sierra, allied with Valerian Empire.
+Sea lanes connect Cyrene Harbor to Valerion.`,
   },
   {
     id: 'shattered_archipelago',
-    name: 'Corsair Archipelago',
+    name: 'Corsair Archipelago (Grand Strategy)',
     badge: 'Age of Civilizations',
+    landform: 'archipelago',
+    climateId: 'tropical_lush',
     style: 'political',
+    scope: 'political',
     mode: 'political',
     seed: 50291,
+    connectSettlements: true,
     prompt: `Title: The Shattered Isles
-A sprawling renaissance archipelago of volcanic islands, narrow straits, and stormy seas.
-The Crown Admiralty in the northwest commands the fortress port of Ironhaven, locked in war against the Corsair Compact of the central islands.
-In the southeast the Merchant League of Solis holds rich spice harbors at Port Aurelia, rivals of the Obsidian Concord in the volcanic northeast.
-Sea lanes connect Ironhaven, Port Aurelia, and the ruin island of Dreadwatch.`,
-  },
-  {
-    id: 'iron_syndicates',
-    name: '1920s Harbor Syndicates',
-    badge: 'Orbital Recon',
-    style: 'orbital',
-    mode: 'hybrid',
-    seed: 19284,
-    prompt: `Title: Meridian Strait, 1928
-A fog-shrouded industrial coastal basin at dusk, split by rail bridges, shipping straits, and rival 1920s port syndicates.
-In the west the Meridian Syndicate controls the sprawling industrial city of Port Brass and the North Yard docks.
-Across the Fog Channel in the east, the Ironrail Directorate operates out of Coalwick and Foundry Point, locked in war against Meridian Syndicate.
-In the north the Harbor Freeholds maintain neutrality around Gaslight Bay, connected by rail and coastal ferry to Coalwick and Port Brass.`,
+A lush archipelago of volcanic islands and narrow straits.
+In the northwest the Crown Admiralty commands the fortress port of Ironhaven, locked in war against the Corsair Compact of the central islands.
+In the southeast the Merchant League of Solis holds Port Aurelia.
+Sea lanes connect Ironhaven and Port Aurelia.`,
   },
   {
     id: 'allsim_demo',
-    name: 'AllSim Live World (Fog of War)',
+    name: 'AllSim Live World (The Tagus Reach)',
     badge: 'AllSim Adapter',
+    landform: 'river_delta',
+    climateId: 'temperate',
     style: 'warroom',
+    scope: 'political',
     mode: 'fog',
     seed: 40412,
     isAllSimDemo: true,
-    prompt: 'Demonstrates direct ingestion of an AllSim Run state (world/geography.json, settlements, factions, and actor places_known.json Fog of War).',
+    prompt: 'Direct ingestion of an AllSim Run state (geography.json, settlements.json, factions.json, clock.json, and places_known.json Fog of War). Zero invented entities.',
   },
 ];
 
@@ -85,7 +110,7 @@ export function createSampleAllSimRun() {
       id: 'run_alfama_1894',
       name: 'Lisbon & The Tagus, 1894',
       seed: 40412,
-      playerPrompt: 'A dockside clerk in a foggy 1894 Atlantic river estuary kingdom torn between royalist merchants, republican printers, and smugglers across the bay.',
+      playerPrompt: 'A dockside clerk in a temperate 1894 Atlantic river delta kingdom around Alfama Harbor.',
       ui: { userActorId: 'actor_player' },
     },
     overview: {
@@ -95,11 +120,11 @@ export function createSampleAllSimRun() {
       tone: 'Gritty maritime realism',
     },
     clock: {
-      minute: 1020, // 17:00 golden hour
+      minute: 1020,
       calendar: { era: 'AD', startYear: 1894, startMinuteOfDay: 480, hoursPerDay: 24, season: 'Autumn' },
     },
     geography: {
-      climate: 'Temperate Atlantic estuary with coastal fog and pine hills',
+      climate: 'Temperate Atlantic river delta with coastal mist and pine hills',
       regions: [
         { id: 'reg_north', name: 'North Bank Hills', description: 'Terraced stone hills overlooking the river mouth.' },
         { id: 'reg_south', name: 'South Shore Marshes', description: 'Salt pans, shipyards, and cork forests.' },
@@ -242,7 +267,6 @@ export function createSampleAllSimRun() {
     },
     places: {
       actor_player: {
-        // Player has visited Alfama, Baixa, and Almada; has heard of Belem and Sintra; Cascais, Setubal, Mafra are UNDISCOVERED (shrouded in Fog of War!)
         visited: ['loc_alfama', 'loc_baixa', 'loc_almada'],
         known: ['loc_alfama', 'loc_baixa', 'loc_almada', 'loc_belem', 'loc_sintra'],
       },

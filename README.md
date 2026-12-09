@@ -1,31 +1,39 @@
 # ATLAS — Living 3D Text-to-Map Cartography Engine
 
-**ATLAS** is a real-time WebGL2 + 2D cartographic engine and studio that turns natural text descriptions (or structured world states such as [AllSim](https://github.com/alakrim/AllSim)) into living, zoomable 3D/2.5D worlds—blending **Skyrim's sculpted topographic relief and drifting clouds** with **Age of Civilizations' borders, provinces, diplomacy, and shifting history**.
+**ATLAS** is a real-time WebGL2 + 2D cartographic engine and studio that turns explicit geographic and geopolitical instructions (or structured simulation states such as [AllSim](https://github.com/alakrim/AllSim)) into ultra-crisp, zoomable 3D/2.5D worlds—combining **Skyrim's rugged 3D alpine relief and drifting clouds**, **Age of Civilizations' razor-sharp borders**, and classical **Chinese Cultivation Scrolls (青绿山水 · *Qinglü Shanshui*)**.
 
-Zero build step. Zero external runtime dependencies. Runs offline in desktop browsers, mobile WebViews (Capacitor/Android), and Node.js test environments.
+Zero build step. Zero external runtime dependencies. Offline-first for desktop browsers, mobile WebViews (Capacitor/Android), and Node.js.
+
+---
+
+## Strict Zero-Invention Charter
+
+ATLAS is strictly a **map renderer and spatial generator**—it **never** fabricates factions, alliances, wars, settlements, populations, or historical conquests on its own:
+
+- If your instructions specify **0 factions** (`scope: 'physical'`), ATLAS renders pure physical terrain with zero borders.
+- Only explicitly declared territories, settlements, relations, and routes appear on the map.
+- Mandatory map parameters (`landform`, `climateId`, `style`, `scope`, and at least 1 explicit territory when `scope === 'political'`) are enforced via [`validateMapSpec`](src/core/spec.js). Missing mandatory information raises [`MissingMapSpecError`](src/core/spec.js) in the SDK and opens an interactive prompt in the Studio UI instead of guessing.
 
 ---
 
 ## Highlights
 
-- **Text-to-Map Semantic Engine ([`src/core/parser.js`](src/core/parser.js))**: Extracts realms, governments, diplomatic stances (wars, alliances, rivalries, vassals), capitals, fortresses, ports, seas, mountain ridges, compass placements, explicit trade routes, era, climate, and world archetype deterministically from plain prose—with an optional BYOK OpenRouter AI Architect enhancer.
-- **Geological, Hydrological & Climatic Terrain ([`src/core/terrain.js`](src/core/terrain.js))**: Domain-warped continents across 10 archetypes (`fjordland`, `inland_sea`, `archipelago`, `twin_continents`, `volcanic_rim`, `mountain_basin`, `river_delta`, `peninsula`, `pangaea`, `continental`), ridged multifractal mountain spines, thermal erosion, steepest-descent river carving, signed shoreline distance fields, ambient occlusion, and continuous biome simulation.
-- **Organic Geodesic Borders & Grand Strategy ([`src/core/geopolitics.js`](src/core/geopolitics.js))**: Cost-weighted multi-source Dijkstra watershed provinces with cellular smoothing so borders naturally follow mountain ridges, rivers, and coastlines; curved empire typography along principal axes; terrain-aware A* roads, mountain passes, and maritime sea lanes; shortest-path Route Planner.
-- **Real-Time WebGL2 3D Engine ([`src/renderer/`](src/renderer/))**:
-  - Displaced 3D relief mesh with smooth per-pixel height normals & 4-tap bilinear political borders.
-  - Real-time drifting volumetric clouds with sun-projected moving ground shadows and **Skyrim dive-through parting** as you zoom down into valleys.
-  - Dynamic Time-of-Day sun arc (Dawn → Noon → Golden Hour → Dusk → Moonlit Night with glowing city lights & starfield) + 3D atmospheric weather particles (snow, mist, embers, storm, sandstorm).
-  - Smooth damped orbital/tactical 3D camera supporting mouse pan/zoom-to-cursor/right-drag orbit, keyboard flight (`WASD`/`Q`/`E`/`R`), and mobile touch pinch-zoom + tilt.
-- **Six Distinct Artistic Styles ([`src/styles/themes.js`](src/styles/themes.js))**:
-  1. **Skyrim Atlas** — Dramatic Nordic 3D peaks, glistening animated water, sweeping cloud shadows.
-  2. **Illuminated Parchment** — Aged vellum texture, concentric hand-inked coastal wave ripples, watercolor washes & sepia ridge ink.
-  3. **Age of Empires** — High-contrast jewel-tone sovereignty fills, crisp inner-bevel borders, province lines.
-  4. **Obsidian War Room** — Carved slate & burnished brass topographic contours harmonized with AllSim's Navy Codex palette.
-  5. **Celestial Ink Scroll** — East Asian sumi-e jade mountains, calligraphic ink ridge edges, valley mist & vermilion borders.
-  6. **Orbital Recon** — High-altitude satellite shading, vector contours & glowing city constellations.
-- **Six Interactive Map Modes**: `Imperial (Hybrid)` · `Physical (Terrain)` · `Political` · `Diplomacy` · `Trade & Prosperity` · `Fog of War`.
-- **Era Chronicle History Simulator ([`src/core/simulation.js`](src/core/simulation.js))**: Press Play (or `Space`) to watch borders expand, wars reshape frontlines, and treaties sign across decades—with lossless timeline scrubbing back to Year 0.
-- **First-Class AllSim Adapter ([`src/core/allsim-adapter.js`](src/core/allsim-adapter.js))**: Directly ingests an AllSim Run state (`world/geography.json`, `settlements.json`, `factions.json`, `time/clock.json`, and `actors/places_known.json` for live Fog of War, exact `travelMinutes`, player location beacon, and local districts).
+- **Ultra-Crisp Multi-Scale 3D Terrain ([`src/core/terrain.js`](src/core/terrain.js), [`src/renderer/shaders.js`](src/renderer/shaders.js))**:
+  - `512×512` geological heightfields across 10 landforms (`karst_peaks`, `fjordland`, `continent`, `inland_sea`, `twin_continents`, `archipelago`, `mountain_basin`, `river_delta`, `peninsula`, `pangaea`).
+  - Mipmapped GPU detail atlas ([`createDetailAtlasTexture`](src/renderer/textures.js)) delivering faceted rock crags, Worley individual tree-crown forest canopies, eroded earth grit, and copperplate/sumi-e ink hatching visible from orbital view down to low-angle close-ups.
+  - Raymarched cast mountain valley shadows, multi-radius horizon ambient occlusion, organic sub-texel coastal detail, and real-time drifting volumetric clouds with **Skyrim dive-through parting**.
+- **Razor-Sharp Smooth Borders ([`src/core/geopolitics.js`](src/core/geopolitics.js))**:
+  - High-speed TypedArray geodesic watershed flood-fill, 2-pass Euclidean Chamfer border SDFs with Gaussian smoothing, ocean-aware normalized LUT blending, and screen-space `fwidth()` anti-aliased borders (zero staircase artifacts at any zoom).
+  - Host-authoritative mutation hooks (`updateTerritories`, `updateRelations`) so host simulations like AllSim own geopolitical truth.
+- **Six Museum-Grade Artistic Styles ([`src/styles/themes.js`](src/styles/themes.js))**:
+  1. **Cultivation Scroll (`xianxia` · 青绿山水)** — Aged silk scroll, ochre foothills (`赭石`), malachite jade (`石绿`), mineral azurite karst peaks (`石青`), sumi-e *cunfa* cliff strokes (`皴法`), *taidian* ink pine dots (`苔点`), scalloped curling sea waves (`水纹`), valley cloud-sea (`云海`), vermilion cinnabar borders, carved square seal-chop stamps (`印章`), and upturned-eave pagodas.
+  2. **Skyrim Atlas (`skyrim`)** — Rugged alpine crags, pine canopies, cast valley shadows, glistening water, and drifting cloud layers.
+  3. **Illuminated Parchment (`parchment`)** — Aged vellum, copperplate mountain cross-hatching, stippled woodland dots, and concentric coastal ink ripples.
+  4. **Age of Empires (`political`)** — High-contrast sovereignty fills and crisp borders over textured hillshade.
+  5. **Obsidian War Room (`warroom`)** — Etched brass elevation contours and bathymetry tuned to AllSim's Navy Codex palette.
+  6. **Orbital Recon (`orbital`)** — High-altitude satellite shading, vector contours, and night city-light constellations.
+- **Five Interactive Map Modes**: `Relief + Borders` · `Physical` · `Political` · `Relations` · `Fog of War`.
+- **First-Class AllSim Adapter ([`src/core/allsim-adapter.js`](src/core/allsim-adapter.js))**: Directly ingests `world/geography.json`, `settlements.json`, `factions.json`, `time/clock.json`, and `actors/places_known.json` with live Fog of War, exact `travelMinutes`, player beacon, and zero fabricated metrics.
 
 ---
 
@@ -38,6 +46,12 @@ npm run serve
 # Open http://localhost:8787
 ```
 
+Or build a single double-clickable offline HTML bundle (`dist/atlas-standalone.html`):
+
+```bash
+npm run build:standalone
+```
+
 Run the automated test suite (Node.js 20+):
 
 ```bash
@@ -48,33 +62,33 @@ npm test
 
 ## Embedding in AllSim (or Any Web App)
 
-Import directly as a native ES module:
-
 ```js
 import { createMapEngine } from './Map-Generator/src/index.js';
 
 const map = createMapEngine(document.getElementById('map-container'), {
-  style: 'warroom', // skyrim | parchment | political | warroom | celestial | orbital
-  mode: 'fog',      // hybrid | terrain | political | diplomacy | prosperity | fog
+  style: 'xianxia', // skyrim | xianxia | parchment | political | warroom | orbital
+  mode: 'hybrid',   // hybrid | terrain | political | diplomacy | fog
 });
 
-// 1. Direct AllSim Run integration (auto Fog of War from places_known.json!)
+// 1. Direct AllSim Run integration (zero invented entities + live Fog of War!)
 map.loadAllSim(allSimRunState, {
   actorId: allSimRunState.meta.ui.userActorId,
   fogOfWar: true,
 });
 
-// 2. Or generate any world directly from plain text
-map.loadFromText(
-  'A shattered northern empire of frozen fjords. In the west lies the Iron Crown of Vaelor...'
-);
-
-// React to user clicks on settlements, provinces, or realms
-map.on('select', ({ kind, settlement, province, realm }) => {
-  console.log(kind, settlement?.name, province?.name, realm?.name);
+// 2. Strict Text-to-Map generation (returns { ok: false, missing } if mandatory fields are absent)
+const res = map.loadFromText('Title: Nine-Heavens Spirit Mountains...', {
+  landform: 'karst_peaks',
+  climateId: 'misty_highland',
+  style: 'xianxia',
+  scope: 'physical', // or 'political' with explicit realms
 });
+if (!res.ok) {
+  console.log('Ask user for mandatory parameters:', res.missing);
+}
 
-// Update discovery dynamically as the player explores in AllSim
+// 3. Push authoritative territory/relation updates from your simulation
+map.updateRelations('fac_crown', { fac_ferrymen: 'war' });
 map.setFogOfWar(knownLocationIds, visitedLocationIds, currentPlayerLocationId);
 ```
 
@@ -87,7 +101,6 @@ map.setFogOfWar(knownLocationIds, visitedLocationIds, currentPlayerLocationId);
 | Pan | Left-drag or `WASD` / Arrows | 1-finger drag |
 | Zoom (dives through clouds) | Mouse wheel or `+` / `−` | 2-finger pinch |
 | Orbit & Tilt (3D Horizon) | Right-drag, Shift-drag, or `Q`/`E` | 2-finger twist / vertical drag |
-| Inspect Settlement / Realm | Click | Tap |
+| Inspect Territory / Place | Click | Tap |
 | Fly to Location | Double-click | Double-tap or Atlas Index |
-| Play / Pause Era Chronicle | `Space` | Timeline play button |
 | Reset View / True North | `R` or Click Compass Rose | Reset / Compass button |

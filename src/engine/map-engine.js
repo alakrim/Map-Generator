@@ -1,12 +1,11 @@
 // High-level Embeddable ATLAS MapEngine SDK.
 // Drops into any DOM container (standalone studio, AllSim Android WebView, or any web app).
-// Coordinates world generation, WebGL2 3D rendering, 2D cartographic overlay, touch/mouse/keyboard camera,
-// interactive picking, Fog of War, Route Planning, Era Chronicle playback, and PNG/JSON exports.
+// Strict Zero-Invention Contract: renders ONLY explicit instructions/specs; asks for missing mandatory parameters.
 
-import { parseTextToBlueprint, enhanceBlueprintWithLLM } from '../core/parser.js';
+import { parseTextToBlueprint } from '../core/parser.js';
+import { validateMapSpec, MissingMapSpecError } from '../core/spec.js';
 import { generateTerrain, BIOME_NAMES } from '../core/terrain.js';
-import { generateGeopolitics } from '../core/geopolitics.js';
-import { createHistorySimulator } from '../core/simulation.js';
+import { generateGeopolitics, recomputeBorderFields } from '../core/geopolitics.js';
 import { fromAllSimState, computeFogField } from '../core/allsim-adapter.js';
 import { MAP_STYLES } from '../styles/themes.js';
 import { MapCamera } from '../renderer/camera.js';
@@ -14,7 +13,7 @@ import { WebGLMapRenderer } from '../renderer/webgl-renderer.js';
 import { CartographicOverlay2D } from '../renderer/overlay-2d.js';
 import { clamp } from '../core/rng.js';
 
-export function buildWorldFromBlueprint(blueprint, { size = 256, fogOfWar = false } = {}) {
+export function buildWorldFromBlueprint(blueprint, { size = 512, fogOfWar = false } = {}) {
   const terrain = generateTerrain(blueprint, { size });
   const geopolitics = generateGeopolitics(blueprint, terrain);
   const fogField = new Float32Array(size * size).fill(1.0);
@@ -23,6 +22,9 @@ export function buildWorldFromBlueprint(blueprint, { size = 256, fogOfWar = fals
 
 export function generateWorldFromText(text, options = {}) {
   const blueprint = parseTextToBlueprint(text, options);
+  if (!blueprint.validation?.valid && !options.allowIncomplete) {
+    throw new MissingMapSpecError(blueprint.validation?.missing || []);
+  }
   return buildWorldFromBlueprint(blueprint, options);
 }
 
@@ -59,15 +61,12 @@ export class MapEngine {
     this.overlay = new CartographicOverlay2D(this.ovCanvas);
 
     this.world = null;
-    this.history = null;
-    this.historyTimer = null;
-    this.isPlayingHistory = false;
 
     this.state = {
-      styleId: options.style || 'skyrim',
+      styleId: options.style || 'xianxia',
       mapMode: options.mode || 'hybrid',
-      timeOfDay: options.timeOfDay ?? 15.2,
-      cloudDensity: options.cloudDensity ?? 0.56,
+      timeOfDay: options.timeOfDay ?? 14.8,
+      cloudDensity: options.cloudDensity ?? 0.50,
       windSpeed: options.windSpeed ?? 1.0,
       windAngle: options.windAngle ?? 0.38,
       reliefMultiplier: options.reliefMultiplier ?? 1.0,
@@ -95,6 +94,7 @@ export class MapEngine {
     this._pinchPrev = null;
     this._lastHoverEmit = 0;
     this._rafId = null;
+    this._paceTimer = null;
     this._lastTs = 0;
     this._disposed = false;
 
@@ -117,25 +117,38 @@ export class MapEngine {
     }
   }
 
-  // ======================== WORLD LOADING API ========================
-  loadWorld(world, { applySuggestedStyle = false, resetCamera = true } = {}) {
-    this.pauseHistory();
+  // ======================== WORLD LOADING & STRICT VALIDATION API ========================
+  validateTextSpec(text, options = {}) {
+    const blueprint = parseTextToBlueprint(text, options);
+    return {
+      valid: blueprint.validation.valid,
+      missing: blueprint.validation.missing,
+      blueprint,
+    };
+  }
+
+  loadWorld(world, { applySuggestedStyle = false, resetCamera = true, mode = null } = {}) {
     this.world = world;
-    this.history = createHistorySimulator(world);
 
     const bp = world.blueprint;
-    if (applySuggestedStyle && bp?.suggestedStyle && MAP_STYLES[bp.suggestedStyle]) {
-      this.state.styleId = bp.suggestedStyle;
+    const styleChoice = bp?.style || bp?.suggestedStyle;
+    if (applySuggestedStyle && styleChoice && MAP_STYLES[styleChoice]) {
+      this.state.styleId = styleChoice;
     }
     if (bp?.climate) {
       this.state.timeOfDay = bp.climate.timeOfDay ?? this.state.timeOfDay;
-      this.state.cloudDensity = bp.climate.cloudDensity ?? 0.56;
+      this.state.cloudDensity = bp.climate.cloudDensity ?? 0.50;
       this.state.weather = bp.climate.weather ?? 'clouds';
     }
     this.state.fogOfWar = !!world.fogEnabled;
-    if (world.fogEnabled && this.state.mapMode !== 'fog') {
+
+    if (mode) {
+      this.state.mapMode = mode;
+    } else if (world.fogEnabled) {
       this.state.mapMode = 'fog';
-    } else if (!world.fogEnabled && this.state.mapMode === 'fog') {
+    } else if (world.geopolitics.realms.length === 0) {
+      this.state.mapMode = 'terrain';
+    } else if (this.state.mapMode === 'fog' || this.state.mapMode === 'terrain') {
       this.state.mapMode = 'hybrid';
     }
 
@@ -152,30 +165,76 @@ export class MapEngine {
     this.renderer.setWorld(world, this.state.selectedRealmId);
     if (resetCamera) this.camera.setViewportDefaults();
 
-    this._emit('worldLoaded', { world, history: this.history, state: { ...this.state } });
+    this._emit('worldLoaded', { world, state: { ...this.state } });
     return world;
   }
 
-  loadFromText(text, options = {}) {
-    const world = generateWorldFromText(text, options);
-    return this.loadWorld(world, { applySuggestedStyle: !!options.autoStyle, resetCamera: options.resetCamera !== false });
+  loadBlueprint(blueprint, options = {}) {
+    const check = validateMapSpec(blueprint);
+    if (!check.valid && !options.allowIncomplete) {
+      this._emit('validationError', { blueprint, missing: check.missing });
+      if (options.throwOnMissing) throw new MissingMapSpecError(check.missing);
+      return { ok: false, missing: check.missing, blueprint };
+    }
+    const world = buildWorldFromBlueprint(blueprint, {
+      size: options.size || 512,
+      fogOfWar: !!options.fogOfWar,
+    });
+    this.loadWorld(world, {
+      applySuggestedStyle: options.autoStyle !== false,
+      resetCamera: options.resetCamera !== false,
+      mode: options.mode || null,
+    });
+    return { ok: true, world, blueprint };
   }
 
-  async loadFromTextWithLLM(text, llmOptions = {}) {
-    const bp = await enhanceBlueprintWithLLM(text, llmOptions);
-    const world = buildWorldFromBlueprint(bp, llmOptions);
-    return this.loadWorld(world, { applySuggestedStyle: !!llmOptions.autoStyle, resetCamera: true });
+  loadFromText(text, options = {}) {
+    const blueprint = parseTextToBlueprint(text, options);
+    if (!blueprint.validation.valid && !options.allowIncomplete) {
+      this._emit('validationError', { blueprint, missing: blueprint.validation.missing });
+      if (options.throwOnMissing) throw new MissingMapSpecError(blueprint.validation.missing);
+      return { ok: false, missing: blueprint.validation.missing, blueprint };
+    }
+    const world = buildWorldFromBlueprint(blueprint, {
+      size: options.size || 512,
+      fogOfWar: !!options.fogOfWar,
+    });
+    this.loadWorld(world, {
+      applySuggestedStyle: options.autoStyle !== false,
+      resetCamera: options.resetCamera !== false,
+      mode: options.mode || null,
+    });
+    return { ok: true, world, blueprint };
   }
 
   loadAllSim(allSimRunState, options = {}) {
-    const world = fromAllSimState(allSimRunState, options);
+    const world = fromAllSimState(allSimRunState, { size: options.size || 512, ...options });
     this.loadWorld(world, { applySuggestedStyle: options.autoStyle !== false, resetCamera: true });
-    // Gently focus toward the player's location if available
     const playerLoc = world.geopolitics.settlements.find((s) => s.isPlayerHere);
     if (playerLoc && options.focusPlayer !== false) {
       this.camera.flyToUV(playerLoc.x, playerLoc.y, { distance: 1.15, pitch: 0.88 });
     }
     return world;
+  }
+
+  // ======================== HOST-AUTHORITATIVE TERRITORY / DIPLOMACY UPDATES ========================
+  // ATLAS never invents geopolitical changes itself; host simulations (e.g. AllSim) push authoritative updates here.
+  updateTerritories(mutatorFn) {
+    if (!this.world || typeof mutatorFn !== 'function') return;
+    mutatorFn(this.world.geopolitics, this.world.terrain);
+    recomputeBorderFields(this.world.geopolitics, this.world.terrain);
+    this.renderer.refreshPolitical(this.state.selectedRealmId);
+    this._emit('worldUpdated', { world: this.world, state: { ...this.state } });
+  }
+
+  updateRelations(realmId, relationsMap = {}) {
+    if (!this.world) return;
+    const realm = this.world.geopolitics.realms.find((r) => r.id === realmId);
+    if (!realm) return;
+    realm.relations = { ...(realm.relations || {}), ...relationsMap };
+    recomputeBorderFields(this.world.geopolitics, this.world.terrain);
+    this.renderer.refreshPolitical(this.state.selectedRealmId);
+    this._emit('worldUpdated', { world: this.world, state: { ...this.state } });
   }
 
   // ======================== LIVE SETTINGS & MODES API ========================
@@ -188,14 +247,13 @@ export class MapEngine {
   setMode(modeId) {
     this.state.mapMode = modeId;
     if (modeId === 'fog') {
-      // If loading non-AllSim map into Fog of War mode, synthesize a dramatic starting discovery around capital 1!
       if (this.world && !this.world.blueprint?.isAllSim) {
-        const cap = this.world.geopolitics.settlements.find((s) => s.kind === 'capital') || this.world.geopolitics.settlements[0];
-        if (cap) {
+        const anchorLoc = this.world.geopolitics.settlements.find((s) => s.kind === 'capital') || this.world.geopolitics.settlements[0];
+        if (anchorLoc) {
           const connected = this.world.geopolitics.routes
-            .filter((r) => r.fromId === cap.id || r.toId === cap.id)
-            .map((r) => (r.fromId === cap.id ? r.toId : r.fromId));
-          this.setFogOfWar([cap.id, ...connected], [cap.id], cap.id);
+            .filter((r) => r.fromId === anchorLoc.id || r.toId === anchorLoc.id)
+            .map((r) => (r.fromId === anchorLoc.id ? r.toId : r.fromId));
+          this.setFogOfWar([anchorLoc.id, ...connected], [anchorLoc.id], anchorLoc.id);
         }
       }
       this.state.fogOfWar = true;
@@ -347,57 +405,8 @@ export class MapEngine {
     this._emit('routePlanned', null);
   }
 
-  // ======================== ERA CHRONICLE PLAYBACK ========================
-  stepHistory() {
-    if (!this.history) return null;
-    const snap = this.history.stepForward();
-    this.renderer.refreshPolitical(this.state.selectedRealmId);
-    this._emit('historyUpdate', { snap, cursor: this.history.cursor, length: this.history.length, playing: this.isPlayingHistory });
-    return snap;
-  }
-
-  scrubHistory(index) {
-    if (!this.history) return null;
-    const snap = this.history.scrubTo(index);
-    this.renderer.refreshPolitical(this.state.selectedRealmId);
-    this._emit('historyUpdate', { snap, cursor: this.history.cursor, length: this.history.length, playing: this.isPlayingHistory });
-    return snap;
-  }
-
-  playHistory(intervalMs = 1350) {
-    if (this.isPlayingHistory) return;
-    this.isPlayingHistory = true;
-    this.historyTimer = setInterval(() => {
-      if (this.history && this.history.length >= 80 && this.history.cursor >= this.history.length - 1) {
-        this.pauseHistory();
-        return;
-      }
-      this.stepHistory();
-    }, intervalMs);
-    this._emit('historyUpdate', {
-      snap: this.history?.current, cursor: this.history?.cursor ?? 0, length: this.history?.length ?? 1, playing: true,
-    });
-  }
-
-  pauseHistory() {
-    this.isPlayingHistory = false;
-    if (this.historyTimer) {
-      clearInterval(this.historyTimer);
-      this.historyTimer = null;
-    }
-    this._emit('historyUpdate', {
-      snap: this.history?.current, cursor: this.history?.cursor ?? 0, length: this.history?.length ?? 1, playing: false,
-    });
-  }
-
-  toggleHistoryPlay() {
-    if (this.isPlayingHistory) this.pauseHistory();
-    else this.playHistory();
-  }
-
   // ======================== EXPORTS ========================
   exportPNG() {
-    // Render one fresh frame synchronously to guarantee exact synchronization
     this.renderer.render(this.camera, this.state);
     this.overlay.render(this.camera, this.world, this.state);
 
@@ -408,7 +417,6 @@ export class MapEngine {
     ctx.drawImage(this.glCanvas, 0, 0);
     ctx.drawImage(this.ovCanvas, 0, 0);
 
-    // Subtle cartographer title watermark in lower-left corner of export
     const title = this.world?.blueprint?.title || 'ATLAS';
     const style = MAP_STYLES[this.state.styleId] || MAP_STYLES.skyrim;
     const scale = this.renderer.dpr;
@@ -428,18 +436,18 @@ export class MapEngine {
     if (!this.world) return '{}';
     const { blueprint, geopolitics } = this.world;
     return JSON.stringify({
-      engine: 'ATLAS Map-Generator v1.0',
+      engine: 'ATLAS Map-Generator v2.0 (Strict Zero-Invention)',
       style: this.state.styleId,
       mode: this.state.mapMode,
-      year: this.history?.year ?? null,
       blueprint,
       summary: {
         realms: geopolitics.realms.map((r) => ({
           id: r.id, name: r.name, government: r.government, color: r.color,
-          provinces: r.provinceCount, population: r.population, relations: r.relations,
+          provinces: r.provinceCount, relations: r.relations,
         })),
         settlements: geopolitics.settlements.map((s) => ({
-          id: s.id, name: s.name, kind: s.kind, realmId: s.realmId, x: +s.x.toFixed(4), y: +s.y.toFixed(4), population: s.population,
+          id: s.id, name: s.name, kind: s.kind, realmId: s.realmId, x: +s.x.toFixed(4), y: +s.y.toFixed(4),
+          ...(s.population !== null && s.population !== undefined ? { population: s.population } : {}),
         })),
         routeCount: geopolitics.routes.length,
       },
@@ -463,10 +471,8 @@ export class MapEngine {
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
 
-    // Priority 1: Settlement emblem hit test
     const settlement = this.overlay.hitTestSettlement(sx, sy, 20);
 
-    // Priority 2: 3D Heightfield terrain raymarch
     const style = MAP_STYLES[this.state.styleId] || MAP_STYLES.skyrim;
     const reliefScale = style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
     const hit = this.camera.screenToTerrain(sx, sy, this.world.terrain, reliefScale);
@@ -533,7 +539,6 @@ export class MapEngine {
         this._touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       }
 
-      // Two-finger touch pinch-zoom + rotate + tilt
       if (this._touches.size === 2 && this._pinchPrev) {
         const pts = [...this._touches.values()];
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
@@ -568,7 +573,6 @@ export class MapEngine {
         return;
       }
 
-      // Live hover feedback (throttled cleanly)
       const now = performance.now();
       if (now - this._lastHoverEmit > 28) {
         this._lastHoverEmit = now;
@@ -620,7 +624,6 @@ export class MapEngine {
       if (k === 'r') this.resetView();
       else if (k === '=' || k === '+') this.zoomIn();
       else if (k === '-' || k === '_') this.zoomOut();
-      else if (k === ' ') { e.preventDefault(); this.toggleHistoryPlay(); }
     };
     this._onKeyUp = (e) => this._keys.delete(e.key.toLowerCase());
 
@@ -653,7 +656,6 @@ export class MapEngine {
       this._lastTs = ts;
       this.state.elapsedSec += dt;
 
-      // Smooth keyboard camera flight
       const panSpeed = 420 * dt;
       if (this._keys.has('w') || this._keys.has('arrowup')) this.camera.panByScreenDelta(0, panSpeed);
       if (this._keys.has('s') || this._keys.has('arrowdown')) this.camera.panByScreenDelta(0, -panSpeed);
@@ -676,9 +678,7 @@ export class MapEngine {
       }
 
       const frameMs = performance.now() - t0;
-      // On hardware GPUs (frameMs < 18ms), run unthrottled 60fps+ rAF.
-      // On CPU/software renderers (SwiftShader), yield briefly so pointer events and compositor never starve.
-      const yieldMs = this.renderer.isSoftware || frameMs > 28 ? Math.min(60, Math.max(24, frameMs * 0.5)) : 0;
+      const yieldMs = this.renderer.isSoftware || frameMs > 30 ? Math.min(240, Math.max(120, frameMs * 1.4)) : 0;
       scheduleNext(yieldMs);
     };
     this._rafId = requestAnimationFrame(tick);
@@ -686,7 +686,6 @@ export class MapEngine {
 
   dispose() {
     this._disposed = true;
-    this.pauseHistory();
     if (this._paceTimer) clearTimeout(this._paceTimer);
     if (this._rafId) cancelAnimationFrame(this._rafId);
     this._ro?.disconnect();

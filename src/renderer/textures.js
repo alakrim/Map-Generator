@@ -1,9 +1,9 @@
-// GPU Data Texture Packer & Fast Incremental Updater for WebGL2.
-// Packs terrain, relief, borders, IDs, fog of war, and diplomatic color LUTs into 5 compact RGBA8 textures.
+// GPU Data Texture Packer + High-Frequency Mipmapped Geological/Forest/Ink Detail Atlas.
+// Eliminates "blurry shapes from a distance" by supplying crisp rock crags, individual tree canopies,
+// rough earth strata, and copperplate/sumi-e ink brush strokes directly to the fragment shader!
 
 import { clamp, createRng } from '../core/rng.js';
 
-// Fast seamless periodic 2D gradient noise for generating a tileable 256x256 GPU noise/cloud texture once at startup
 function createPeriodicNoise(seed) {
   const rng = createRng(seed);
   const perm = new Uint8Array(512);
@@ -21,7 +21,7 @@ function createPeriodicNoise(seed) {
   ];
   const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
 
-  return function periodic(u, v, period) {
+  function periodic(u, v, period) {
     const px = u * period;
     const py = v * period;
     const xi = Math.floor(px);
@@ -43,12 +43,36 @@ function createPeriodicNoise(seed) {
     const a = (g00[0] * xf + g00[1] * yf) * (1 - fx) + (g10[0] * (xf - 1) + g10[1] * yf) * fx;
     const b = (g01[0] * xf + g01[1] * (yf - 1)) * (1 - fx) + (g11[0] * (xf - 1) + g11[1] * (yf - 1)) * fx;
     return a * (1 - fy) + b * fy;
-  };
+  }
+
+  // Tileable cellular Worley crowns (for crisp individual forest tree canopies & rocky crags!)
+  function periodicWorley(u, v, cells) {
+    const px = u * cells;
+    const py = v * cells;
+    const ix = Math.floor(px);
+    const iy = Math.floor(py);
+    let minD = 9;
+    let secondD = 9;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const cx = ix + dx;
+        const cy = iy + dy;
+        const wx = ((cx % cells) + cells) % cells;
+        const wy = ((cy % cells) + cells) % cells;
+        const h1 = perm[(perm[wx & 255] + (wy & 255)) & 255] / 255;
+        const h2 = perm[(perm[(wx + 41) & 255] + ((wy + 83) & 255)) & 255] / 255;
+        const d = Math.hypot(cx + h1 - px, cy + h2 - py);
+        if (d < minD) { secondD = minD; minD = d; }
+        else if (d < secondD) secondD = d;
+      }
+    }
+    return { f1: minD, edge: secondD - minD };
+  }
+
+  return { periodic, periodicWorley };
 }
 
-// Precomputes a seamless tileable 256x256 RGBA8 noise atlas:
-// R = billowy 5-octave cloud FBM, G = wispy domain-warp cloud FBM,
-// B = geological micro-detail & paper grain, A = fine high-frequency texture.
+// 1. Tileable 256x256 Cloud & Atmospheric Texture (R=cloud bank, G=curl wisps, B=paper/silk fiber, A=water shimmer)
 export function createTileableNoiseTexture(gl, size = 256) {
   const nA = createPeriodicNoise(104729);
   const nB = createPeriodicNoise(224737);
@@ -59,30 +83,10 @@ export function createTileableNoiseTexture(gl, size = 256) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      // R: Smooth 4-octave billowy cloud bank
-      const r = 0.5
-        + 0.44 * nA(u, v, 4)
-        + 0.24 * nA(u, v, 8)
-        + 0.13 * nA(u, v, 16)
-        + 0.07 * nA(u, v, 32);
-      // G: Wispy secondary cloud & domain warp field
-      const g = 0.5
-        + 0.42 * nB(u, v, 6)
-        + 0.24 * nB(u, v, 12)
-        + 0.14 * nB(u, v, 24)
-        + 0.08 * nB(u, v, 48);
-      // B: Geological micro-relief & parchment vellum texture
-      const b = 0.5
-        + 0.36 * nC(u, v, 8)
-        + 0.26 * nC(u, v, 16)
-        + 0.18 * nC(u, v, 32)
-        + 0.10 * nC(u, v, 64);
-      // A: Fine crisp grain (water shimmer, paper fibers, city light variation)
-      const a = 0.5
-        + 0.38 * nA(u + 0.37, v + 0.61, 24)
-        + 0.28 * nB(u + 0.13, v + 0.83, 48)
-        + 0.18 * nC(u, v, 96);
-
+      const r = 0.5 + 0.44 * nA.periodic(u, v, 4) + 0.24 * nA.periodic(u, v, 8) + 0.14 * nA.periodic(u, v, 16) + 0.08 * nA.periodic(u, v, 32);
+      const g = 0.5 + 0.42 * nB.periodic(u, v, 6) + 0.24 * nB.periodic(u, v, 12) + 0.14 * nB.periodic(u, v, 24) + 0.08 * nB.periodic(u, v, 48);
+      const b = 0.5 + 0.34 * nC.periodic(u, v, 8) + 0.24 * nC.periodic(u, v, 16) + 0.16 * nC.periodic(u, v, 32) + 0.12 * nC.periodic(u, v, 64);
+      const a = 0.5 + 0.38 * nA.periodic(u + 0.37, v + 0.61, 24) + 0.28 * nB.periodic(u + 0.13, v + 0.83, 48) + 0.18 * nC.periodic(u, v, 96);
       const o = (y * size + x) * 4;
       bytes[o] = clamp(Math.round(r * 255), 0, 255);
       bytes[o + 1] = clamp(Math.round(g * 255), 0, 255);
@@ -99,6 +103,66 @@ export function createTileableNoiseTexture(gl, size = 256) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+  return tex;
+}
+
+// 2. High-Frequency Mipmapped 256x256 Geological, Tree-Canopy & Brush-Stroke Detail Atlas!
+// R = Sharp faceted mountain rock crags & vertical cliff strata (cunfa)
+// G = Crisp dense individual forest tree-crown stipple domes (pine/bamboo canopies!)
+// B = Rough eroded steppe / desert dune / terrain micro-grit
+// A = Etched copperplate / sumi-e ink brush hatch & silk weave
+export function createDetailAtlasTexture(gl, size = 256) {
+  const nR = createPeriodicNoise(611953);
+  const nG = createPeriodicNoise(746773);
+  const nB = createPeriodicNoise(882377);
+  const bytes = new Uint8Array(size * size * 4);
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+
+      // R: Sharp faceted rock ridges + vertical striated cliff fractures (amazing on both Skyrim & Chinese karst cliffs!)
+      const rid1 = 1 - Math.abs(nR.periodic(u, v, 8) * 1.6);
+      const rid2 = 1 - Math.abs(nR.periodic(u * 1.0, v * 0.5, 16) * 1.6); // slightly elongated strata!
+      const rid3 = 1 - Math.abs(nR.periodic(u, v, 32) * 1.6);
+      const crag = clamp(rid1 * rid1 * 0.45 + rid2 * rid2 * 0.35 + rid3 * rid3 * 0.25, 0, 1);
+
+      // G: Crisp individual tree crowns (Worley cellular domes at 24 & 48 density!)
+      const wTree1 = nG.periodicWorley(u, v, 24);
+      const wTree2 = nG.periodicWorley(u + 0.31, v + 0.57, 44);
+      const crown1 = clamp(1 - wTree1.f1 * 1.55, 0, 1);
+      const crown2 = clamp(1 - wTree2.f1 * 1.65, 0, 1);
+      const canopy = clamp(Math.max(crown1 * crown1, crown2 * 0.78), 0, 1);
+
+      // B: Eroded rough ground & wind-rippled terrain grit
+      const grit = clamp(
+        0.5 + 0.32 * nB.periodic(u, v, 12) + 0.24 * nB.periodic(u, v, 24) + 0.18 * nB.periodic(u, v, 48) + 0.12 * nR.periodic(u, v, 96),
+        0, 1
+      );
+
+      // A: Directional hand-drawn hatching / sumi-e dry-brush strokes
+      const diag = Math.sin((u * 48 + v * 24 + nB.periodic(u, v, 8) * 1.6) * Math.PI * 2) * 0.5 + 0.5;
+      const silk = Math.sin(u * 128 * Math.PI * 2) * 0.12 + Math.sin(v * 128 * Math.PI * 2) * 0.12;
+      const inkHatch = clamp(diag * 0.72 + (0.5 + silk) * 0.28, 0, 1);
+
+      const o = (y * size + x) * 4;
+      bytes[o] = clamp(Math.round(crag * 255), 0, 255);
+      bytes[o + 1] = clamp(Math.round(canopy * 255), 0, 255);
+      bytes[o + 2] = clamp(Math.round(grit * 255), 0, 255);
+      bytes[o + 3] = clamp(Math.round(inkHatch * 255), 0, 255);
+    }
+  }
+
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+  gl.generateMipmap(gl.TEXTURE_2D);
   return tex;
 }
 
@@ -121,22 +185,21 @@ function updateTex2D(gl, tex, width, height, data) {
 }
 
 const DIPLO_COLORS = {
-  self: [232, 186, 84, 240],    // Sovereign Gold
-  ally: [64, 192, 140, 225],    // Emerald Pact
-  war: [224, 62, 62, 245],      // Crimson Frontline
-  rival: [226, 134, 52, 200],   // Amber Tension
-  vassal: [68, 178, 194, 210],  // Teal Subject
+  self: [232, 186, 84, 240],
+  ally: [64, 192, 140, 225],
+  war: [224, 62, 62, 245],
+  rival: [226, 134, 52, 200],
+  vassal: [68, 178, 194, 210],
   overlord: [86, 148, 224, 210],
-  neutral: [96, 108, 126, 95],  // Muted Slate
+  neutral: [96, 108, 126, 95],
 };
 
 export function packWorldTextures(gl, world, selectedRealmId = null) {
-  const { terrain, geopolitics, fogField } = world;
+  const { terrain, geopolitics } = world;
   const w = terrain.width;
   const h = terrain.height;
   const n = w * h;
 
-  // 1. TerrainTex (LINEAR): R=elevation, G=moisture, B=temperature, A=riverFlux
   const terrainBytes = new Uint8Array(n * 4);
   for (let i = 0; i < n; i++) {
     const o = i * 4;
@@ -146,7 +209,6 @@ export function packWorldTextures(gl, world, selectedRealmId = null) {
     terrainBytes[o + 3] = clamp(Math.round(terrain.riverFlux[i] * 255), 0, 255);
   }
 
-  // 2. ReliefTex (LINEAR): R=coastDist, G=ao, B=vegetation, A=settlementHeat
   const reliefBytes = new Uint8Array(n * 4);
   for (let i = 0; i < n; i++) {
     const o = i * 4;
@@ -156,13 +218,8 @@ export function packWorldTextures(gl, world, selectedRealmId = null) {
     reliefBytes[o + 3] = clamp(Math.round((geopolitics.settlementHeat?.[i] || 0) * 255), 0, 255);
   }
 
-  // 3. BorderTex (LINEAR): R=realmBorderDist, G=provBorderDist, B=warBorderMask, A=fogVisibility
   const borderBytes = buildBorderBytes(world);
-
-  // 4. IdTex (NEAREST): R=realmId, G=provinceId, B=biomeId, A=contestedFlag
   const idBytes = buildIdBytes(world);
-
-  // 5. RealmLutTex (256x2, NEAREST): Row 0 = Realm RGB + prosperity, Row 1 = Diplomatic color
   const lutBytes = buildRealmLutBytes(geopolitics, selectedRealmId);
 
   return {
@@ -193,9 +250,9 @@ export function buildBorderBytes(world) {
 
   for (let i = 0; i < n; i++) {
     const o = i * 4;
-    out[o] = clamp(Math.round(rb[i] * 255), 0, 255);
-    out[o + 1] = clamp(Math.round(pb[i] * 255), 0, 255);
-    out[o + 2] = clamp(Math.round(wm[i] * 255), 0, 255);
+    out[o] = clamp(Math.round((rb ? rb[i] : 1) * 255), 0, 255);
+    out[o + 1] = clamp(Math.round((pb ? pb[i] : 1) * 255), 0, 255);
+    out[o + 2] = clamp(Math.round((wm ? wm[i] : 0) * 255), 0, 255);
     out[o + 3] = clamp(Math.round((fogField ? fogField[i] : 1.0) * 255), 0, 255);
   }
   return out;
@@ -205,25 +262,16 @@ export function buildIdBytes(world) {
   const { terrain, geopolitics } = world;
   const n = terrain.width * terrain.height;
   const out = new Uint8Array(n * 4);
-  const contestedByProv = new Uint8Array(geopolitics.provinces.length + 1);
-  const prosperityByProv = new Uint8Array(geopolitics.provinces.length + 1);
-  for (const p of geopolitics.provinces) {
-    contestedByProv[p.index] = p.contested ? 255 : 0;
-    prosperityByProv[p.index] = clamp(Math.round((p.prosperity / 100) * 255), 0, 255);
-  }
   const rm = geopolitics.realmMap;
   const pm = geopolitics.provinceMap;
   const bm = terrain.biome;
 
   for (let i = 0; i < n; i++) {
     const o = i * 4;
-    const pid = pm[i];
-    out[o] = rm[i];
-    out[o + 1] = pid;
+    out[o] = rm ? rm[i] : 0;
+    out[o + 1] = pm ? pm[i] : 0;
     out[o + 2] = bm[i];
-    // Pack contested in high bit, prosperity in lower bits? Even simpler: keep contested crisp (255/0) in A,
-    // and store prosperity in realmLut row 0 alpha or compute via settlementHeat + province prosperity.
-    out[o + 3] = contestedByProv[pid];
+    out[o + 3] = 0;
   }
   return out;
 }
@@ -235,14 +283,12 @@ export function buildRealmLutBytes(geopolitics, selectedRealmId = null) {
 
   for (const r of realms) {
     const idx = clamp(r.index, 1, 255);
-    // Row 0: primary heraldic RGB + power/prosperity alpha
     const o0 = idx * 4;
     out[o0] = r.rgb[0];
     out[o0 + 1] = r.rgb[1];
     out[o0 + 2] = r.rgb[2];
     out[o0 + 3] = 255;
 
-    // Row 1: diplomatic status color relative to selectedRealm
     const o1 = (256 + idx) * 4;
     let status = 'neutral';
     if (selected) {

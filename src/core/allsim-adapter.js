@@ -142,7 +142,7 @@ export function computeFogField(terrain, settlements, { knownIds = null, visited
 /**
  * Convert an AllSim Run state (`S`) into a complete ATLAS World ready for WebGL rendering!
  */
-export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 256 } = {}) {
+export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512, style = 'warroom' } = {}) {
   const seed = Number(S?.meta?.seed) || hashString(S?.meta?.id || S?.overview?.title || 'allsim');
   const promptText = [
     S?.overview?.title ? `Title: ${S.overview.title}` : '',
@@ -152,7 +152,13 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 256
     ...(S?.geography?.regions || []).map((r) => `${r.name}: ${r.description || ''}`),
   ].filter(Boolean).join('\n');
 
-  const baseBlueprint = parseTextToBlueprint(promptText, { seed });
+  const baseBlueprint = parseTextToBlueprint(promptText, {
+    seed,
+    landform: 'river_delta',
+    climateId: 'temperate',
+    style,
+    scope: Object.keys(S?.factions || {}).length > 0 ? 'political' : 'physical',
+  });
 
   // Identify top-level locations vs interior/child districts (for hierarchical inspection)
   const allLocs = S?.geography?.locations || {};
@@ -194,7 +200,7 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 256
           x: presentAnchors.reduce((a, p) => a + p.x, 0) / presentAnchors.length,
           y: presentAnchors.reduce((a, p) => a + p.y, 0) / presentAnchors.length,
         }
-        : baseBlueprint.realms[idx % baseBlueprint.realms.length]?.anchor || { x: 0.5, y: 0.5 };
+        : { x: 0.25 + (idx % 3) * 0.25, y: 0.30 + Math.floor(idx / 3) * 0.35 };
 
       return {
         id: fid,
@@ -209,7 +215,7 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 256
         mountainPreference: false,
       };
     })
-    : baseBlueprint.realms;
+    : [];
 
   // Map AllSim top-level locations into ATLAS settlements
   const activeActorId = actorId || S?.meta?.ui?.userActorId || Object.keys(S?.characters || {})[0];
@@ -227,7 +233,7 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 256
   const settlements = Object.entries(topLocations).map(([locId, loc], idx) => {
     const stRec = settlementByLocId.get(locId);
     const p = embeddedPos.get(locId) || { x: 0.5, y: 0.5 };
-    const primaryFaction = stRec?.factionsPresent?.[0] || realms[idx % realms.length]?.id || null;
+    const primaryFaction = stRec?.factionsPresent?.[0] || null;
     const tags = [].concat(loc.tags || []).join(' ').toLowerCase();
     const isFort = /fort|citadel|keep|abbey|castle|bastion/i.test(`${loc.name} ${tags}`);
     const isPort = /harbor|port|dock|shipyard|cove|bay|coastal|ferry/i.test(`${loc.name} ${loc.description || ''} ${tags}`);
@@ -242,11 +248,11 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 256
       anchor: { x: p.x, y: p.y },
       coastal: isPort,
       mountain: /mountain|ridge|peak|citadel|hill/i.test(`${loc.name} ${loc.description || ''} ${tags}`),
-      population: stRec?.population || 6500,
-      prosperity: stRec?.ambient?.prosperity ?? 55,
-      unrest: stRec?.ambient?.unrest ?? 25,
-      safety: stRec?.ambient?.safety ?? 60,
-      food: stRec?.ambient?.food ?? 65,
+      population: stRec?.population || null,
+      prosperity: stRec?.ambient?.prosperity ?? null,
+      unrest: stRec?.ambient?.unrest ?? null,
+      safety: stRec?.ambient?.safety ?? null,
+      food: stRec?.ambient?.food ?? null,
       description: loc.description || '',
       children: childrenByParent[locId] || [],
       discovery: visitedSet.has(locId) ? 'visited' : knownSet.has(locId) ? 'known' : 'unknown',
@@ -284,7 +290,9 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 256
     ...baseBlueprint,
     title: S?.overview?.title || S?.meta?.name || baseBlueprint.title,
     subtitle: `${S?.overview?.era || 'AllSim World'} · ${settlements.length} Places · ${realms.length} Factions`,
-    suggestedStyle: 'warroom',
+    style,
+    suggestedStyle: style,
+    connectSettlements: false,
     climate: {
       ...baseBlueprint.climate,
       timeOfDay,

@@ -2,7 +2,7 @@
 // Displaced Relief Mesh + Dual-Layer Volumetric Moving Clouds + 3D Weather Particles + Atmospheric Sky.
 
 import { SKY_VS, SKY_FS, TERRAIN_VS, TERRAIN_FS, CLOUD_VS, CLOUD_FS, PARTICLE_VS, PARTICLE_FS } from './shaders.js';
-import { packWorldTextures, refreshPoliticalGPU, refreshDiplomacyLUT, createTileableNoiseTexture } from './textures.js';
+import { packWorldTextures, refreshPoliticalGPU, refreshDiplomacyLUT, createTileableNoiseTexture, createDetailAtlasTexture } from './textures.js';
 import { MAP_STYLES } from '../styles/themes.js';
 import { createRng, clamp, lerp } from '../core/rng.js';
 
@@ -11,7 +11,6 @@ const MODE_INDEX = {
   terrain: 1,
   political: 2,
   diplomacy: 3,
-  prosperity: 4,
   fog: 5,
 };
 
@@ -238,12 +237,13 @@ export class WebGLMapRenderer {
     this.cloudProg = createProgram(gl, CLOUD_VS, CLOUD_FS);
     this.particleProg = createProgram(gl, PARTICLE_VS, PARTICLE_FS);
 
-    // Precompute seamless tileable 256x256 procedural cloud/detail/grain GPU atlas
+    // Precompute seamless tileable 256x256 procedural cloud/silk atlas & mipmapped rock/canopy/grit detail atlas
     this.noiseTex = createTileableNoiseTexture(gl, 256);
+    this.detailTex = createDetailAtlasTexture(gl, 256);
 
-    // Build reusable meshes (160x160 on hardware, 112x112 on software WebGL)
-    this.terrainMesh = createGridMesh(gl, this.isSoftware ? 112 : 168);
-    this.cloudMesh = createGridMesh(gl, this.isSoftware ? 24 : 40);
+    // Higher-resolution displaced terrain mesh to preserve crisp 512x512 mountain ridges & karst spires
+    this.terrainMesh = createGridMesh(gl, this.isSoftware ? 128 : 200);
+    this.cloudMesh = createGridMesh(gl, this.isSoftware ? 28 : 44);
     this.particleMesh = createParticleMesh(gl, this.isSoftware ? 320 : 800);
     this.emptyVao = gl.createVertexArray();
 
@@ -253,7 +253,7 @@ export class WebGLMapRenderer {
   }
 
   resize(cssWidth, cssHeight, dpr = Math.min(2, window.devicePixelRatio || 1)) {
-    const effectiveDpr = this.isSoftware ? Math.min(0.85, dpr) : Math.min(2, dpr);
+    const effectiveDpr = this.isSoftware ? Math.min(0.65, dpr) : Math.min(2, dpr);
     this.dpr = effectiveDpr;
     const pw = Math.max(1, Math.round(cssWidth * effectiveDpr));
     const ph = Math.max(1, Math.round(cssHeight * effectiveDpr));
@@ -316,7 +316,7 @@ export class WebGLMapRenderer {
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // Bind World Data Textures + Precomputed Tileable Noise Atlas once for Terrain & Cloud passes
+    // Bind World Data Textures + Precomputed Tileable Noise & Mipmapped Detail Atlases
     const tp = this.texPack;
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tp.terrainTex);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tp.reliefTex);
@@ -324,8 +324,9 @@ export class WebGLMapRenderer {
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, tp.idTex);
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, tp.realmLutTex);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.noiseTex);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.detailTex);
 
-    // 2. PASS 2: 3D Displaced Relief Terrain + Borders + Real-Time Cloud Shadows
+    // 2. PASS 2: 3D Displaced Relief Terrain + Micro-Detail Normals + Cast Shadows + fwidth() Borders
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
@@ -339,6 +340,7 @@ export class WebGLMapRenderer {
     gl.uniform1i(tu.uIdTex, 3);
     gl.uniform1i(tu.uRealmLutTex, 4);
     gl.uniform1i(tu.uNoiseTex, 5);
+    gl.uniform1i(tu.uDetailTex, 6);
 
     gl.uniform3fv(tu.uCameraPos, camera.eye);
     gl.uniform3fv(tu.uSunDir, light.sunDir);
@@ -365,7 +367,7 @@ export class WebGLMapRenderer {
     gl.uniform1f(tu.uInkEdges, style.inkEdges);
     gl.uniform1f(tu.uCityLightBoost, style.cityLightBoost);
 
-    const effCloudDensity = clamp(state.cloudDensity ?? 0.55, 0, 1);
+    const effCloudDensity = clamp(state.cloudDensity ?? 0.50, 0, 1);
     gl.uniform1f(tu.uCloudDensity, state.showClouds === false ? 0.0 : effCloudDensity);
     gl.uniform2f(tu.uWindOffset, windX, windY);
     gl.uniform1f(tu.uFogEnabled, fogActive);
@@ -373,11 +375,12 @@ export class WebGLMapRenderer {
     gl.uniform1f(tu.uHoveredProv, (state.hoveredProvinceIndex || 0) / 255.0);
     gl.uniform1f(tu.uSelectedProv, (state.selectedProvinceIndex || 0) / 255.0);
     gl.uniform1f(tu.uSelectedRealm, (state.selectedRealmIndex || 0) / 255.0);
+    gl.uniform1i(tu.uShadowSteps, this.isSoftware ? 2 : 5);
 
     gl.bindVertexArray(this.terrainMesh.vao);
     gl.drawElements(gl.TRIANGLES, this.terrainMesh.indexCount, gl.UNSIGNED_INT, 0);
 
-    // 3. PASS 3: Real-Time Volumetric Moving Clouds (Skyrim Dive-Through!)
+    // 3. PASS 3: Real-Time Volumetric Moving Clouds (Skyrim Dive-Through & Chinese Valley Cloud-Sea!)
     if (state.showClouds !== false && (effCloudDensity > 0.02 || fogActive > 0.5)) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -399,20 +402,27 @@ export class WebGLMapRenderer {
       gl.uniform1f(cu.uSeaLevel, this.world.terrain.seaLevel);
       gl.uniform1f(cu.uReliefScale, reliefScale);
       gl.uniform1f(cu.uTime, state.elapsedSec);
+      gl.uniform1i(cu.uStyleMode, style.shaderMode);
 
       gl.bindVertexArray(this.cloudMesh.vao);
 
+      // In Chinese Cultivation Scroll (shaderMode === 4), seat the swirling cloud-sea lower around karst bases
+      // so azurite/gold summits pierce starkly above the clouds!
+      const isXianxia = style.shaderMode === 4;
+      const lowerAlt = isXianxia ? (reliefScale * 0.34 + 0.025) : (reliefScale * 0.62 + 0.055);
+      const upperAlt = isXianxia ? (reliefScale * 0.54 + 0.060) : (reliefScale * 0.90 + 0.12);
+
       // Lower misty valley/mountain-flank cloud deck
-      gl.uniform1f(cu.uCloudAltitude, reliefScale * 0.62 + 0.055);
+      gl.uniform1f(cu.uCloudAltitude, lowerAlt);
       gl.uniform1f(cu.uCloudOpacity, style.cloudOpacity * (this.isSoftware ? 0.85 : 0.65));
-      gl.uniform1f(cu.uLayerScale, 1.0);
+      gl.uniform1f(cu.uLayerScale, isXianxia ? 1.15 : 1.0);
       gl.uniform2f(cu.uWindOffset, windX, windY);
       gl.drawElements(gl.TRIANGLES, this.cloudMesh.indexCount, gl.UNSIGNED_INT, 0);
 
-      // Upper sweeping high-altitude Skyrim cloud layer (parallax offset on hardware GPUs)
+      // Upper sweeping high-altitude cloud layer (parallax offset on hardware GPUs)
       if (!this.isSoftware) {
-        gl.uniform1f(cu.uCloudAltitude, reliefScale * 0.90 + 0.12);
-        gl.uniform1f(cu.uCloudOpacity, style.cloudOpacity * 0.55);
+        gl.uniform1f(cu.uCloudAltitude, upperAlt);
+        gl.uniform1f(cu.uCloudOpacity, style.cloudOpacity * (isXianxia ? 0.42 : 0.55));
         gl.uniform1f(cu.uLayerScale, 0.78);
         gl.uniform2f(cu.uWindOffset, windX * 1.42 + 0.37, windY * 1.42 - 0.23);
         gl.drawElements(gl.TRIANGLES, this.cloudMesh.indexCount, gl.UNSIGNED_INT, 0);
@@ -447,6 +457,7 @@ export class WebGLMapRenderer {
     const gl = this.gl;
     if (this.texPack) this.texPack.dispose();
     if (this.noiseTex) gl.deleteTexture(this.noiseTex);
+    if (this.detailTex) gl.deleteTexture(this.detailTex);
     this.terrainMesh.dispose();
     this.cloudMesh.dispose();
     this.particleMesh.dispose();

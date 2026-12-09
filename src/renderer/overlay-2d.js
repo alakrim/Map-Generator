@@ -14,7 +14,87 @@ export function formatTravelTime(minutes) {
   return `${d >= 10 ? Math.round(d) : d.toFixed(1)} d`;
 }
 
-function drawCurvedEmpireLabel(ctx, text, pts, styleOverlay, fontSize, alpha, isSelected) {
+function drawVermilionSealChop(ctx, x, y, size) {
+  ctx.save();
+  ctx.translate(x, y);
+  const hs = size * 0.5;
+  // Carved cinnabar red square chop (朱砂印章)
+  ctx.fillStyle = '#b93225';
+  ctx.strokeStyle = '#7c1d14';
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.roundRect(-hs, -hs, size, size, 1.8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Inner carved ivory border
+  const ins = hs * 0.76;
+  ctx.strokeStyle = 'rgba(248, 240, 222, 0.88)';
+  ctx.lineWidth = 0.9;
+  ctx.strokeRect(-ins, -ins, ins * 2, ins * 2);
+
+  // Stylized geometric seal-script (篆书) stroke motif — crisp vector, zero font dependency
+  const g = ins * 0.62;
+  ctx.beginPath();
+  ctx.moveTo(0, -g);
+  ctx.lineTo(0, g);
+  ctx.moveTo(-g, -g * 0.36);
+  ctx.lineTo(g, -g * 0.36);
+  ctx.moveTo(-g * 0.72, g * 0.34);
+  ctx.lineTo(g * 0.72, g * 0.34);
+  ctx.moveTo(-g * 0.65, -g * 0.36);
+  ctx.lineTo(-g * 0.65, g * 0.78);
+  ctx.moveTo(g * 0.65, -g * 0.36);
+  ctx.lineTo(g * 0.65, g * 0.78);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawChinesePagodaEmblem(ctx, r, isCapital) {
+  // Traditional upturned-eave cultivation pavilion / mountain gate silhouette
+  ctx.fillStyle = isCapital ? '#b93225' : '#1b2726';
+  ctx.strokeStyle = '#f6efe0';
+  ctx.lineWidth = 1.1;
+
+  // Spire finial
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 1.48);
+  ctx.lineTo(0, -r * 1.05);
+  ctx.stroke();
+
+  // Upper upturned eave tier
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 1.15);
+  ctx.quadraticCurveTo(r * 0.45, -r * 0.65, r * 0.95, -r * 0.62);
+  ctx.lineTo(r * 0.58, -r * 0.32);
+  ctx.lineTo(-r * 0.58, -r * 0.32);
+  ctx.lineTo(-r * 0.95, -r * 0.62);
+  ctx.quadraticCurveTo(-r * 0.45, -r * 0.65, 0, -r * 1.15);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Lower upturned eave tier
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.68, -r * 0.28);
+  ctx.lineTo(r * 0.68, -r * 0.28);
+  ctx.quadraticCurveTo(r * 0.96, -r * 0.02, r * 1.24, 0.02);
+  ctx.lineTo(r * 0.80, r * 0.30);
+  ctx.lineTo(r * 0.80, r * 0.78);
+  ctx.lineTo(-r * 0.80, r * 0.78);
+  ctx.lineTo(-r * 0.80, r * 0.30);
+  ctx.lineTo(-r * 1.24, 0.02);
+  ctx.quadraticCurveTo(-r * 0.96, -r * 0.02, -r * 0.68, -r * 0.28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Base stone platform
+  ctx.fillStyle = '#e7d7b0';
+  ctx.fillRect(-r * 0.92, r * 0.78, r * 1.84, r * 0.26);
+}
+
+function drawCurvedEmpireLabel(ctx, text, pts, styleOverlay, fontSize, alpha, isSelected, isChineseScroll = false) {
   if (!text || pts.length < 2 || alpha <= 0.03) return;
   const upper = text.toUpperCase();
 
@@ -63,8 +143,14 @@ function drawCurvedEmpireLabel(ctx, text, pts, styleOverlay, fontSize, alpha, is
     };
   };
 
+  // In Chinese Cultivation Scroll style, stamp a carved vermilion seal chop before the sect/dynasty name!
+  if (isChineseScroll) {
+    const sealPos = sampleAt(Math.max(0, cursor - effSize * 0.92));
+    drawVermilionSealChop(ctx, sealPos.x, sealPos.y, clamp(effSize * 0.95, 11, 17));
+  }
+
   ctx.lineJoin = 'round';
-  ctx.lineWidth = Math.max(2.6, effSize * 0.22);
+  ctx.lineWidth = Math.max(2.6, effSize * 0.24);
   ctx.strokeStyle = styleOverlay.labelStroke;
   ctx.fillStyle = isSelected ? styleOverlay.accentGold : styleOverlay.labelColor;
 
@@ -82,12 +168,12 @@ function drawCurvedEmpireLabel(ctx, text, pts, styleOverlay, fontSize, alpha, is
   ctx.restore();
 }
 
-function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSelected, isHovered, elapsedSec) {
+function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSelected, isHovered, elapsedSec, isChineseScroll = false) {
   ctx.save();
   ctx.translate(sx, sy);
 
   const isRumored = s.discovery === 'known';
-  const r = (s.kind === 'capital' ? 7.2 : s.kind === 'city' ? 5.6 : s.kind === 'fortress' || s.kind === 'port' ? 5.2 : 4.2) * scale;
+  const r = (s.kind === 'capital' ? 7.2 : s.kind === 'city' ? 5.6 : s.kind === 'fortress' || s.kind === 'port' || s.kind === 'sanctuary' ? 5.5 : 4.4) * scale;
 
   // Pulsing beacon for AllSim Player Current Location ("YOU ARE HERE")
   if (s.isPlayerHere) {
@@ -110,6 +196,63 @@ function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSele
     ctx.strokeStyle = isSelected ? overlay.accentGold : '#ffffff';
     ctx.lineWidth = 1.6;
     ctx.stroke();
+  }
+
+  // Chinese Cultivation Scroll: Authentic Vermilion Seal-Chops & Pagoda/Mountain-Gate Icons!
+  if (isChineseScroll) {
+    if (s.kind === 'capital') {
+      drawVermilionSealChop(ctx, 0, 0, r * 2.15);
+      ctx.restore();
+      return;
+    }
+    if (s.kind === 'sanctuary' || s.kind === 'fortress' || s.kind === 'citadel') {
+      drawChinesePagodaEmblem(ctx, r * 1.05, s.kind === 'sanctuary');
+      ctx.restore();
+      return;
+    }
+    if (s.kind === 'port') {
+      ctx.fillStyle = '#1b4a58';
+      ctx.strokeStyle = '#f6efe0';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.95, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#f6efe0';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(0, r * 0.08, r * 0.44, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    if (s.kind === 'pass') {
+      // Mountain Gate archway
+      ctx.strokeStyle = '#1f2321';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.95, r * 0.65);
+      ctx.lineTo(-r * 0.55, -r * 0.55);
+      ctx.lineTo(r * 0.55, -r * 0.55);
+      ctx.lineTo(r * 0.95, r * 0.65);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    // City / Town: refined ink circle with cinnabar core
+    ctx.fillStyle = '#f6efe0';
+    ctx.strokeStyle = '#1f2422';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#b93225';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
   }
 
   // Drop shadow for crisp separation from 3D mountains
@@ -161,7 +304,6 @@ function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSele
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // Anchor stem + arc
     ctx.strokeStyle = '#e7f8ff';
     ctx.lineWidth = 1.25;
     ctx.beginPath();
@@ -174,7 +316,7 @@ function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSele
     ctx.arc(0, r * 0.08, r * 0.45, 0.22 * Math.PI, 0.78 * Math.PI);
     ctx.stroke();
   } else if (s.kind === 'sanctuary') {
-    // Temple / Sect Triangle Spire
+    // Temple / Sect Spire
     ctx.fillStyle = overlay.accentGold;
     ctx.strokeStyle = '#141820';
     ctx.lineWidth = 1.2;
@@ -257,11 +399,13 @@ export class CartographicOverlay2D {
     if (!world) return;
     const style = MAP_STYLES[state.styleId] || MAP_STYLES.skyrim;
     const ov = style.overlay;
+    const isChineseScroll = !!style.isChineseScroll;
     const { terrain, geopolitics, fogField } = world;
     const reliefScale = style.reliefScale * (state.reliefMultiplier ?? 1.0);
     const zoom = camera.zoomNormalized; // 0 orbital -> 1 tactical
     const fogActive = state.mapMode === 'fog' || !!state.fogOfWar;
     const realmById = new Map(geopolitics.realms.map((r) => [r.id, r]));
+    const resScaleSq = (terrain.width / 256) * (terrain.height / 256);
 
     const fogAtUV = (u, v) => {
       if (!fogActive || !fogField) return 1.0;
@@ -273,7 +417,7 @@ export class CartographicOverlay2D {
     const projectUV = (u, v, lift = 0.004) => {
       const e = terrain.sampleElevation(u, v);
       const alt = Math.max(0, (e - terrain.seaLevel) / (1 - terrain.seaLevel));
-      const wy = (alt > 0 ? Math.pow(alt, 1.25) * reliefScale : 0) + lift;
+      const wy = (alt > 0 ? Math.pow(alt, 1.22) * reliefScale : 0) + lift;
       return camera.projectWorldToScreen(u * 2 - 1, wy, v * 2 - 1);
     };
 
@@ -316,16 +460,16 @@ export class CartographicOverlay2D {
           ctx.setLineDash([5, 6]);
           ctx.stroke();
         } else {
-          ctx.globalAlpha = routeBaseAlpha * (state.mapMode === 'prosperity' ? 1.0 : 0.75);
+          ctx.globalAlpha = routeBaseAlpha * 0.78;
           ctx.strokeStyle = ov.roadColor;
-          ctx.lineWidth = (route.kind === 'pass' ? 1.2 : 1.55) + zoom * 0.75;
+          ctx.lineWidth = (route.kind === 'pass' ? 1.25 : 1.55) + zoom * 0.75;
           if (route.kind === 'pass') ctx.setLineDash([4, 3]);
           ctx.stroke();
         }
         ctx.restore();
 
-        // Living world detail: subtle moving caravan / ship fleck gliding along routes!
-        if (screenPts.length >= 3 && (zoom > 0.15 || state.mapMode === 'prosperity' || isHighlighted)) {
+        // Living world detail: subtle moving traveler / ship fleck gliding along explicit routes!
+        if (screenPts.length >= 3 && (zoom > 0.15 || isHighlighted)) {
           const speed = route.kind === 'sea' ? 0.075 : 0.055;
           const phase = (state.elapsedSec * speed + ri * 0.37) % 1.0;
           const fIdx = phase * (screenPts.length - 1);
@@ -371,13 +515,14 @@ export class CartographicOverlay2D {
       }
     }
 
-    // 2. DIPLOMATIC RELATION ARCS (visible in Diplomacy Mode!)
+    // 2. DIPLOMATIC RELATION ARCS (visible in Relations Mode for explicitly declared relations!)
     if (state.mapMode === 'diplomacy' && geopolitics.realms.length > 1) {
       const activeRealm = geopolitics.realms.find((r) => r.id === state.selectedRealmId) || geopolitics.realms[0];
       const capOf = (rid) => geopolitics.settlements.find((s) => s.realmId === rid && s.kind === 'capital')
         || geopolitics.settlements.find((s) => s.realmId === rid);
       const srcCap = activeRealm ? capOf(activeRealm.id) : null;
-      const srcSp = srcCap ? projectUV(srcCap.x, srcCap.y, 0.014) : null;
+      const srcPos = srcCap ? { x: srcCap.x, y: srcCap.y } : activeRealm?.label || activeRealm?.anchor;
+      const srcSp = srcPos ? projectUV(srcPos.x, srcPos.y, 0.014) : null;
 
       if (srcSp) {
         for (const other of geopolitics.realms) {
@@ -385,8 +530,9 @@ export class CartographicOverlay2D {
           const rel = activeRealm.relations?.[other.id] || 'neutral';
           if (rel === 'neutral') continue;
           const dstCap = capOf(other.id);
-          if (!dstCap) continue;
-          const dstSp = projectUV(dstCap.x, dstCap.y, 0.014);
+          const dstPos = dstCap ? { x: dstCap.x, y: dstCap.y } : other.label || other.anchor;
+          if (!dstPos) continue;
+          const dstSp = projectUV(dstPos.x, dstPos.y, 0.014);
           if (!dstSp) continue;
 
           const midX = (srcSp.x + dstSp.x) * 0.5;
@@ -434,8 +580,8 @@ export class CartographicOverlay2D {
       ctx.restore();
     }
 
-    // 4. CURVED EMPIRE / REALM NAMES (Age of Civilizations / Grand Strategy Signature!)
-    if (state.mapMode !== 'terrain' && state.showBorders !== false) {
+    // 4. CURVED EMPIRE / SECT / TERRITORY NAMES (ONLY for explicitly declared territories!)
+    if (state.mapMode !== 'terrain' && state.showBorders !== false && geopolitics.realms.length > 0) {
       const empireAlpha = clamp(1.0 - (zoom - 0.58) / 0.36, 0.18, 0.96);
       for (const r of geopolitics.realms) {
         if (!r.label || r.provinceCount === 0) continue;
@@ -455,12 +601,12 @@ export class CartographicOverlay2D {
         if (curvePts.length >= 2) {
           const midPt = curvePts[Math.floor(curvePts.length / 2)];
           if (!inSafeFrame(midPt.x, midPt.y)) continue;
-          const sizeFactor = clamp(Math.sqrt(area) * 0.44, 11, 22) * (0.85 + (1 - zoom) * 0.26);
+          const normArea = area / Math.max(1, resScaleSq);
+          const sizeFactor = clamp(Math.sqrt(normArea) * 0.44, 11, 21) * (0.85 + (1 - zoom) * 0.24);
           const midBox = { x: midPt.x - sizeFactor * 2.2, y: midPt.y - sizeFactor * 0.65, w: sizeFactor * 4.4, h: sizeFactor * 1.3 };
           if (collides(midBox)) continue;
           const isSel = r.id === state.selectedRealmId;
-          drawCurvedEmpireLabel(ctx, r.name, curvePts, ov, sizeFactor, isSel ? 1.0 : empireAlpha, isSel);
-          // Reserve screen footprint along empire spline so other empire & town labels never overlap!
+          drawCurvedEmpireLabel(ctx, r.name, curvePts, ov, sizeFactor, isSel ? 1.0 : empireAlpha, isSel, isChineseScroll);
           for (const pt of curvePts) {
             placedBoxes.push({ x: pt.x - sizeFactor * 0.9, y: pt.y - sizeFactor * 0.65, w: sizeFactor * 1.8, h: sizeFactor * 1.3 });
           }
@@ -468,15 +614,16 @@ export class CartographicOverlay2D {
       }
     }
 
-    // 5. GEOGRAPHIC FEATURE LABELS (Mountain Ranges, Forests, Deserts — fade in at mid/high zoom)
-    if (zoom > 0.18) {
-      const featAlpha = clamp((zoom - 0.18) / 0.25, 0, 0.82);
+    // 5. GEOGRAPHIC FEATURE LABELS (Always visible on pure Physical maps; fade in on Political maps)
+    const isPurePhysical = geopolitics.realms.length === 0 || state.mapMode === 'terrain';
+    if (isPurePhysical || zoom > 0.16) {
+      const featAlpha = isPurePhysical ? 0.92 : clamp((zoom - 0.16) / 0.25, 0, 0.84);
       ctx.save();
-      ctx.font = ov.featureFont;
+      ctx.font = isPurePhysical ? 'italic 600 13px "Spectral", Georgia, serif' : ov.featureFont;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.strokeStyle = ov.labelStroke;
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 3.0;
       ctx.fillStyle = ov.labelColor;
       for (const gl of terrain.geographicLabels || []) {
         if (fogActive && fogAtUV(gl.x, gl.y) < 0.35) continue;
@@ -486,7 +633,7 @@ export class CartographicOverlay2D {
         const box = { x: sp.x - tw * 0.5 - 4, y: sp.y - 8, w: tw + 8, h: 16 };
         if (collides(box)) continue;
         placedBoxes.push(box);
-        ctx.globalAlpha = featAlpha * 0.78;
+        ctx.globalAlpha = featAlpha;
         ctx.strokeText(gl.name, sp.x, sp.y);
         ctx.fillText(gl.name, sp.x, sp.y);
       }
@@ -496,10 +643,11 @@ export class CartographicOverlay2D {
     // 6. LOD-AWARE SETTLEMENT EMBLEMS & COLLISION-FREE LABELS
     const priority = (s) => (s.isPlayerHere ? 100 : 0)
       + (s.id === state.selectedSettlementId ? 90 : 0)
-      + (s.kind === 'capital' ? 60 : s.kind === 'city' ? 40 : s.kind === 'port' || s.kind === 'fortress' ? 30 : 15);
+      + (s.kind === 'capital' ? 60 : s.kind === 'sanctuary' || s.kind === 'city' ? 42 : s.kind === 'port' || s.kind === 'fortress' ? 32 : 18);
 
     const sortedSettlements = geopolitics.settlements.slice().sort((a, b) => priority(b) - priority(a));
-    const emblemScale = clamp(0.82 + zoom * 0.42, 0.82, 1.24);
+    const emblemScale = clamp(0.84 + zoom * 0.42, 0.84, 1.26);
+    const sparseSettlements = sortedSettlements.length <= 10;
 
     for (const s of sortedSettlements) {
       if (fogActive) {
@@ -507,10 +655,10 @@ export class CartographicOverlay2D {
         if (!s.discovery && fogAtUV(s.x, s.y) < 0.28) continue;
       }
 
-      const minZoomForKind = s.isPlayerHere || s.kind === 'capital' ? 0
-        : s.kind === 'city' || s.kind === 'port' ? 0.05
-          : s.kind === 'fortress' || s.kind === 'sanctuary' ? 0.14
-            : 0.24;
+      const minZoomForKind = sparseSettlements || s.isPlayerHere || s.kind === 'capital' ? 0
+        : s.kind === 'city' || s.kind === 'port' || s.kind === 'sanctuary' ? 0.04
+          : s.kind === 'fortress' ? 0.12
+            : 0.22;
       if (zoom < minZoomForKind && s.id !== state.selectedSettlementId) continue;
 
       const sp = projectUV(s.x, s.y, 0.009);
@@ -521,7 +669,7 @@ export class CartographicOverlay2D {
       const isHovered = s.id === state.hoveredSettlementId;
 
       this.projectedSettlements.push({ settlement: s, sx: sp.x, sy: sp.y });
-      drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, emblemScale, isSelected, isHovered, state.elapsedSec);
+      drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, emblemScale, isSelected, isHovered, state.elapsedSec, isChineseScroll);
 
       if (!inSafeFrame(sp.x, sp.y) && !isSelected && !s.isPlayerHere) continue;
 
@@ -535,9 +683,8 @@ export class CartographicOverlay2D {
       const label = s.isPlayerHere ? `★ ${s.name}` : s.name;
       const tw = ctx.measureText(label).width;
       const th = 14;
-      const offset = (s.kind === 'capital' ? 14 : 11) * emblemScale;
+      const offset = (s.kind === 'capital' || s.kind === 'sanctuary' ? 15 : 11.5) * emblemScale;
 
-      // Try placing label cleanly above emblem; fall back to below emblem if above collides with an empire title!
       const boxAbove = { x: sp.x - tw * 0.5 - 4, y: sp.y - offset - th * 0.5 - 2, w: tw + 8, h: th + 4 };
       const boxBelow = { x: sp.x - tw * 0.5 - 4, y: sp.y + offset - th * 0.5 - 2, w: tw + 8, h: th + 4 };
       let chosenBox = null;
@@ -569,9 +716,10 @@ export class CartographicOverlay2D {
       ctx.restore();
     }
 
-    // 7. PROVINCE SUB-LABELS (fade in gently when zoomed deeply into a region!)
-    if (zoom > 0.52 && state.mapMode !== 'terrain') {
+    // 7. PROVINCE SUB-LABELS (fade in gently when zoomed deeply into a political map!)
+    if (zoom > 0.52 && state.mapMode !== 'terrain' && geopolitics.provinces.length > 0) {
       const provAlpha = clamp((zoom - 0.52) / 0.28, 0, 0.58);
+      const minProvArea = 45 * resScaleSq;
       ctx.save();
       ctx.font = '600 9.5px "Barlow Condensed", sans-serif';
       ctx.textAlign = 'center';
@@ -581,7 +729,9 @@ export class CartographicOverlay2D {
       ctx.fillStyle = ov.labelColor;
 
       for (const p of geopolitics.provinces) {
-        if (p.area < 45) continue;
+        if (p.area < minProvArea) continue;
+        // Skip generic auto-numbered districts and provinces whose capital settlement already shows the exact same name!
+        if (!p.name || /^District\s+\d+$/i.test(p.name) || p.capitalSettlementId) continue;
         if (fogActive && fogAtUV(p.cx, p.cy) < 0.45) continue;
         const sp = projectUV(p.cx, p.cy, 0.008);
         if (!sp || !sp.visible || !inSafeFrame(sp.x, sp.y)) continue;

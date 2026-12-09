@@ -275,7 +275,7 @@ export class MapCamera {
     const wx = u * 2 - 1;
     const wz = v * 2 - 1;
     const alt = Math.max(0, (elevation - seaLevel) / (1 - seaLevel));
-    const wy = alt > 0 ? Math.pow(alt, 1.25) * reliefScale : 0;
+    const wy = alt > 0 ? Math.pow(alt, 1.22) * reliefScale : 0;
     return this.projectWorldToScreen(wx, wy, wz);
   }
 
@@ -330,7 +330,7 @@ export class MapCamera {
       if (u < 0 || u > 1 || v < 0 || v > 1) return -1;
       const e = terrain.sampleElevation(u, v);
       const alt = Math.max(0, (e - terrain.seaLevel) / (1 - terrain.seaLevel));
-      return alt > 0 ? Math.pow(alt, 1.25) * reliefScale : 0;
+      return alt > 0 ? Math.pow(alt, 1.22) * reliefScale : 0;
     };
 
     const steps = 36;
@@ -374,7 +374,7 @@ export class MapCamera {
     return {
       u, v,
       wx, wz,
-      wy: alt > 0 ? Math.pow(alt, 1.25) * reliefScale : 0,
+      wy: alt > 0 ? Math.pow(alt, 1.22) * reliefScale : 0,
       elevation: e,
       found,
     };

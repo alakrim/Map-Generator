@@ -7,7 +7,6 @@ const suites = [
   'parser.test.mjs',
   'terrain.test.mjs',
   'geopolitics.test.mjs',
-  'simulation.test.mjs',
   'allsim-adapter.test.mjs',
 ];
 

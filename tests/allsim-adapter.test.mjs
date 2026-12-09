@@ -42,4 +42,10 @@ const ferryRoute = world.geopolitics.routes.find(
 assert.ok(ferryRoute, 'Direct ferry route between Alfama and Almada must exist');
 assert.equal(ferryRoute.travelMinutes, 45, 'Exact AllSim travelMinutes (45) preserved');
 
+// Strict Zero-Invention: AllSim run with 0 factions produces 0 realms and 0 borders!
+const noFactionRun = { ...createSampleAllSimRun(), factions: {} };
+const physicalAllSim = fromAllSimState(noFactionRun, { actorId: 'actor_player', fogOfWar: false, size: 96 });
+assert.equal(physicalAllSim.geopolitics.realms.length, 0, 'Empty AllSim factions must NOT fabricate any realms');
+assert.equal(physicalAllSim.geopolitics.provinces.length, 0, 'Empty AllSim factions must NOT fabricate provinces');
+
 console.log('PASS allsim-adapter.test.mjs');

@@ -12,12 +12,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Strict topological module order (matches exact ES import graph)
 const MODULES = [
   'src/core/rng.js',
+  'src/core/spec.js',
   'src/styles/themes.js',
   'src/core/parser.js',
   'src/core/presets.js',
   'src/core/terrain.js',
   'src/core/geopolitics.js',
-  'src/core/simulation.js',
   'src/core/allsim-adapter.js',
   'src/renderer/camera.js',
   'src/renderer/textures.js',
