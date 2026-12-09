@@ -11,7 +11,8 @@
   "scripts": {
     "test": "node tests/run-all.mjs",
     "serve": "python3 -m http.server 8787",
-    "dev": "python3 -m http.server 8787"
+    "dev": "python3 -m http.server 8787",
+    "build:standalone": "node tools/build-standalone.mjs"
   },
   "keywords": [
     "map-generator",
