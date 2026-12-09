@@ -1,0 +1,336 @@
+// First-Class AllSim Adapter: converts an AllSim Run state directly into a living 3D ATLAS world!
+// Ingests world/geography.json, world/settlements.json, world/factions.json,
+// time/clock.json, and actors/places_known.json (driving real-time Fog of War!).
+
+import { createRng, hashString, clamp } from './rng.js';
+import { HERALDIC_PALETTE, parseTextToBlueprint } from './parser.js';
+import { generateTerrain } from './terrain.js';
+import { generateGeopolitics } from './geopolitics.js';
+
+// Deterministic force-directed spatial embedding of AllSim's location graph using travelMinutes as spring length
+function embedAllSimLocations(topLocations, seed) {
+  const rng = createRng(seed ^ 0x9b31c2);
+  const ids = Object.keys(topLocations);
+  const pos = new Map();
+
+  // Initialize along a golden-angle spiral for deterministic non-overlapping start
+  ids.forEach((id, i) => {
+    const angle = i * 2.399963 + rng.range(-0.15, 0.15);
+    const rad = 0.12 + 0.24 * Math.sqrt((i + 0.5) / Math.max(1, ids.length));
+    pos.set(id, {
+      x: clamp(0.5 + Math.cos(angle) * rad, 0.16, 0.84),
+      y: clamp(0.5 + Math.sin(angle) * rad, 0.16, 0.84),
+      vx: 0,
+      vy: 0,
+    });
+  });
+
+  // Collect edges between top-level locations
+  const edges = [];
+  for (const id of ids) {
+    const loc = topLocations[id];
+    for (const c of loc.connections || []) {
+      if (pos.has(c.to) && id < c.to) {
+        const mins = Math.max(15, Number(c.travelMinutes) || 90);
+        // Logarithmic distance mapping: 30m -> ~0.13, 180m -> ~0.24, 360m -> ~0.31
+        const targetDist = clamp(0.08 + Math.log10(mins / 12 + 1) * 0.16, 0.11, 0.38);
+        edges.push({ a: id, b: c.to, targetDist, mode: c.mode || 'road' });
+      }
+    }
+  }
+
+  // 140 iterations of spring-electrical relaxation
+  for (let iter = 0; iter < 140; iter++) {
+    const cool = 1 - iter / 160;
+    // Repulsion between all pairs
+    for (let i = 0; i < ids.length; i++) {
+      const pa = pos.get(ids[i]);
+      for (let j = i + 1; j < ids.length; j++) {
+        const pb = pos.get(ids[j]);
+        let dx = pb.x - pa.x;
+        let dy = pb.y - pa.y;
+        const d = Math.hypot(dx, dy) || 0.001;
+        const rep = (0.018 / (d * d + 0.01)) * 0.014;
+        dx /= d;
+        dy /= d;
+        pa.vx -= dx * rep;
+        pa.vy -= dy * rep;
+        pb.vx += dx * rep;
+        pb.vy += dy * rep;
+      }
+    }
+    // Spring attraction along travel routes
+    for (const e of edges) {
+      const pa = pos.get(e.a);
+      const pb = pos.get(e.b);
+      let dx = pb.x - pa.x;
+      let dy = pb.y - pa.y;
+      const d = Math.hypot(dx, dy) || 0.001;
+      const diff = (d - e.targetDist) * 0.16;
+      dx /= d;
+      dy /= d;
+      pa.vx += dx * diff;
+      pa.vy += dy * diff;
+      pb.vx -= dx * diff;
+      pb.vy -= dy * diff;
+    }
+    // Mild centering pull & velocity integration
+    for (const id of ids) {
+      const p = pos.get(id);
+      p.vx += (0.5 - p.x) * 0.015;
+      p.vy += (0.5 - p.y) * 0.015;
+      p.x = clamp(p.x + p.vx * cool * 0.45, 0.14, 0.86);
+      p.y = clamp(p.y + p.vy * cool * 0.45, 0.14, 0.86);
+      p.vx *= 0.65;
+      p.vy *= 0.65;
+    }
+  }
+  return pos;
+}
+
+/**
+ * Compute a smooth 256x256 Fog-of-War visibility grid from known/visited locations.
+ * Returns Float32Array in [0..1]:
+ *   1.0 = visited / clearly charted
+ *   0.52 = heard of / rumored outline
+ *   0.0 = Terra Incognita (covered in drifting fog/clouds)
+ */
+export function computeFogField(terrain, settlements, { knownIds = null, visitedIds = null, playerLocationId = null } = {}) {
+  const { width: w, height: h } = terrain;
+  const fog = new Float32Array(w * h);
+
+  if (!knownIds && !visitedIds) {
+    fog.fill(1.0);
+    return fog;
+  }
+
+  const visited = new Set(visitedIds || []);
+  const known = new Set([...(knownIds || []), ...visited]);
+  if (playerLocationId) {
+    visited.add(playerLocationId);
+    known.add(playerLocationId);
+  }
+
+  for (const s of settlements) {
+    const isVisited = visited.has(s.id) || visited.has(s.allSimLocationId);
+    const isKnown = known.has(s.id) || known.has(s.allSimLocationId);
+    if (!isKnown) continue;
+
+    const peakVal = isVisited ? 1.0 : 0.58;
+    const rad = isVisited ? w * 0.20 : w * 0.13;
+    const r2 = rad * rad;
+    const cx = s.px;
+    const cy = s.py;
+    const minX = Math.max(0, Math.floor(cx - rad * 1.4));
+    const maxX = Math.min(w - 1, Math.ceil(cx + rad * 1.4));
+    const minY = Math.max(0, Math.floor(cy - rad * 1.4));
+    const maxY = Math.min(h - 1, Math.ceil(cy + rad * 1.4));
+
+    for (let y = minY; y <= maxY; y++) {
+      const row = y * w;
+      for (let x = minX; x <= maxX; x++) {
+        const d2 = (x - cx) ** 2 + (y - cy) ** 2;
+        if (d2 > r2 * 2.0) continue;
+        const val = peakVal * Math.exp(-d2 / (r2 * 0.55));
+        if (val > fog[row + x]) fog[row + x] = val;
+      }
+    }
+  }
+  return fog;
+}
+
+/**
+ * Convert an AllSim Run state (`S`) into a complete ATLAS World ready for WebGL rendering!
+ */
+export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 256 } = {}) {
+  const seed = Number(S?.meta?.seed) || hashString(S?.meta?.id || S?.overview?.title || 'allsim');
+  const promptText = [
+    S?.overview?.title ? `Title: ${S.overview.title}` : '',
+    S?.overview?.era || '',
+    S?.geography?.climate || '',
+    S?.meta?.playerPrompt || '',
+    ...(S?.geography?.regions || []).map((r) => `${r.name}: ${r.description || ''}`),
+  ].filter(Boolean).join('\n');
+
+  const baseBlueprint = parseTextToBlueprint(promptText, { seed });
+
+  // Identify top-level locations vs interior/child districts (for hierarchical inspection)
+  const allLocs = S?.geography?.locations || {};
+  const topLocations = {};
+  const childrenByParent = {};
+  for (const [id, loc] of Object.entries(allLocs)) {
+    if (loc.parentId && allLocs[loc.parentId]) {
+      (childrenByParent[loc.parentId] ||= []).push({ id, ...loc });
+    } else {
+      topLocations[id] = loc;
+    }
+  }
+
+  // Fallback if all locations had parents
+  if (Object.keys(topLocations).length === 0) {
+    Object.assign(topLocations, allLocs);
+  }
+
+  const embeddedPos = embedAllSimLocations(topLocations, seed);
+
+  // Build faction -> realm list from AllSim world/factions.json
+  const rawFactions = Object.entries(S?.factions || {});
+  const settlementByLocId = new Map();
+  for (const [sid, st] of Object.entries(S?.settlements || {})) {
+    if (st.locationId) settlementByLocId.set(st.locationId, { id: sid, ...st });
+  }
+
+  // Compute each faction's spatial anchor from settlements where it is present
+  const realms = rawFactions.length
+    ? rawFactions.map(([fid, f], idx) => {
+      const presentAnchors = [];
+      for (const [locId, st] of settlementByLocId.entries()) {
+        if ((st.factionsPresent || []).includes(fid) && embeddedPos.has(locId)) {
+          presentAnchors.push(embeddedPos.get(locId));
+        }
+      }
+      const anchor = presentAnchors.length
+        ? {
+          x: presentAnchors.reduce((a, p) => a + p.x, 0) / presentAnchors.length,
+          y: presentAnchors.reduce((a, p) => a + p.y, 0) / presentAnchors.length,
+        }
+        : baseBlueprint.realms[idx % baseBlueprint.realms.length]?.anchor || { x: 0.5, y: 0.5 };
+
+      return {
+        id: fid,
+        name: f.name || fid,
+        government: f.type ? f.type[0].toUpperCase() + f.type.slice(1) : 'Faction',
+        color: HERALDIC_PALETTE[idx % HERALDIC_PALETTE.length],
+        anchor,
+        power: 5 + presentAnchors.length,
+        lore: [].concat(f.publicGoals || []).join(' · ') || f.reputation || '',
+        relations: { ...(f.relations || {}) },
+        coastalPreference: true,
+        mountainPreference: false,
+      };
+    })
+    : baseBlueprint.realms;
+
+  // Map AllSim top-level locations into ATLAS settlements
+  const activeActorId = actorId || S?.meta?.ui?.userActorId || Object.keys(S?.characters || {})[0];
+  const rawPlayerLoc = activeActorId ? S?.characters?.[activeActorId]?.locationId : null;
+  const playerTopLoc = rawPlayerLoc && allLocs[rawPlayerLoc]?.parentId && topLocations[allLocs[rawPlayerLoc].parentId]
+    ? allLocs[rawPlayerLoc].parentId
+    : rawPlayerLoc;
+
+  const actorPlaces = (activeActorId && S?.places?.[activeActorId]) || { known: [], visited: [] };
+  const knownSet = new Set(actorPlaces.known || []);
+  const visitedSet = new Set(actorPlaces.visited || []);
+  if (rawPlayerLoc) { knownSet.add(rawPlayerLoc); visitedSet.add(rawPlayerLoc); }
+  if (playerTopLoc) { knownSet.add(playerTopLoc); visitedSet.add(playerTopLoc); }
+
+  const settlements = Object.entries(topLocations).map(([locId, loc], idx) => {
+    const stRec = settlementByLocId.get(locId);
+    const p = embeddedPos.get(locId) || { x: 0.5, y: 0.5 };
+    const primaryFaction = stRec?.factionsPresent?.[0] || realms[idx % realms.length]?.id || null;
+    const tags = [].concat(loc.tags || []).join(' ').toLowerCase();
+    const isFort = /fort|citadel|keep|abbey|castle|bastion/i.test(`${loc.name} ${tags}`);
+    const isPort = /harbor|port|dock|shipyard|cove|bay|coastal|ferry/i.test(`${loc.name} ${loc.description || ''} ${tags}`);
+    const kind = idx === 0 ? 'capital' : isFort ? 'fortress' : isPort ? 'port' : (stRec?.population > 25000 ? 'city' : 'town');
+
+    return {
+      id: locId,
+      allSimLocationId: locId,
+      name: loc.name || locId,
+      kind,
+      realmId: primaryFaction,
+      anchor: { x: p.x, y: p.y },
+      coastal: isPort,
+      mountain: /mountain|ridge|peak|citadel|hill/i.test(`${loc.name} ${loc.description || ''} ${tags}`),
+      population: stRec?.population || 6500,
+      prosperity: stRec?.ambient?.prosperity ?? 55,
+      unrest: stRec?.ambient?.unrest ?? 25,
+      safety: stRec?.ambient?.safety ?? 60,
+      food: stRec?.ambient?.food ?? 65,
+      description: loc.description || '',
+      children: childrenByParent[locId] || [],
+      discovery: visitedSet.has(locId) ? 'visited' : knownSet.has(locId) ? 'known' : 'unknown',
+      isPlayerHere: locId === playerTopLoc,
+    };
+  });
+
+  // Extract explicit routes & exact AllSim travelMinutes
+  const explicitRoutes = [];
+  const seenPairs = new Set();
+  const exactTravelMinutes = new Map();
+  for (const [locId, loc] of Object.entries(topLocations)) {
+    for (const c of loc.connections || []) {
+      if (!topLocations[c.to]) continue;
+      const key = locId < c.to ? `${locId}|${c.to}` : `${c.to}|${locId}`;
+      if (seenPairs.has(key)) continue;
+      seenPairs.add(key);
+      const isSea = /ferry|ship|boat|sea|sail/i.test(c.mode || '');
+      explicitRoutes.push({
+        fromName: loc.name,
+        toName: topLocations[c.to].name,
+        kind: isSea ? 'sea' : 'road',
+      });
+      if (c.travelMinutes) exactTravelMinutes.set(key, Number(c.travelMinutes));
+    }
+  }
+
+  // Convert AllSim clock minute to time-of-day sun hour
+  const startMin = S?.clock?.calendar?.startMinuteOfDay ?? 480;
+  const totalMin = (startMin + (S?.clock?.minute || 0)) % 1440;
+  const timeOfDay = totalMin / 60;
+
+  // Build customized AllSim Blueprint
+  const blueprint = {
+    ...baseBlueprint,
+    title: S?.overview?.title || S?.meta?.name || baseBlueprint.title,
+    subtitle: `${S?.overview?.era || 'AllSim World'} · ${settlements.length} Places · ${realms.length} Factions`,
+    suggestedStyle: 'warroom',
+    climate: {
+      ...baseBlueprint.climate,
+      timeOfDay,
+    },
+    realms,
+    settlements,
+    explicitRoutes,
+    isAllSim: true,
+    allSimMeta: {
+      runId: S?.meta?.id || null,
+      actorId: activeActorId,
+      actorName: activeActorId ? S?.characters?.[activeActorId]?.name : null,
+      playerLocationId: playerTopLoc,
+      knownCount: [...knownSet].filter((id) => topLocations[id]).length,
+      visitedCount: [...visitedSet].filter((id) => topLocations[id]).length,
+      totalLocations: Object.keys(topLocations).length,
+    },
+  };
+
+  const terrain = generateTerrain(blueprint, { size });
+  const geopolitics = generateGeopolitics(blueprint, terrain);
+
+  // Preserve exact AllSim travelMinutes & discovery metadata on routes/settlements
+  for (const r of geopolitics.routes) {
+    const key = r.fromId < r.toId ? `${r.fromId}|${r.toId}` : `${r.toId}|${r.fromId}`;
+    if (exactTravelMinutes.has(key)) {
+      r.travelMinutes = exactTravelMinutes.get(key);
+    }
+    const aKnown = knownSet.has(r.fromId);
+    const bKnown = knownSet.has(r.toId);
+    r.discovered = aKnown && bKnown;
+  }
+
+  const fogField = fogOfWar
+    ? computeFogField(terrain, geopolitics.settlements, {
+      knownIds: [...knownSet],
+      visitedIds: [...visitedSet],
+      playerLocationId: playerTopLoc,
+    })
+    : new Float32Array(size * size).fill(1.0);
+
+  return {
+    blueprint,
+    terrain,
+    geopolitics,
+    fogField,
+    fogEnabled: fogOfWar,
+  };
+}

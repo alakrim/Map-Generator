@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ATLAS — Living 3D Text-to-Map Cartography Engine</title>
+  <meta name="description" content="Turn text into living 3D maps combining Skyrim topographic relief and real-time drifting clouds with Age of Civilizations borders, diplomacy, multiple artistic styles, and AllSim integration." />
+  <link rel="stylesheet" href="./styles/fonts.css" />
+  <link rel="stylesheet" href="./styles/studio.css" />
+</head>
+<body data-ui-theme="dark">
+  <!-- Full-bleed live WebGL2 + 2D Cartographic Viewport -->
+  <main id="map-viewport" aria-label="Interactive 3D Map Viewport"></main>
+
+  <!-- Top Floating Navigation & Quick Mode Strip -->
+  <header class="hud-top">
+    <div class="brand-cluster">
+      <button id="btn-toggle-drawer" class="icon-btn" title="Toggle Cartographer Drawer" aria-label="Toggle Cartographer Drawer" aria-expanded="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M4 7h16M4 12h12M4 17h16"/>
+        </svg>
+      </button>
+      <div class="brand-titles">
+        <h1>ATLAS</h1>
+        <span id="world-title-badge" class="world-subtitle">Loading Cartography…</span>
+      </div>
+    </div>
+
+    <nav class="quick-strip" aria-label="Map Styles and Modes">
+      <div id="quick-styles" class="pill-group" role="tablist" aria-label="Artistic Styles"></div>
+      <div class="strip-divider" aria-hidden="true"></div>
+      <div id="quick-modes" class="pill-group" role="tablist" aria-label="Map Modes"></div>
+    </nav>
+
+    <div class="top-actions">
+      <button id="btn-export-open" class="hud-action-btn" title="Export PNG, JSON or AllSim Embed Code">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span>Export</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Left Collapsible Cartographer's Drawer -->
+  <aside id="studio-drawer" class="studio-drawer" aria-label="Cartographer Controls">
+    <div class="drawer-tabs" role="tablist">
+      <button class="drawer-tab active" data-tab="forge" role="tab" aria-selected="true">Text Forge</button>
+      <button class="drawer-tab" data-tab="atmosphere" role="tab" aria-selected="false">Styles & Sky</button>
+      <button class="drawer-tab" data-tab="atlas" role="tab" aria-selected="false">Atlas Index</button>
+    </div>
+
+    <!-- TAB 1: TEXT TO MAP FORGE -->
+    <section id="tab-forge" class="drawer-pane active">
+      <div class="field-block">
+        <div class="field-header">
+          <label for="prompt-input">Describe Your World</label>
+          <span class="field-hint">Ctrl+Enter to forge</span>
+        </div>
+        <textarea id="prompt-input" rows="7" spellcheck="false" placeholder="Describe continents, seas, mountain ranges, kingdoms, wars, alliances, capitals, ports, and trade roads…"></textarea>
+      </div>
+
+      <div class="forge-controls">
+        <button id="btn-forge" class="btn-primary">Forge World</button>
+        <button id="btn-variant" class="btn-secondary" title="Keep text, roll new geography seed">New Variant</button>
+      </div>
+
+      <div class="seed-row">
+        <label for="seed-input">Seed</label>
+        <input id="seed-input" type="text" placeholder="Auto from text" />
+        <label class="inline-check">
+          <input id="chk-autostyle" type="checkbox" checked />
+          <span>Auto style</span>
+        </label>
+      </div>
+
+      <details class="llm-architect">
+        <summary>Optional AI Architect (OpenRouter BYOK)</summary>
+        <div class="llm-body">
+          <p class="small-copy">100% of ATLAS runs offline locally. Optionally add an OpenRouter API key to let an LLM expand short ideas into richer lore blueprints.</p>
+          <input id="llm-key" type="password" placeholder="sk-or-v1-… (stored in session only)" autocomplete="off" />
+          <input id="llm-model" type="text" value="openai/gpt-4o-mini" placeholder="Model ID" />
+          <button id="btn-forge-llm" class="btn-secondary full-w">Forge with AI Architect</button>
+        </div>
+      </details>
+
+      <div class="section-heading">Curated Worlds & AllSim Demo</div>
+      <div id="preset-list" class="preset-list"></div>
+    </section>
+
+    <!-- TAB 2: STYLES & LIVING ATMOSPHERE -->
+    <section id="tab-atmosphere" class="drawer-pane">
+      <div class="section-heading">Artistic Map Styles</div>
+      <div id="style-gallery" class="style-gallery"></div>
+
+      <div class="section-heading">Time of Day & Sunlight</div>
+      <div class="time-presets">
+        <button class="mini-pill" data-hour="6.8">Dawn</button>
+        <button class="mini-pill" data-hour="12.5">Noon</button>
+        <button class="mini-pill" data-hour="17.4">Golden</button>
+        <button class="mini-pill" data-hour="19.2">Dusk</button>
+        <button class="mini-pill" data-hour="22.5">Night</button>
+      </div>
+      <div class="slider-row">
+        <label for="slider-time">Sun Hour</label>
+        <input id="slider-time" type="range" min="0" max="24" step="0.1" value="15.2" />
+        <span id="val-time" class="mono-val">15:12</span>
+      </div>
+
+      <div class="section-heading">Skyrim Clouds & Weather</div>
+      <div class="slider-row">
+        <label for="slider-clouds">Cloud Cover</label>
+        <input id="slider-clouds" type="range" min="0" max="1" step="0.02" value="0.56" />
+        <span id="val-clouds" class="mono-val">56%</span>
+      </div>
+      <div class="slider-row">
+        <label for="slider-wind">Wind Speed</label>
+        <input id="slider-wind" type="range" min="0" max="2.6" step="0.05" value="1.0" />
+        <span id="val-wind" class="mono-val">1.0×</span>
+      </div>
+      <div class="slider-row">
+        <label for="slider-relief">3D Relief</label>
+        <input id="slider-relief" type="range" min="0.3" max="1.8" step="0.05" value="1.0" />
+        <span id="val-relief" class="mono-val">1.0×</span>
+      </div>
+      <div class="slider-row">
+        <label for="select-weather">Weather</label>
+        <select id="select-weather">
+          <option value="clouds">High Clouds</option>
+          <option value="snow">Nordic Snowfall</option>
+          <option value="mist">Valley Mist</option>
+          <option value="storm">Tempest Front</option>
+          <option value="embers">Volcanic Embers</option>
+          <option value="sandstorm">Desert Dust</option>
+          <option value="clear">Clear Skies</option>
+        </select>
+      </div>
+
+      <div class="section-heading">Cartographic Layers</div>
+      <div class="layer-toggles">
+        <label class="toggle-chip"><input id="chk-borders" type="checkbox" checked /><span>Borders</span></label>
+        <label class="toggle-chip"><input id="chk-labels" type="checkbox" checked /><span>Labels</span></label>
+        <label class="toggle-chip"><input id="chk-routes" type="checkbox" checked /><span>Roads & Sea</span></label>
+        <label class="toggle-chip"><input id="chk-clouds" type="checkbox" checked /><span>3D Clouds</span></label>
+        <label class="toggle-chip"><input id="chk-weather" type="checkbox" checked /><span>Particles</span></label>
+      </div>
+    </section>
+
+    <!-- TAB 3: ATLAS INDEX (REALMS & PLACES SEARCH) -->
+    <section id="tab-atlas" class="drawer-pane">
+      <div class="field-block">
+        <input id="atlas-search" type="search" placeholder="Filter realms, cities, fortresses…" aria-label="Filter realms and settlements" />
+      </div>
+      <div class="section-heading">Realms & Powers</div>
+      <div id="realm-index" class="index-list"></div>
+      <div class="section-heading">Settlements & Landmarks</div>
+      <div id="settlement-index" class="index-list"></div>
+    </section>
+  </aside>
+
+  <!-- Right Context-Sensitive Dossier Card (Hidden until a Realm/Province/Settlement is selected) -->
+  <aside id="dossier-card" class="dossier-card" hidden aria-label="Selected Location Dossier">
+    <div class="dossier-head">
+      <div class="dossier-eyebrow">
+        <span id="dossier-swatch" class="swatch-dot"></span>
+        <span id="dossier-kind">SETTLEMENT</span>
+      </div>
+      <button id="btn-close-dossier" class="icon-btn small" aria-label="Close Dossier">✕</button>
+    </div>
+    <h2 id="dossier-name">—</h2>
+    <p id="dossier-sub" class="dossier-sub"></p>
+    <p id="dossier-desc" class="dossier-desc"></p>
+
+    <div id="dossier-metrics" class="dossier-metrics"></div>
+    <div id="dossier-extra"></div>
+  </aside>
+
+  <!-- Bottom-Center Era Chronicle / Geopolitical Timeline Bar -->
+  <section class="chronicle-bar" aria-label="Era Chronicle History Simulator">
+    <div class="chronicle-controls">
+      <button id="btn-hist-play" class="icon-btn accent" title="Play / Pause Living Borders (Space)" aria-label="Play Era Chronicle">▶</button>
+      <button id="btn-hist-step" class="icon-btn" title="Advance +1 Year" aria-label="Step Forward One Year">⏭</button>
+      <button id="btn-hist-reset" class="icon-btn" title="Reset Borders to Year 0" aria-label="Reset History">↺</button>
+      <div class="year-readout">
+        <span class="year-label">YEAR</span>
+        <strong id="val-year">1142</strong>
+      </div>
+      <input id="slider-history" type="range" min="0" max="0" value="0" aria-label="History Timeline Scrubber" />
+    </div>
+    <div id="chronicle-ticker" class="chronicle-ticker">Drag to pan · Scroll to zoom through clouds · Right-drag or Shift-drag to tilt & orbit</div>
+  </section>
+
+  <!-- Bottom-Right Cartographic Instruments (Compass Rose, Zoom/Tilt, Live Telemetry) -->
+  <aside class="instruments-cluster" aria-label="Map Navigation Instruments">
+    <button id="compass-rose" class="compass-btn" title="Click to orient True North" aria-label="Compass Rose — Reset North">
+      <svg id="compass-svg" viewBox="0 0 64 64" width="54" height="54">
+        <circle cx="32" cy="32" r="28" fill="none" stroke="currentColor" stroke-opacity="0.28" stroke-width="1.2" />
+        <circle cx="32" cy="32" r="23" fill="none" stroke="currentColor" stroke-opacity="0.16" stroke-dasharray="2 3" stroke-width="1" />
+        <polygon points="32,7 36.5,32 32,27 27.5,32" fill="var(--accent)" />
+        <polygon points="32,57 36.5,32 32,37 27.5,32" fill="currentColor" fill-opacity="0.45" />
+        <polygon points="57,32 32,35.5 36,32 32,28.5" fill="currentColor" fill-opacity="0.35" />
+        <polygon points="7,32 32,35.5 28,32 32,28.5" fill="currentColor" fill-opacity="0.35" />
+        <circle cx="32" cy="32" r="2.6" fill="var(--accent)" />
+        <text x="32" y="16" text-anchor="middle" font-family="Cinzel, serif" font-size="7" font-weight="700" fill="var(--accent)">N</text>
+      </svg>
+    </button>
+
+    <div class="nav-stack">
+      <button id="btn-zoom-in" class="icon-btn" title="Zoom In (+)" aria-label="Zoom In">+</button>
+      <button id="btn-zoom-out" class="icon-btn" title="Zoom Out (-)" aria-label="Zoom Out">−</button>
+      <button id="btn-tilt-low" class="icon-btn" title="Lower Horizon (Skyrim 3D View)" aria-label="Tilt Lower">◿</button>
+      <button id="btn-tilt-top" class="icon-btn" title="Top-Down Strategy View" aria-label="Tilt Top-Down">⊞</button>
+      <button id="btn-reset-view" class="icon-btn" title="Reset Camera (R)" aria-label="Reset Camera">⌖</button>
+    </div>
+
+    <div class="telemetry-bar" id="telemetry-bar">
+      <span id="telemetry-place">Move cursor over land</span>
+      <span id="telemetry-coords" class="mono-val">0.0°N · 0.0°E · 0m</span>
+    </div>
+  </aside>
+
+  <!-- Export & SDK Embed Modal -->
+  <div id="export-modal" class="modal-backdrop" hidden>
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+      <div class="dossier-head">
+        <h2 id="export-modal-title">Export & Embed Map</h2>
+        <button id="btn-export-close" class="icon-btn small" aria-label="Close Export Modal">✕</button>
+      </div>
+      <p class="small-copy">Export a crisp live snapshot, save the reproducible world blueprint JSON, or embed the zero-dependency ES module directly into AllSim or any web app.</p>
+      <div class="export-actions">
+        <button id="btn-dl-png" class="btn-primary">Download PNG Snapshot</button>
+        <button id="btn-dl-json" class="btn-secondary">Download Blueprint JSON</button>
+      </div>
+      <div class="section-heading">AllSim / Web SDK Integration Snippet</div>
+      <pre id="sdk-snippet" class="code-box"></pre>
+      <button id="btn-copy-snippet" class="btn-secondary full-w">Copy Integration Code</button>
+    </div>
+  </div>
+
+  <!-- Toast feedback -->
+  <div id="studio-toast" class="studio-toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./src/ui/studio.js"></script>
+</body>
+</html>

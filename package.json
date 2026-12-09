@@ -1,0 +1,26 @@
+{
+  "name": "atlas-map-generator",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "ATLAS: Real-time 3D/2.5D text-to-map cartographic engine blending Skyrim living relief and atmospheric clouds with Age of Civilizations geopolitics, borders, and multiple artistic styles.",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./allsim": "./src/core/allsim-adapter.js"
+  },
+  "scripts": {
+    "test": "node tests/run-all.mjs",
+    "serve": "python3 -m http.server 8787",
+    "dev": "python3 -m http.server 8787"
+  },
+  "keywords": [
+    "map-generator",
+    "cartography",
+    "webgl2",
+    "procedural-generation",
+    "fantasy-map",
+    "grand-strategy",
+    "allsim"
+  ],
+  "license": "MIT"
+}

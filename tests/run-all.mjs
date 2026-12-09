@@ -1,0 +1,18 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const suites = [
+  'parser.test.mjs',
+  'terrain.test.mjs',
+  'geopolitics.test.mjs',
+  'simulation.test.mjs',
+  'allsim-adapter.test.mjs',
+];
+
+for (const file of suites) {
+  execFileSync(process.execPath, [path.join(dir, file)], { stdio: 'inherit' });
+}
+
+console.log(`\nAll ${suites.length} ATLAS test suites passed.`);
