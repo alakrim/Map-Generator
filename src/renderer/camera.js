@@ -103,14 +103,15 @@ export function mat4Invert(m) {
 
 export class MapCamera {
   constructor() {
-    this.minDistance = 0.25;
+    this.minDistance = 0.13;
     this.maxDistance = 2.55;
-    this.minPitch = 0.42; // Dramatic low-angle Skyrim horizon flight (~24 deg)
+    this.minPitch = 0.38; // Dramatic low-angle Skyrim horizon flight (~22 deg)
     this.maxPitch = 1.48; // Nearly top-down grand strategy view (~85 deg)
     this.fov = (42 * Math.PI) / 180;
 
     // Live smoothed state
     this.targetX = 0;
+    this.targetY = 0.03;
     this.targetZ = 0.02;
     this.distance = 1.94;
     this.pitch = 1.04;
@@ -118,6 +119,7 @@ export class MapCamera {
 
     // Desired target state (exponentially damped toward every frame)
     this.goalX = 0;
+    this.goalTargetY = 0.03;
     this.goalZ = 0.02;
     this.goalDistance = 1.94;
     this.goalPitch = 1.04;
@@ -150,6 +152,7 @@ export class MapCamera {
 
   setViewportDefaults() {
     this.goalX = 0;
+    this.goalTargetY = 0.03;
     this.goalZ = 0.02;
     this.goalDistance = 1.94;
     this.goalPitch = 1.04;
@@ -157,9 +160,10 @@ export class MapCamera {
     this.autoTilt = true;
   }
 
-  flyToUV(u, v, { distance = 0.62, pitch = 0.68, yaw = null } = {}) {
+  flyToUV(u, v, { distance = 0.62, pitch = 0.68, yaw = null, targetY = null } = {}) {
     this.goalX = clamp(u * 2 - 1, -0.92, 0.92);
     this.goalZ = clamp(v * 2 - 1, -0.92, 0.92);
+    if (targetY !== null) this.goalTargetY = clamp(targetY, 0.02, 0.45);
     this.goalDistance = clamp(distance, this.minDistance, this.maxDistance);
     if (pitch !== null) {
       this.goalPitch = clamp(pitch, this.minPitch, this.maxPitch);
@@ -199,7 +203,7 @@ export class MapCamera {
 
     // Zoom smoothly toward cursor point on ground plane
     if (anchorScreenX !== null && anchorScreenY !== null) {
-      const hitBefore = this.rayPlaneIntersect(anchorScreenX, anchorScreenY, 0.03);
+      const hitBefore = this.rayPlaneIntersect(anchorScreenX, anchorScreenY, this.targetY);
       this.goalDistance = nextDist;
       if (hitBefore) {
         const pull = 1 - nextDist / prevDist;
@@ -227,6 +231,7 @@ export class MapCamera {
   step(dtSec) {
     const k = 1 - Math.exp(-Math.min(0.05, dtSec) * 11.5);
     this.targetX = lerp(this.targetX, this.goalX, k);
+    this.targetY = lerp(this.targetY, this.goalTargetY, k);
     this.targetZ = lerp(this.targetZ, this.goalZ, k);
     this.distance = lerp(this.distance, this.goalDistance, k);
     this.pitch = lerp(this.pitch, this.goalPitch, k);
@@ -241,11 +246,12 @@ export class MapCamera {
     const cosY = Math.cos(this.yaw);
 
     this.eye[0] = this.targetX + this.distance * cosP * sinY;
-    this.eye[1] = 0.03 + this.distance * sinP;
+    this.eye[1] = this.targetY + this.distance * sinP;
     this.eye[2] = this.targetZ + this.distance * cosP * cosY;
 
-    this.proj = mat4Perspective(this.fov, this.width / this.height, 0.04, 14.0);
-    this.view = mat4LookAt(this.eye, [this.targetX, 0.03, this.targetZ], [0, 1, 0]);
+    const near = Math.max(0.012, Math.min(0.04, this.distance * 0.05));
+    this.proj = mat4Perspective(this.fov, this.width / this.height, near, 14.0);
+    this.view = mat4LookAt(this.eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
     this.viewProj = mat4Multiply(this.proj, this.view);
     const inv = mat4Invert(this.viewProj);
     if (inv) this.invViewProj = inv;

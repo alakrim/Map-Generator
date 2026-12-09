@@ -77,4 +77,26 @@ assert.equal(xianxia.climateId, 'misty_highland');
 assert.equal(xianxia.style, 'xianxia');
 assert.equal(xianxia.realms.length, 0);
 
+// 6. Phase 3: Lowercase "a busy empire with many cities" honors explicit urban density & lowland relief WITHOUT fabricating rivals!
+const busyEmpire = parseTextToBlueprint('A busy empire with many cities', {
+  landform: 'continent',
+  climateId: 'temperate',
+  style: 'skyrim',
+});
+assert.equal(busyEmpire.validation.valid, true, `Busy empire should validate cleanly: ${JSON.stringify(busyEmpire.validation.missing)}`);
+assert.equal(busyEmpire.scope, 'political');
+assert.equal(busyEmpire.realms.length, 1, 'Must create ONLY the 1 explicitly requested empire (never invent rival factions)');
+assert.equal(busyEmpire.urbanDensity, 'busy', 'Must detect busy urban density from "busy ... many cities"');
+assert.equal(busyEmpire.reliefProfile, 'lowland', 'Must default to habitable lowland plains/valleys rather than wall-to-wall mountains');
+assert.equal(busyEmpire.connectSettlements, true, 'Busy empire auto-connects its trade highway network');
+
+// 7. Exact numeric city count ("16 cities") + fertile plains landform detection
+const numbered = parseTextToBlueprint('Title: Solaria\nA sprawling temperate kingdom across fertile plains with 16 cities in skyrim style.');
+assert.equal(numbered.validation.valid, true);
+assert.equal(numbered.landform, 'plains_heartland');
+assert.equal(numbered.realms.length, 1);
+assert.equal(numbered.realms[0].name, 'Solaria');
+assert.equal(numbered.requestedCityCount, 16);
+assert.equal(numbered.reliefProfile, 'lowland');
+
 console.log('PASS parser.test.mjs');

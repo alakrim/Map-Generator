@@ -98,6 +98,7 @@ uniform sampler2D uIdTex;
 uniform sampler2D uRealmLutTex;
 uniform sampler2D uNoiseTex;  // Cloud & silk/water atlas
 uniform sampler2D uDetailTex; // Mipmapped high-frequency rock crag / tree canopy / eroded grit / ink hatch atlas!
+uniform sampler2D uUrbanTex;  // R=urbanCore, G=farmField, B=roadMask, A=settlementHeat
 
 uniform vec3 uCameraPos;
 uniform vec3 uSunDir;
@@ -109,6 +110,7 @@ uniform float uTime;
 uniform float uSeaLevel;
 uniform float uReliefScale;
 uniform float uTexelSize;
+uniform float uZoom;          // 0.0 orbital -> 1.0 deep tactical close-up!
 
 uniform int uStyleMode;       // 0=skyrim, 1=parchment, 2=political, 3=warroom, 4=xianxia (Chinese Scroll), 5=orbital
 uniform int uMapMode;         // 0=hybrid, 1=terrain, 2=political, 3=diplomacy, 4=prosperity, 5=fog
@@ -134,6 +136,12 @@ uniform float uSelectedRealm;
 uniform int uShadowSteps;
 
 out vec4 fragColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
 
 float sampleCloudShadow(vec2 uv) {
   vec2 p = uv * 1.25 + uWindOffset;
@@ -239,8 +247,12 @@ void main() {
   float realmId = idData.r;
   float provId = idData.g;
 
-  // Sub-texel organic fractal coastline detail (eliminates zoomed-in shoreline stairsteps!)
-  float shorePerturb = ((detCoarse.r - 0.5) * 0.010 + (detFine.b - 0.5) * 0.005) * smoothstep(0.42, 0.54, coastDist);
+  vec4 uData = texture(uUrbanTex, vUv);
+  float urbanCore = uData.r;
+
+  // Sub-texel organic coastline curve strictly along the shore edge (never punching water holes into flat inland plains or coastal cities!)
+  float shoreBand = exp(-pow((coastDist - 0.50) * 32.0, 2.0)) * (1.0 - smoothstep(0.08, 0.25, urbanCore));
+  float shorePerturb = ((detCoarse.r - 0.5) * 0.0038 + (detFine.b - 0.5) * 0.0018) * shoreBand;
   float effElev = elev + shorePerturb;
   bool isLand = effElev > uSeaLevel;
   float alt = max(0.0, (effElev - uSeaLevel) / max(0.001, 1.0 - uSeaLevel));
@@ -448,6 +460,127 @@ void main() {
       baseCol = surf * (skyFill + diffuse) + uSunColor * (riverSpec + snowSpec);
     }
 
+    // ======================== CULTIVATED FARMLANDS, IMPERIAL ROADS & ARCHITECTURAL CITY GRIDS ========================
+    // Progressive Zoom LOD: subtle warm cultivated basins & towns from orbit,
+    // resolving into crisp pastoral strip fields, hedgerows, stone boulevards, curtain walls & tiny pitched rooftops up close!
+    float farmMask  = uData.g * (1.0 - riverMask * 0.85);
+    float roadSurf  = uData.b * (1.0 - riverMask * 0.75);
+    float zoomMid   = smoothstep(0.18, 0.56, uZoom);
+    float zoomClose = smoothstep(0.36, 0.80, uZoom);
+
+    // 1. Cultivated Agricultural Patchwork Fields (or contour-hugging emerald terraced paddies in Chinese Scroll!)
+    if (farmMask > 0.08 && uStyleMode != 3 && uStyleMode != 5) {
+      float fm = smoothstep(0.08, 0.52, farmMask);
+      if (uStyleMode == 4) {
+        // Traditional Chinese terraced hillside rice paddies (梯田)
+        float terrace = abs(fract(alt * 64.0 + grit * 0.35) - 0.5);
+        float ridgeLine = 1.0 - smoothstep(0.0, 0.10, terrace);
+        vec3 paddyCol = mix(vec3(0.46, 0.58, 0.34), vec3(0.70, 0.68, 0.38), smoothstep(0.3, 0.8, grit));
+        paddyCol = mix(paddyCol, vec3(0.22, 0.34, 0.22), ridgeLine * (0.30 + 0.42 * zoomClose));
+        baseCol = mix(baseCol, paddyCol * mix(0.84, 1.06, wrapLight * totalShadow), fm * (0.24 + 0.26 * zoomMid));
+      } else {
+        // Rotated pastoral strip-field patchwork (golden wheat, emerald pasture, tilled loam & dark tree hedgerows!)
+        vec2 fUv = (mat2(0.84, -0.54, 0.54, 0.84) * vUv) * vec2(56.0, 88.0);
+        vec2 cell = floor(fUv);
+        vec2 cf = fract(fUv);
+        float h = hash21(cell);
+        vec3 cropCol = h < 0.34 ? vec3(0.56, 0.50, 0.24) // Sunlit golden wheat
+          : h < 0.70 ? vec3(0.28, 0.44, 0.19)            // Lush grazing pasture
+          : vec3(0.42, 0.36, 0.23);                      // Plowed fertile loam
+        float hedge = 1.0 - smoothstep(0.025, 0.085, min(min(cf.x, 1.0 - cf.x), min(cf.y, 1.0 - cf.y)));
+        float furrow = sin((h > 0.5 ? cf.x : cf.y) * 44.0) * 0.035 * zoomClose;
+        cropCol = mix(cropCol + furrow, vec3(0.11, 0.21, 0.09), hedge * (0.28 + 0.52 * zoomMid));
+        vec3 litCrop = uStyleMode == 1
+          ? mix(vec3(0.84, 0.77, 0.58), cropCol * 1.15, 0.45)
+          : cropCol * (uAmbientColor * ao + uSunColor * ndl * totalShadow * 1.08);
+        baseCol = mix(baseCol, litCrop, fm * (0.28 + 0.34 * zoomMid));
+      }
+    }
+
+    // 2. Ground-Carved Packed-Earth / Cobble Highway Ribbons (sharpen as you descend!)
+    if (roadSurf > 0.14) {
+      float rm = smoothstep(0.14, 0.58, roadSurf) * (0.24 + 0.56 * zoomMid);
+      vec3 roadCol = uStyleMode == 4 ? vec3(0.68, 0.55, 0.38)
+        : uStyleMode == 1 ? vec3(0.56, 0.44, 0.30)
+        : uStyleMode == 3 ? vec3(0.42, 0.36, 0.22)
+        : vec3(0.54, 0.47, 0.36) * (uAmbientColor + uSunColor * ndl * totalShadow);
+      baseCol = mix(baseCol, roadCol, rm * 0.65);
+    }
+
+    // 3. Ultra-Fine Organic Architectural Walled Cities (tiny pitched rooftops, boulevards, plazas & stone walls!)
+    if (urbanCore > 0.14) {
+      float uMask = smoothstep(0.14, 0.46, urbanCore);
+      // Organic angled street coordinate warp so medieval quarters feel curved and lived-in, NOT a rigid chessboard!
+      vec2 warpOff = (nSample.rg - 0.5) * 0.0024;
+      vec2 rotUv = mat2(0.92, -0.39, 0.39, 0.92) * (vUv + warpOff);
+
+      // Major stone avenues (coarse) vs dense individual pitched houses (fine 680x)
+      vec2 avUv = fract(rotUv * 220.0);
+      float mainAvenue = 1.0 - smoothstep(0.035, 0.085, min(min(avUv.x, 1.0 - avUv.x), min(avUv.y, 1.0 - avUv.y)));
+
+      vec2 hUv = rotUv * vec2(660.0, 560.0);
+      vec2 bCell = floor(hUv);
+      vec2 bf = fract(hUv);
+      float bh = hash21(bCell);
+      float bh2 = hash21(bCell + vec2(37.2, 91.7));
+
+      // Narrow cobblestone alleys + tiny sunlit courtyard gardens between pitched houses
+      float alley = 1.0 - smoothstep(0.08, 0.17, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y)));
+      float isPlaza = smoothstep(0.76, 0.90, urbanCore) * (1.0 - smoothstep(0.18, 0.42, length(avUv - 0.5)));
+      float street = clamp(mainAvenue * 0.95 + alley * 0.72 + isPlaza * 0.85, 0.0, 1.0);
+
+      // Crisp 3D pitched roof shading (sunlit roof slope vs shaded roof slope!)
+      float pitchCoord = bh2 > 0.5 ? bf.x : bf.y;
+      float roofShade = mix(0.76, 1.18, smoothstep(0.42, 0.58, pitchCoord));
+      float wallRing = smoothstep(0.16, 0.25, urbanCore) * (1.0 - smoothstep(0.28, 0.39, urbanCore));
+
+      vec3 roofCol;
+      vec3 streetCol;
+      vec3 wallCol;
+      if (uStyleMode == 4) {
+        // Chinese Imperial Courtyard Cities: slate-grey curved tile roofs, vermilion central palace halls & grey brick walls!
+        roofCol = (bh > 0.78 && urbanCore > 0.52) ? vec3(0.74, 0.24, 0.18) : mix(vec3(0.24, 0.28, 0.30), vec3(0.40, 0.43, 0.41), bh);
+        streetCol = vec3(0.76, 0.70, 0.56);
+        wallCol = vec3(0.28, 0.24, 0.20);
+      } else if (uStyleMode == 1) {
+        roofCol = mix(vec3(0.60, 0.34, 0.22), vec3(0.46, 0.33, 0.24), bh);
+        streetCol = vec3(0.84, 0.76, 0.60);
+        wallCol = vec3(0.30, 0.22, 0.14);
+      } else if (uStyleMode == 3 || uStyleMode == 5) {
+        roofCol = mix(vec3(0.24, 0.32, 0.42), vec3(0.56, 0.48, 0.30), bh);
+        streetCol = vec3(0.10, 0.14, 0.20);
+        wallCol = vec3(0.76, 0.62, 0.34);
+      } else {
+        // Skyrim / Political: warm terracotta tiles, weathered cedar shingle, limestone & slate roofs!
+        roofCol = bh < 0.48 ? vec3(0.60, 0.33, 0.22)
+          : bh < 0.78 ? vec3(0.50, 0.44, 0.35)
+          : vec3(0.34, 0.38, 0.43);
+        streetCol = vec3(0.66, 0.60, 0.49);
+        wallCol = vec3(0.76, 0.72, 0.63);
+      }
+      roofCol *= mix(1.0, roofShade, zoomClose);
+
+      // Hide tiny village blobs at orbital distance; unveil rich dense city roofs & stone streets smoothly on zoom!
+      float tierVis = urbanCore > 0.45 ? mix(0.42, 0.96, zoomMid) : mix(0.0, 0.88, smoothstep(0.26, 0.62, uZoom));
+      vec3 cityFar = mix(roofCol, streetCol, 0.36);
+      vec3 cityNear = mix(roofCol, streetCol, street * 0.86);
+      vec3 cityCol = mix(cityFar, cityNear, smoothstep(0.16, 0.56, uZoom));
+      cityCol = mix(cityCol, wallCol, wallRing * (0.42 + 0.50 * zoomClose));
+
+      vec3 litCity = (uStyleMode == 1 || uStyleMode == 4)
+        ? cityCol * mix(0.82, 1.08, wrapLight * totalShadow)
+        : cityCol * (uAmbientColor * 1.12 + uSunColor * ndl * totalShadow * 1.15);
+      baseCol = mix(baseCol, litCity, uMask * tierVis);
+    }
+
+    // 4. Zoom-Revealed Fine Topographic Elevation Contours (invisible from orbit, crisp relief reading up close!)
+    if (uZoom > 0.46 && uStyleMode != 3) {
+      float cVis = smoothstep(0.46, 0.86, uZoom) * smoothstep(0.08, 0.45, slope);
+      float fineC = 1.0 - smoothstep(0.0, 0.06, abs(fract(alt * 34.0) - 0.5));
+      vec3 cTint = (uStyleMode == 1 || uStyleMode == 4) ? vec3(0.24, 0.18, 0.12) : vec3(0.06, 0.08, 0.10);
+      baseCol = mix(baseCol, cTint, fineC * cVis * 0.22);
+    }
+
     // ======================== RAZOR-SHARP SCREEN-SPACE DERIVATIVE BORDERS ========================
     if (uShowBorders > 0.5 && uMapMode != 1) {
       float lutRow = uMapMode == 3 ? 0.75 : 0.25;
@@ -483,11 +616,13 @@ void main() {
         float fwR = max(fwidth(rDist), 0.007);
         float fwP = max(fwidth(pDist), 0.010);
 
-        // Tight refined inner border ribbon (keeps craggy terrain underneath 100% crisp!)
+        // Tight refined inner border ribbon (keeps craggy terrain, farmlands & cities 100% crisp underneath!)
         float innerBevel = (1.0 - smoothstep(0.03, 0.30, rDist));
-        float interiorFill = fillAlpha * (uMapMode == 0 ? 0.36 : 0.78);
+        float interiorFill = fillAlpha * (uMapMode == 0 ? 0.30 : 0.74);
         float bevelBoost = uMapMode == 0 ? 0.40 : 0.22;
         float combinedFill = clamp(interiorFill + innerBevel * bevelBoost, 0.0, 0.78);
+        // Slightly attenuate interior political tint over dense cities/farms when zoomed in close so architecture shines!
+        combinedFill *= mix(1.0, 0.45, smoothstep(0.18, 0.55, urbanCore) * zoomMid);
 
         vec3 shadedFill = fillCol * mix(0.48, 1.24, clamp(wrapLight * ao * totalShadow, 0.0, 1.0));
         baseCol = mix(baseCol, shadedFill, combinedFill * uBorderOpacity);
@@ -524,11 +659,11 @@ void main() {
       }
     }
 
-    // ======================== SETTLEMENT ARCHITECTURAL FOOTPRINTS & NIGHT LIGHTS ========================
+    // ======================== LANTERN-LIT NIGHT CITY CONSTELLATIONS ========================
     if (cityHeat > 0.05 && uCityLightBoost > 0.04) {
-      float nightGlow = mix(0.20, 1.35, uNightFactor);
+      float nightGlow = mix(0.14, 1.45, uNightFactor);
       float urbanGrid = smoothstep(0.36, 0.84, detFine.g) * 0.65 + 0.35;
-      baseCol += vec3(1.0, 0.74, 0.32) * pow(cityHeat, 1.35) * urbanGrid * nightGlow * uCityLightBoost * 0.75;
+      baseCol += vec3(1.0, 0.74, 0.32) * pow(cityHeat, 1.35) * urbanGrid * nightGlow * uCityLightBoost * 0.78;
     }
   }
 

@@ -4,7 +4,7 @@
 // Reports any missing mandatory parameters via validateMapSpec().
 
 import { hashString, clamp } from './rng.js';
-import { validateMapSpec, climatePresetById, VALID_STYLE_IDS } from './spec.js';
+import { validateMapSpec, climatePresetById, VALID_STYLE_IDS, URBAN_DENSITY_SET, RELIEF_PROFILE_SET } from './spec.js';
 
 // Harmonious, refined heraldic & mineral pigment palette (assigned deterministically to explicitly named territories)
 export const HERALDIC_PALETTE = [
@@ -21,16 +21,17 @@ export const HERALDIC_PALETTE = [
 ];
 
 const LANDFORM_DETECT = [
-  { id: 'karst_peaks',     re: /\b(karst|immortal peaks?|cultivation|xianxia|wuxia|spirit\w*\s+peaks?|misty\s+peaks?|jade\s+peaks?|tian|shenzhou|sect\s+peaks?|shanshui|chinese)\b/gi, weight: 1.7 },
-  { id: 'fjordland',       re: /\b(fjord|nordic|glacier|glacial|skyrim|viking|ice\s+coast|frozen\s+north|northern\s+fjords?)\b/gi, weight: 1.6 },
-  { id: 'twin_continents', re: /\b(twin\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?lands|eastern\s+continent|western\s+continent|sundered\s+continents?)\b/gi, weight: 1.75 },
-  { id: 'inland_sea',      re: /\b(inland\s+sea|mediterranean|ringed\s+sea|inner\s+sea|mare\s+\w+|surrounding\s+the\s+(?:great\s+)?sea)\b/gi, weight: 1.6 },
-  { id: 'archipelago',     re: /\b(archipelago|chain\s+of\s+islands?|shattered\s+isles?|island\s+chain|atolls?|islands?\s+of)\b/gi, weight: 1.5 },
-  { id: 'river_delta',     re: /\b(river\s+delta|estuary|alluvial|great\s+river|floodplain|marsh\s+delta)\b/gi, weight: 1.45 },
-  { id: 'mountain_basin',  re: /\b(mountain\s+basin|highland\s+basin|alpine\s+basin|ringed\s+valley|plateau)\b/gi, weight: 1.45 },
-  { id: 'peninsula',       re: /\b(peninsula|promontory|isthmus|cape\s+of)\b/gi, weight: 1.4 },
-  { id: 'pangaea',         re: /\b(supercontinent|pangaea|vast\s+heartland|inland\s+continent)\b/gi, weight: 1.35 },
-  { id: 'continent',       re: /\b(continent|mainland|landmass|coastal\s+realm|world\s+map)\b/gi, weight: 1.0 },
+  { id: 'karst_peaks',      re: /\b(karst|immortal peaks?|cultivation|xianxia|wuxia|spirit\w*\s+peaks?|misty\s+peaks?|jade\s+peaks?|tian|shenzhou|sect\s+peaks?|shanshui)\b/gi, weight: 1.7 },
+  { id: 'fjordland',        re: /\b(fjords?|nordic|glacier|glacial|viking|ice\s+coast|frozen\s+north|northern\s+fjords?)\b/gi, weight: 1.6 },
+  { id: 'twin_continents',  re: /\b(twin\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?lands|eastern\s+continent|western\s+continent|sundered\s+continents?)\b/gi, weight: 1.75 },
+  { id: 'inland_sea',       re: /\b(inland\s+sea|mediterranean|ringed\s+sea|inner\s+sea|mare\s+\w+|surrounding\s+the\s+(?:great\s+)?sea)\b/gi, weight: 1.6 },
+  { id: 'archipelago',      re: /\b(archipelago|chain\s+of\s+islands?|shattered\s+isles?|island\s+chain|atolls?|islands?\s+of)\b/gi, weight: 1.5 },
+  { id: 'river_delta',      re: /\b(river\s+delta|estuary|alluvial|great\s+river|floodplain|marsh\s+delta)\b/gi, weight: 1.5 },
+  { id: 'plains_heartland', re: /\b(fertile\s+plains?|river\s+plains?|imperial\s+heartland|vast\s+plains?|rolling\s+hills?|farmlands?|lowlands?|grassland\s+empire|plains\s+empire|breadbasket)\b/gi, weight: 1.7 },
+  { id: 'mountain_basin',   re: /\b(mountain\s+basin|highland\s+basin|alpine\s+basin|ringed\s+valley|plateau)\b/gi, weight: 1.45 },
+  { id: 'peninsula',        re: /\b(peninsula|promontory|isthmus|cape\s+of)\b/gi, weight: 1.4 },
+  { id: 'pangaea',          re: /\b(supercontinent|pangaea|vast\s+heartland|inland\s+continent)\b/gi, weight: 1.35 },
+  { id: 'continent',        re: /\b(continent|mainland|landmass|coastal\s+realm|world\s+map)\b/gi, weight: 1.0 },
 ];
 
 const CLIMATE_DETECT = [
@@ -40,7 +41,7 @@ const CLIMATE_DETECT = [
   { id: 'volcanic',       re: /\b(volcan\w*|caldera|lava|magma|ashen|cinder|scorch\w*|obsidian\s+wastes?)\b/gi, weight: 1.5 },
   { id: 'tropical_lush',  re: /\b(tropical|jungle|rainforest|monsoon|equatorial|coral|lush\s+canopy)\b/gi, weight: 1.5 },
   { id: 'mediterranean',  re: /\b(mediterranean|sunlit|olive|cypress|marble|warm\s+sea|wine|coastal\s+sun)\b/gi, weight: 1.35 },
-  { id: 'temperate',      re: /\b(temperate|green\s+valleys?|pine\s+valleys?|meadows?|oak|woodland|mild|autumn|spring|grassland)\b/gi, weight: 1.15 },
+  { id: 'temperate',      re: /\b(temperate|green\s+valleys?|pine\s+valleys?|meadows?|oak|woodland|mild|autumn|spring|grassland|fertile|farmland|plains?)\b/gi, weight: 1.15 },
 ];
 
 const STYLE_DETECT = [
@@ -390,6 +391,24 @@ export function parseTextToBlueprint(rawText, options = {}) {
     if (er?.fromName && er?.toName) explicitRoutes.push(er);
   }
 
+  // If the user explicitly asked for a single unnamed empire/kingdom/dynasty/republic in lowercase prose
+  // (e.g. "a busy empire with many cities"), register ONLY that 1 explicitly requested territory —
+  // NEVER fabricating rival factions, alliances, or wars!
+  const explicitPhysicalText = /\b(no\s+factions?|no\s+borders?|physical\s+only|uncharted\s+wilderness|pure\s+terrain|unclaimed\s+lands?)\b/i.test(text);
+  if (realmsMap.size === 0 && !explicitPhysicalText && options.scope !== 'physical') {
+    const singlePolityMatch = text.match(/\b(?:a|an|one|the)\s+(?:(?:busy|bustling|vast|great|rich|prosperous|ancient|sprawling|fertile|coastal|northern|southern|eastern|western|central|grand|golden|jade|celestial|imperial|merchant|trading|temperate|crowded|thriving|populated)\s+){0,3}(empire|kingdom|dynasty|republic|sultanate|realm|principality|duchy|commonwealth|federation|sect|dominion)\b/i);
+    if (singlePolityMatch) {
+      const polityNoun = singlePolityMatch[1];
+      const titleMatch = text.match(/^(?:title|world|map)\s*:\s*([^\n.]{2,60})/im);
+      const explicitTitle = options.title ? String(options.title).trim() : (titleMatch ? titleMatch[1].trim() : null);
+      const capNoun = polityNoun.charAt(0).toUpperCase() + polityNoun.slice(1).toLowerCase();
+      const realmName = explicitTitle || `The ${capNoun}`;
+      registerRealm(realmName, text.slice(0, 180), detectCompassAnchor(text) || { x: 0.5, y: 0.5 }, {
+        government: inferGovernment(capNoun, text),
+      });
+    }
+  }
+
   const realms = [...realmsMap.values()];
   const settlements = [...settlementsMap.values()];
 
@@ -434,26 +453,63 @@ export function parseTextToBlueprint(rawText, options = {}) {
   }
 
   // Determine explicit Scope: Physical Only vs Political & Borders
-  const explicitPhysicalText = /\b(no\s+factions?|no\s+borders?|physical\s+only|uncharted\s+wilderness|pure\s+terrain|unclaimed\s+lands?)\b/i.test(text);
   let scope = options.scope || null;
   if (!scope) {
     if (explicitPhysicalText) scope = 'physical';
     else if (realms.length > 0) scope = 'political';
   }
-  // If user chose Physical Only, explicitly omit territories/borders
   const finalRealms = scope === 'physical' ? [] : realms;
 
-  // Climate parameters derived strictly from chosen climate preset + landform
+  // Detect explicitly requested Urbanization / Settlement Density & optional exact city count!
+  let requestedCityCount = options.requestedCityCount ? clamp(Number(options.requestedCityCount), 0, 40) : 0;
+  const countMatch = text.match(/\b(\d{1,2})\s+(?:major\s+|bustling\s+|busy\s+|great\s+|walled\s+|coastal\s+)?(cities|towns|settlements|ports|harbors|villages|fortresses)\b/i);
+  if (!requestedCityCount && countMatch) {
+    requestedCityCount = clamp(parseInt(countMatch[1], 10) || 0, 1, 36);
+  }
+
+  let detectedUrbanDensity = 'explicit';
+  if (explicitPhysicalText || scope === 'physical') {
+    detectedUrbanDensity = 'explicit';
+  } else if (/\b(megacit\w*|metropolis|sprawling\s+cities|urban\s+sprawl|countless\s+cities|overpopulated|dozens\s+of\s+cities)\b/i.test(text) || requestedCityCount >= 18) {
+    detectedUrbanDensity = 'metropolis';
+  } else if (/\b(busy|bustling|many\s+cities|numerous\s+cities|densely\s+populated|dense\s+cities|crowded|thriving\s+(?:empire|kingdom|realm|cities)|full\s+of\s+cities|lots\s+of\s+cities|many\s+towns|many\s+settlements|rich\s+trade\s+cities|imperial\s+heartland)\b/i.test(text) || requestedCityCount >= 8) {
+    detectedUrbanDensity = 'busy';
+  } else if (/\b(settled|populated|several\s+cities|towns\s+and\s+villages|farming\s+villages|trade\s+towns|farmlands?|many\s+villages|villages\s+and\s+towns)\b/i.test(text) || requestedCityCount >= 3) {
+    detectedUrbanDensity = 'moderate';
+  } else if (/\b(sparse|frontier\s+outposts?|scattered\s+villages|few\s+towns)\b/i.test(text) || requestedCityCount >= 1) {
+    detectedUrbanDensity = 'sparse';
+  }
+
+  const urbanDensity = (options.urbanDensity && URBAN_DENSITY_SET.has(options.urbanDensity))
+    ? options.urbanDensity
+    : detectedUrbanDensity;
+
+  // Detect Relief / Topography Profile (prevents busy plains empires from becoming wall-to-wall snow Alps!)
+  const wantsMountains = /\b(mountainous|towering\s+peaks?|alpine|jagged\s+peaks?|crags?|karst|immortal\s+peaks?|fjord|glacier|snow-capped|high\s+peaks?|volcan\w*)\b/i.test(text);
+  const wantsLowlands = /\b(plains?|flat|lowlands?|fertile|farmlands?|meadows?|rolling\s+hills?|river\s+valleys?|river\s+delta|floodplain|breadbasket|steppe)\b/i.test(text);
+
+  let detectedRelief = 'balanced';
+  if (landform === 'karst_peaks' || landform === 'fjordland' || landform === 'mountain_basin' || wantsMountains) {
+    detectedRelief = 'mountainous';
+  } else if (landform === 'plains_heartland' || landform === 'river_delta' || wantsLowlands || ((urbanDensity === 'busy' || urbanDensity === 'metropolis') && !wantsMountains)) {
+    detectedRelief = 'lowland';
+  }
+
+  const reliefProfile = (options.reliefProfile && RELIEF_PROFILE_SET.has(options.reliefProfile))
+    ? options.reliefProfile
+    : detectedRelief;
+
+  // Climate parameters derived strictly from chosen climate preset, landform, and relief profile
   const cPreset = climateId ? climatePresetById(climateId) : null;
   const seaLevel = landform === 'archipelago' ? 0.54
     : landform === 'inland_sea' ? 0.44
-      : landform === 'pangaea' || landform === 'mountain_basin' ? 0.34
+      : landform === 'pangaea' || landform === 'mountain_basin' || landform === 'plains_heartland' ? 0.35
         : landform === 'karst_peaks' ? 0.36
           : 0.43;
-  const ruggedness = landform === 'karst_peaks' ? 1.28
-    : landform === 'fjordland' || landform === 'mountain_basin' ? 1.15
-      : landform === 'river_delta' ? 0.65
-        : 0.95;
+  const ruggedness = reliefProfile === 'lowland' ? 0.58
+    : landform === 'karst_peaks' ? 1.28
+      : landform === 'fjordland' || landform === 'mountain_basin' || reliefProfile === 'mountainous' ? 1.15
+        : 0.88;
 
   const timeOfDay = /\b(night|midnight|moon|nocturn)\b/i.test(text) ? 21.5
     : /\b(dawn|sunrise|morning)\b/i.test(text) ? 7.0
@@ -468,7 +524,7 @@ export function parseTextToBlueprint(rawText, options = {}) {
     seaLevel,
     volcanism: cPreset ? cPreset.volcanism : 0,
     weather: cPreset ? cPreset.weather : 'clouds',
-    cloudDensity: climateId === 'arid_desert' ? 0.25 : climateId === 'misty_highland' ? 0.62 : 0.48,
+    cloudDensity: climateId === 'arid_desert' ? 0.25 : climateId === 'misty_highland' ? 0.58 : 0.44,
     timeOfDay,
   };
 
@@ -476,8 +532,13 @@ export function parseTextToBlueprint(rawText, options = {}) {
   const subtitle = [
     landform ? landform.replace(/_/g, ' ') : null,
     climateId ? climateId.replace(/_/g, ' ') : null,
+    urbanDensity !== 'explicit' ? urbanDensity : null,
     scope === 'political' ? `${finalRealms.length} ${finalRealms.length === 1 ? 'territory' : 'territories'}` : scope === 'physical' ? 'physical terrain' : null,
   ].filter(Boolean).join(' · ');
+
+  const connectSettlements = options.connectSettlements !== undefined
+    ? !!options.connectSettlements
+    : (urbanDensity !== 'explicit' || /\b(busy|bustling|trade\s+network|roads?|highways?|connected)\b/i.test(text));
 
   const blueprint = {
     title,
@@ -485,12 +546,15 @@ export function parseTextToBlueprint(rawText, options = {}) {
     seed,
     sourceText: text,
     landform,
-    archetype: landform, // backward-compatible alias
+    archetype: landform,
     climateId,
     style,
     suggestedStyle: style,
     scope,
-    connectSettlements: !!options.connectSettlements,
+    urbanDensity,
+    requestedCityCount,
+    reliefProfile,
+    connectSettlements,
     climate,
     terrainFeatures,
     realms: finalRealms,

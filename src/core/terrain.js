@@ -123,6 +123,15 @@ function archetypeHeight(landform, nx, ny, noiseA, noiseB) {
       const eastBay = Math.exp(-(((nx - 0.58) / 0.32) ** 2 + ((ny - 0.18) / 0.40) ** 2)) * 0.60;
       return (westMass - eastBay) * edgeFalloff;
     }
+    case 'plains_heartland': {
+      // Sweeping fertile continental heartland with broad river plains, southern gulf & scenic northern hills!
+      const core = Math.exp(-(((nx + 0.04) / 0.66) ** 2 + ((ny + 0.02) / 0.56) ** 2)) * 0.94;
+      const eastReach = Math.exp(-(((nx - 0.44) / 0.28) ** 2 + ((ny + 0.14) / 0.32) ** 2)) * 0.78;
+      const southBay = Math.exp(-(((nx - 0.04) / 0.26) ** 2 + ((ny - 0.48) / 0.22) ** 2)) * 0.52;
+      const westEstuary = Math.exp(-(((nx + 0.54) / 0.20) ** 2 + ((ny - 0.12) / 0.18) ** 2)) * 0.34;
+      const northHills = Math.exp(-(((ny + 0.44) / 0.18) ** 2 + ((nx + 0.08) / 0.48) ** 2)) * 0.16;
+      return (Math.max(core, eastReach) - southBay - westEstuary + northHills) * edgeFalloff;
+    }
     case 'peninsula': {
       const spine = Math.exp(-(((nx - ny * 0.35) / 0.34) ** 2 + ((ny + 0.06) / 0.64) ** 2)) * 0.96;
       const eastIsle = Math.exp(-(((nx - 0.52) / 0.20) ** 2 + ((ny - 0.22) / 0.22) ** 2)) * 0.68;
@@ -147,6 +156,9 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
   const h = size;
   const n = w * h;
   const landform = blueprint.landform || blueprint.archetype || 'continent';
+  const reliefProfile = blueprint.reliefProfile
+    || (landform === 'karst_peaks' || landform === 'fjordland' || landform === 'mountain_basin' ? 'mountainous'
+      : landform === 'plains_heartland' || landform === 'river_delta' ? 'lowland' : 'balanced');
   const rng = createRng(blueprint.seed ^ 0x51a7c3);
   const continentNoise = createNoise2D(blueprint.seed ^ 0x102938);
   const ridgeNoise = createNoise2D(blueprint.seed ^ 0x445566);
@@ -173,7 +185,7 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
   const cosA = Math.cos(ridgeAngle);
   const sinA = Math.sin(ridgeAngle);
 
-  // 1. Multi-Scale High-Definition Tectonic Elevation Field (crisp ridges, crags & sharp coastlines!)
+  // 1. Multi-Scale High-Definition Tectonic Elevation Field (respects lowland / balanced / mountainous relief!)
   for (let y = 0; y < h; y++) {
     const uvY = y / (h - 1);
     const ny = uvY * 2 - 1;
@@ -183,12 +195,11 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
       const idx = y * w + x;
 
       const macro = archetypeHeight(landform, nx, ny, continentNoise, ridgeNoise);
-      // Higher-frequency domain-warped coastlines so shorelines have jagged fjords, coves & rocky headlands!
       const warp = continentNoise.warpedFbm(nx * 2.4, ny * 2.4, 0.82, 3);
       const fine = detailNoise.fbm(nx * 9.5, ny * 9.5, 3);
       const crags = detailNoise.ridged(nx * 16.0, ny * 16.0, 2);
 
-      let elev = macro * 0.78 + (warp * 0.48 + 0.27) * 0.56 + fine * 0.11;
+      let elev = macro * 0.78 + (warp * 0.48 + 0.27) * 0.56 + fine * (reliefProfile === 'lowland' ? 0.06 : 0.11);
 
       // Apply explicit directional features from user's instructions
       for (const f of features) {
@@ -202,7 +213,6 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
         const str = f.strength ?? 0.85;
 
         if (f.kind === 'sea' || f.kind === 'bay') {
-          // Organic warped sea/bay carving (never punches a geometric circle!)
           const bayWarp = 0.65 + (continentNoise.noise(nx * 3.8 + 2.1, ny * 3.8 - 1.7) * 0.5 + 0.5) * 0.70;
           const cutScale = landform === 'inland_sea' && Math.hypot(f.anchor.x - 0.5, f.anchor.y - 0.5) < 0.12 ? 0.16 : 0.42;
           elev -= falloff * cutScale * bayWarp * str;
@@ -219,34 +229,50 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
         } else if (f.kind === 'island') {
           elev += falloff * 0.34 * str;
         } else if (f.kind === 'forest' || f.kind === 'desert' || f.kind === 'valley') {
-          elev += falloff * 0.06 * str;
+          elev += falloff * 0.05 * str;
         }
       }
 
-      // Gently ensure solid landmass beneath explicitly anchored territories
+      // Gently ensure dry land beneath explicitly anchored territories (NEVER pile an artificial peak onto dry plains!)
       for (const r of realms) {
         if (!r.anchor) continue;
         const dx = uvX - r.anchor.x;
         const dy = uvY - r.anchor.y;
         const d2 = dx * dx + dy * dy;
         if (d2 > 0.06) continue;
-        elev += Math.exp(-d2 / 0.015) * 0.16;
+        if (elev < seaLevel + 0.08) {
+          elev += Math.exp(-d2 / 0.015) * (seaLevel + 0.09 - elev);
+        }
       }
 
-      // Sculpt sharp ridged mountain spines + crisp rugged sub-ridges on land
+      // Sculpt tectonic mountain chains scaled faithfully to reliefProfile (never burying fertile plains in Alps!)
       if (elev > seaLevel - 0.05) {
         const rx = nx * cosA - ny * sinA;
         const ry = nx * sinA + ny * cosA;
         const primarySpine = ridgeNoise.ridged(rx * 3.1, ry * 3.8, 4);
         const secondaryRidges = ridgeNoise.ridged(nx * 7.2 + 11.2, ny * 7.2 - 4.7, 3);
         const landWeight = smoothstep(seaLevel - 0.01, seaLevel + 0.15, elev);
-        const mountainMask = smoothstep(0.18, 0.76, continentNoise.fbm(nx * 1.9 - 5.2, ny * 1.9 + 3.8, 2) + 0.52);
+        const rawBelt = continentNoise.fbm(nx * 1.9 - 5.2, ny * 1.9 + 3.8, 2) + 0.52;
 
         if (landform === 'karst_peaks') {
-          // Layered pinnacle karst spires & deep terraced ravines (Chinese cultivation geography!)
+          const mountainMask = smoothstep(0.22, 0.76, rawBelt);
           const spire = Math.pow(ridgeNoise.ridged(nx * 5.4, ny * 5.4, 4), 1.45);
           elev += landWeight * (primarySpine * 0.32 * mountainMask + spire * 0.34 + crags * 0.10) * ruggedness;
+        } else if (reliefProfile === 'lowland') {
+          // Broad green river plains & gentle wooded rolling hills — keep the central heartland fertile & open!
+          const peripheral = smoothstep(0.32, 0.72, Math.hypot(nx, ny));
+          const edgeRange = smoothstep(0.48, 0.86, rawBelt) * (0.28 + 0.72 * peripheral);
+          const rollingHills = Math.max(0, fine) * 0.065;
+          // Carve a gentle central fertile river basin across lowland continents so cities thrive inland too!
+          const centralBasin = Math.exp(-((nx * 1.35) ** 2 + (ny * 1.35) ** 2)) * 0.14;
+          elev += landWeight * (primarySpine * 0.20 * edgeRange + secondaryRidges * 0.05 * edgeRange + rollingHills + crags * 0.02 - centralBasin) * ruggedness;
+        } else if (reliefProfile === 'balanced') {
+          // Distinct scenic mountain spines separated by generous habitable valleys (~30% highland/mountain)
+          const mountainMask = smoothstep(0.36, 0.80, rawBelt);
+          elev += landWeight * (primarySpine * 0.38 * mountainMask + secondaryRidges * 0.11 * mountainMask + crags * 0.05) * ruggedness;
         } else {
+          // Alpine / Mountainous worlds
+          const mountainMask = smoothstep(0.20, 0.74, rawBelt);
           elev += landWeight * (primarySpine * 0.44 * mountainMask + secondaryRidges * 0.16 + crags * 0.08) * ruggedness;
         }
       }
@@ -266,8 +292,8 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
   let landCount = 0;
   for (let i = 0; i < n; i++) if (elevation[i] > seaLevel) landCount++;
   const landRatio = landCount / n;
-  const targetMin = landform === 'archipelago' ? 0.24 : 0.34;
-  const targetMax = landform === 'pangaea' || landform === 'mountain_basin' || landform === 'karst_peaks' ? 0.56 : 0.49;
+  const targetMin = landform === 'archipelago' ? 0.24 : landform === 'plains_heartland' ? 0.44 : 0.34;
+  const targetMax = landform === 'pangaea' || landform === 'mountain_basin' || landform === 'karst_peaks' || landform === 'plains_heartland' ? 0.60 : 0.49;
   if (landRatio < targetMin || landRatio > targetMax) {
     const sorted = Float32Array.from(elevation).sort();
     const desiredRatio = clamp(landRatio, targetMin + 0.04, targetMax - 0.03);
@@ -276,17 +302,22 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
     for (let i = 0; i < n; i++) elevation[i] = Math.max(0.02, elevation[i] + shift);
   }
 
-  // 2b. Smooth Alpine Sculpting (ZERO flat tabletop clamping — soaring sharp peaks & textured valleys!)
+  // 2b. Profile-Faithful Elevation Sculpting (Lowlands stay green rolling valleys & scenic wooded ridges — zero polar snow slab!)
   let maxLandElev = seaLevel + 0.05;
   for (let i = 0; i < n; i++) if (elevation[i] > maxLandElev) maxLandElev = elevation[i];
   const landSpan = Math.max(0.08, maxLandElev - seaLevel);
+  const peakTop = reliefProfile === 'lowland'
+    ? seaLevel + (0.97 - seaLevel) * 0.40
+    : reliefProfile === 'balanced'
+      ? seaLevel + (0.97 - seaLevel) * 0.88
+      : 0.97;
+  const exp = landform === 'karst_peaks' ? 1.56 : reliefProfile === 'lowland' ? 1.55 : 1.52;
+
   for (let i = 0; i < n; i++) {
     const e = elevation[i];
     if (e > seaLevel) {
       const normAlt = clamp((e - seaLevel) / landSpan, 0, 1);
-      // Karst peaks get steeper spire drop-offs; standard landforms get broad valleys + dramatic peaks
-      const exp = landform === 'karst_peaks' ? 1.56 : 1.44;
-      elevation[i] = seaLevel + Math.pow(normAlt, exp) * (0.97 - seaLevel);
+      elevation[i] = seaLevel + Math.pow(normAlt, exp) * (peakTop - seaLevel);
     } else {
       elevation[i] = clamp(e, 0.02, seaLevel);
     }
@@ -603,6 +634,37 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
     }
   }
 
+  // Extract top distinct mountain/hill summits for zoom-revealed topographic spot elevation markers (▲ 3,420m)
+  const peakCandidates = [];
+  const pStep = Math.max(3, Math.round(w / 96));
+  const minPeakElev = seaLevel + (1 - seaLevel) * (reliefProfile === 'lowland' ? 0.24 : 0.42);
+  for (let y = pStep * 2; y < h - pStep * 2; y += pStep) {
+    for (let x = pStep * 2; x < w - pStep * 2; x += pStep) {
+      const i = y * w + x;
+      const e = elevation[i];
+      if (!landMask[i] || e < minPeakElev) continue;
+      if (
+        e >= elevation[(y - pStep) * w + x] && e >= elevation[(y + pStep) * w + x] &&
+        e >= elevation[y * w + (x - pStep)] && e >= elevation[y * w + (x + pStep)]
+      ) {
+        peakCandidates.push({ x: x / (w - 1), y: y / (h - 1), elevation: e });
+      }
+    }
+  }
+  peakCandidates.sort((a, b) => b.elevation - a.elevation);
+  const peaks = [];
+  for (const cand of peakCandidates) {
+    if (peaks.length >= 12) break;
+    if (peaks.some((p) => Math.hypot(p.x - cand.x, p.y - cand.y) < 0.10)) continue;
+    const alt = Math.max(0, (cand.elevation - seaLevel) / (1 - seaLevel));
+    peaks.push({
+      x: cand.x,
+      y: cand.y,
+      elevation: cand.elevation,
+      meters: Math.round(alt * 4800),
+    });
+  }
+
   function sampleElevation(uvX, uvY) {
     const fx = clamp(uvX, 0, 1) * (w - 1);
     const fy = clamp(uvY, 0, 1) * (h - 1);
@@ -623,6 +685,7 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
     width: w,
     height: h,
     seaLevel,
+    reliefProfile,
     elevation,
     moisture,
     temperature,
@@ -635,6 +698,7 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
     distToLand,
     ao,
     rivers,
+    peaks,
     geographicLabels,
     waterLabels,
     sampleElevation,

@@ -9,6 +9,8 @@ import {
   LANDFORMS,
   CLIMATES,
   SCOPES,
+  URBAN_DENSITIES,
+  RELIEF_PROFILES,
   WORLD_PRESETS,
   createSampleAllSimRun,
   formatTravelTime,
@@ -41,9 +43,9 @@ function showToast(msg) {
 // Boot the live 3D WebGL2 MapEngine inside #map-viewport
 const viewport = $('map-viewport');
 const engine = createMapEngine(viewport, {
-  style: 'xianxia',
+  style: WORLD_PRESETS[0].style || 'skyrim',
   mode: 'hybrid',
-  cloudDensity: 0.50,
+  cloudDensity: 0.44,
   windSpeed: 1.0,
 });
 
@@ -51,7 +53,7 @@ let activePresetId = WORLD_PRESETS[0].id;
 let selectedTarget = null;
 let explicitRealms = [];
 
-// ---------------- MANDATORY SPEC CONTROLS ----------------
+// ---------------- MANDATORY & OPTIONAL SPEC CONTROLS ----------------
 function populateSpecDropdowns() {
   const fill = (selectEl, items, placeholder) => {
     selectEl.innerHTML = `<option value="">${placeholder}</option>` + items
@@ -62,6 +64,8 @@ function populateSpecDropdowns() {
   fill($('spec-climate'), CLIMATES, '— Auto or Select —');
   fill($('spec-style'), STYLE_LIST.map((s) => ({ id: s.id, label: s.name })), '— Auto or Select —');
   fill($('spec-scope'), SCOPES, '— Auto or Select —');
+  fill($('spec-urban'), URBAN_DENSITIES, '— Auto from text —');
+  fill($('spec-relief'), RELIEF_PROFILES, '— Auto from text —');
 }
 
 function buildCurrentSpecOptions({ randomizeSeed = false } = {}) {
@@ -76,8 +80,10 @@ function buildCurrentSpecOptions({ randomizeSeed = false } = {}) {
     climateId: $('spec-climate').value || undefined,
     style: $('spec-style').value || undefined,
     scope: $('spec-scope').value || undefined,
+    urbanDensity: $('spec-urban').value || undefined,
+    reliefProfile: $('spec-relief').value || undefined,
     realms: explicitRealms.length ? explicitRealms.map((r) => ({ ...r })) : undefined,
-    connectSettlements: $('chk-connect-roads').checked,
+    connectSettlements: $('chk-connect-roads').checked ? true : undefined,
     autoStyle: true,
   };
   return opts;
@@ -89,18 +95,21 @@ function updateSpecStatusHints() {
   const res = engine.validateTextSpec(prompt, opts);
   const bp = res.blueprint;
 
-  const updateHint = (hintId, selectedVal, detectedVal) => {
+  const updateHint = (hintId, selectedVal, detectedVal, optional = false) => {
     const el = $(hintId);
     if (!el) return;
     if (selectedVal) {
       el.textContent = 'Set';
       el.classList.remove('missing');
+      el.classList.remove('auto');
     } else if (detectedVal) {
-      el.textContent = 'From text';
+      el.textContent = optional ? detectedVal : 'From text';
       el.classList.remove('missing');
+      el.classList.toggle('auto', optional);
     } else {
-      el.textContent = 'Required';
-      el.classList.add('missing');
+      el.textContent = optional ? 'Auto' : 'Required';
+      el.classList.toggle('missing', !optional);
+      el.classList.toggle('auto', optional);
     }
   };
 
@@ -108,6 +117,8 @@ function updateSpecStatusHints() {
   updateHint('hint-climate', opts.climateId, bp.climateId);
   updateHint('hint-style', opts.style, bp.style);
   updateHint('hint-scope', opts.scope, bp.scope);
+  updateHint('hint-urban', opts.urbanDensity, bp.urbanDensity, true);
+  updateHint('hint-relief', opts.reliefProfile, bp.reliefProfile, true);
 
   // If the validation alert is already visible, refresh it dynamically as the user fills in answers!
   if (!$('validation-panel').hidden) {
@@ -286,6 +297,8 @@ function loadPreset(preset) {
   $('spec-climate').value = preset.climateId || '';
   $('spec-style').value = preset.style || '';
   $('spec-scope').value = preset.scope || '';
+  $('spec-urban').value = preset.urbanDensity || '';
+  $('spec-relief').value = preset.reliefProfile || '';
   $('chk-connect-roads').checked = !!preset.connectSettlements;
 
   if (preset.isAllSimDemo) {
@@ -302,6 +315,8 @@ function loadPreset(preset) {
       climateId: preset.climateId,
       style: preset.style,
       scope: preset.scope,
+      urbanDensity: preset.urbanDensity || undefined,
+      reliefProfile: preset.reliefProfile || undefined,
       connectSettlements: !!preset.connectSettlements,
       autoStyle: true,
       mode: preset.mode || null,
@@ -387,27 +402,46 @@ function renderAtlasIndex(filter = '') {
 
   const sWrap = $('settlement-index');
   sWrap.innerHTML = '';
-  if (settlements.length === 0) {
+  const visiblePlaces = settlements.filter((s) => {
+    if (engine.state.fogOfWar && s.discovery === 'unknown') return false;
+    if (q && !s.name.toLowerCase().includes(q) && !s.kind.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (visiblePlaces.length === 0) {
     sWrap.innerHTML = '<p class="small-copy">No settlements declared in this specification.</p>';
   } else {
-    for (const s of settlements) {
-      if (engine.state.fogOfWar && s.discovery === 'unknown') continue;
-      if (q && !s.name.toLowerCase().includes(q) && !s.kind.toLowerCase().includes(q)) continue;
-      const r = realmById.get(s.realmId);
-      const popStr = formatPop(s.population);
-      const meta = popStr ? `${s.kind} · ${popStr}` : s.kind;
-      const btn = document.createElement('button');
-      btn.className = 'index-row';
-      btn.innerHTML = `
-        <span class="index-left">
-          <span class="swatch-dot" style="background:${r?.color || '#d7a64a'}"></span>
-          <strong>${s.isPlayerHere ? '★ ' : ''}${s.name}</strong>
-        </span>
-        <span class="index-meta">${meta}</span>
-      `;
-      btn.addEventListener('click', () => engine.flyToSettlement(s.id));
-      sWrap.appendChild(btn);
-    }
+    const tier1 = visiblePlaces.filter((s) => s.tier !== 2);
+    const tier2 = visiblePlaces.filter((s) => s.tier === 2);
+
+    const appendGroup = (heading, items) => {
+      if (!items.length) return;
+      if (tier2.length > 0) {
+        const sub = document.createElement('div');
+        sub.className = 'index-subhead';
+        sub.textContent = `${heading} (${items.length})`;
+        sWrap.appendChild(sub);
+      }
+      for (const s of items) {
+        const r = realmById.get(s.realmId);
+        const popStr = formatPop(s.population);
+        const meta = popStr ? `${s.kind} · ${popStr}` : s.kind;
+        const btn = document.createElement('button');
+        btn.className = 'index-row';
+        btn.innerHTML = `
+          <span class="index-left">
+            <span class="swatch-dot" style="background:${r?.color || '#d7a64a'}"></span>
+            <strong>${s.isPlayerHere ? '★ ' : ''}${s.name}</strong>
+          </span>
+          <span class="index-meta">${meta}</span>
+        `;
+        btn.addEventListener('click', () => engine.flyToSettlement(s.id));
+        sWrap.appendChild(btn);
+      }
+    };
+
+    appendGroup('Major Cities & Hubs', tier1);
+    appendGroup('Local Towns, Villages & Outposts (Zoom Detail)', tier2);
   }
 }
 
@@ -563,20 +597,27 @@ function renderDossier(payload) {
     }
   }
 
-  if (settlement?.children?.length) {
+  const districts = settlement?.children?.length ? settlement.children : settlement?.quarters;
+  if (districts?.length) {
     const ih = document.createElement('div');
     ih.className = 'section-heading';
-    ih.textContent = 'Local Districts (AllSim)';
+    ih.textContent = settlement.children?.length ? 'Local Districts (AllSim)' : 'City Quarters (Close-Up Detail)';
     extra.appendChild(ih);
     const ul = document.createElement('div');
     ul.className = 'index-list';
-    for (const child of settlement.children) {
+    for (const child of districts) {
       const div = document.createElement('div');
       div.className = 'index-row';
-      div.innerHTML = `<strong>${child.name}</strong><span class="index-meta">${child.type || 'district'}</span>`;
+      div.innerHTML = `<strong>${child.name}</strong><span class="index-meta">${child.type || 'quarter'}</span>`;
       ul.appendChild(div);
     }
     extra.appendChild(ul);
+    const zoomBtn = document.createElement('button');
+    zoomBtn.className = 'btn-secondary full-w';
+    zoomBtn.style.marginTop = '8px';
+    zoomBtn.textContent = 'Zoom In to Street & Quarter Level';
+    zoomBtn.addEventListener('click', () => engine.flyToSettlement(settlement.id, 0.20));
+    extra.appendChild(zoomBtn);
   }
 }
 
@@ -620,9 +661,40 @@ engine.on('hover', (info) => {
   }
 });
 
-engine.on('frame', ({ yaw }) => {
+let lastLodKey = '';
+engine.on('frame', ({ yaw, zoom = 0, distance = 1.94 }) => {
   const deg = (yaw * 180) / Math.PI;
   $('compass-svg').style.transform = `rotate(${deg.toFixed(1)}deg)`;
+
+  let tier = 'ORBITAL';
+  let desc = 'Continents · Major Cities';
+  if (zoom >= 0.58) {
+    tier = 'DISTRICT';
+    desc = 'City Walls · Streets · Quarters';
+  } else if (zoom >= 0.38) {
+    tier = 'LOCAL';
+    desc = 'Villages · Bridges · Fields · Peaks';
+  } else if (zoom >= 0.24) {
+    tier = 'REGIONAL';
+    desc = 'Market Towns · Lanes · Caravans';
+  }
+
+  // Approximate real-world scale bar corresponding to ~48px on screen
+  const rawKm = Math.max(1, distance * 135);
+  const niceSteps = [2, 5, 10, 15, 25, 40, 60, 100, 150, 200, 300, 400];
+  let niceKm = niceSteps[niceSteps.length - 1];
+  for (const s of niceSteps) {
+    if (s >= rawKm * 0.72) { niceKm = s; break; }
+  }
+  const barW = Math.round(Math.max(28, Math.min(64, (niceKm / rawKm) * 44)));
+  const key = `${tier}|${niceKm}|${barW}`;
+  if (key !== lastLodKey) {
+    lastLodKey = key;
+    $('zoom-tier-badge').textContent = tier;
+    $('zoom-tier-desc').textContent = desc;
+    $('scale-bar-val').textContent = `${niceKm} km`;
+    $('scale-bar-line').style.width = `${barW}px`;
+  }
 });
 
 // ---------------- STUDIO UI INTERACTIONS ----------------
@@ -678,6 +750,8 @@ $('btn-clear-spec').addEventListener('click', () => {
   $('spec-climate').value = '';
   $('spec-style').value = '';
   $('spec-scope').value = '';
+  $('spec-urban').value = '';
+  $('spec-relief').value = '';
   $('chk-connect-roads').checked = false;
   explicitRealms = [];
   activePresetId = null;
@@ -689,7 +763,7 @@ $('btn-clear-spec').addEventListener('click', () => {
   showToast('Blank spec ready — mandatory fields will be verified before forging');
 });
 
-for (const id of ['prompt-input', 'spec-landform', 'spec-climate', 'spec-style', 'spec-scope']) {
+for (const id of ['prompt-input', 'spec-landform', 'spec-climate', 'spec-style', 'spec-scope', 'spec-urban', 'spec-relief']) {
   $(id).addEventListener('input', updateSpecStatusHints);
   $(id).addEventListener('change', updateSpecStatusHints);
 }

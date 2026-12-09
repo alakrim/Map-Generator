@@ -440,13 +440,110 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
   return { fromId: from.id, toId: to.id, kind, distanceKm, travelMinutes, points: decimated };
 }
 
+const WESTERN_MAJOR = [
+  'Aurelion', 'Crownsbridge', 'Valencourt', 'Oakhaven', 'Westport', 'Silverton', 'Rivergate', 'Highspire',
+  'Goldcrest', 'Eastmarch', 'Alderbrook', 'Sunhaven', 'Fairhaven', 'Ironford', 'Stonebridge', 'Whitehall',
+  'Kingsford', 'Clearwater', 'Redfield', 'Southport', 'Northhaven', 'Brightwater', 'Marigold', 'Cinderport',
+];
+const WESTERN_LOCAL = [
+  'Millford', 'Briarwood', 'Ashford', 'Greenhollow', 'Saltwick', 'Copperhill', 'Meadowbrook', 'Thornfield',
+  'Oldbridge', 'Pinewatch', 'Barleyton', 'Coldwell', 'Hawkridge', 'Larkspur', 'Willowbend', 'Stonecross',
+  'Flintford', 'Haymarket', 'Oakhill', 'Redmill', 'Timberfall', 'Creekside', 'Foxhollow', 'Sunnyside',
+  'Moorgate', 'Waverly', 'Bellwatch', 'Grainford', 'Ferndale', 'Claybank', 'Bridgewater', 'Windswept',
+  'Brambleton', 'Marshwick', 'Hilltop', 'Brookside', 'Vintner', 'Orchardton', 'Ferrycross', 'Chalkcliff',
+  'Hearthstone', 'Westmill', 'Cloverton', 'Stonemill', 'Reedbank', 'Gables', 'Appleford', 'Crestwatch',
+];
+const CHINESE_MAJOR = [
+  'Qinghe City', 'Yuncheng', 'Baishui Port', 'Lingshan', 'Fenglai', 'Longwan', 'Ziyang', 'Meilin',
+  'Heshan', 'Jinyang', 'Cangzhou', 'Xuanwu Gate', 'Baiyun', 'Lanxi', 'Qingshan', 'Wuling',
+  'Nanping', 'Donghai Port', 'Yuzhou', 'Suzhou Wharf',
+];
+const CHINESE_LOCAL = [
+  'Bamboo Ferry', 'Stonebridge Village', 'Crane Pavilion', 'Pine Mist Hamlet', 'Jade Mill', 'Lotus Pond',
+  'Willow Wharf', 'Cloud Watch', 'Riverford', 'Tea Terrace', 'Peach Grove', 'Bell Tower', 'Red Cliff Post',
+  'Creek Crossing', 'Lantern Market', 'Plum Village', 'Moss Gate', 'South Ferry', 'Cypress Shrine', 'Salt Wharf',
+  'Misty Ridge', 'White Reed Town', 'Orchid Valley', 'Iron Mine', 'East Pass', 'West Pagoda', 'Stillwater',
+  'Green Terrace', 'Mulberry Village', 'Autumn Bridge', 'Gold Sand Wharf', 'Spring Pavilion', 'Dragonford',
+  'Reed Ferry', 'Cloud Mill', 'Inkstone Hamlet', 'Jade Creek', 'Ginkgo Village', 'Silver Stream', 'North Watch',
+  'Cedar Gate', 'Terrace Bend',
+];
+
+function buildCityQuarters(s, isChinese, terrain) {
+  const { width: w, height: h, landMask } = terrain;
+  const angles = [-0.6, 1.05, 2.55, -2.25];
+  const dist = s.kind === 'capital' ? 0.0155 : 0.0125;
+
+  // Preserve exact AllSim districts when supplied!
+  if (Array.isArray(s.children) && s.children.length > 0) {
+    return s.children.slice(0, 5).map((ch, idx) => {
+      const ang = angles[idx % angles.length];
+      const qx = clamp(s.x + Math.cos(ang) * dist, 0.02, 0.98);
+      const qy = clamp(s.y + Math.sin(ang) * dist, 0.02, 0.98);
+      return { id: ch.id || `${s.id}_q${idx}`, name: ch.name, type: ch.type || 'district', x: qx, y: qy };
+    });
+  }
+
+  let labels;
+  if (isChinese) {
+    if (s.kind === 'capital') labels = ['Inner Palace', 'Spirit Market', 'East Gate Ward', s.isCoastal ? 'Jade Wharf' : 'Academy Precinct'];
+    else if (s.kind === 'port') labels = ['River Wharf', 'Salt Guild', 'Lantern Docks'];
+    else if (s.kind === 'sanctuary' || s.kind === 'fortress') labels = ['Mountain Gate', 'Dao Hall', 'Sword Terrace'];
+    else labels = ['Tea Market', 'Stone Courtyard', 'Artisan Ward'];
+  } else {
+    if (s.kind === 'capital') labels = ['Citadel Keep', 'Grand Market', 'Old Quarter', s.isCoastal ? 'Harbor Docks' : 'Artisan Ward'];
+    else if (s.kind === 'port') labels = ['Shipyards', 'Customs Quay', 'Sailors Quarter'];
+    else if (s.kind === 'fortress' || s.kind === 'sanctuary') labels = ['Inner Keep', 'Garrison Yard', 'Outer Gate'];
+    else labels = ['Market Square', 'Guild Quarter', 'Old Gate'];
+  }
+
+  const out = [];
+  for (let i = 0; i < labels.length; i++) {
+    const ang = angles[i % angles.length] + ((s.px + s.py) % 7) * 0.14;
+    const qx = clamp(s.x + Math.cos(ang) * dist, 0.02, 0.98);
+    const qy = clamp(s.y + Math.sin(ang) * dist, 0.02, 0.98);
+    const qi = Math.round(qy * (h - 1)) * w + Math.round(qx * (w - 1));
+    if (!landMask[qi] && !/wharf|docks|quay|shipyards/i.test(labels[i])) continue;
+    out.push({ id: `${s.id}_q${i}`, name: labels[i], type: 'quarter', x: qx, y: qy });
+  }
+  return out;
+}
+
+function buildLocalLane(terrain, a, b) {
+  const { width: w, height: h, landMask } = terrain;
+  const pts = [];
+  const steps = 8;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const bend = (((a.px * 31 + b.py * 17) % 11) - 5) * 0.0028;
+  const nx = -dy / len;
+  const ny = dx / len;
+  let waterCount = 0;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const arch = 4 * t * (1 - t) * bend;
+    const x = clamp(a.x + dx * t + nx * arch, 0.01, 0.99);
+    const y = clamp(a.y + dy * t + ny * arch, 0.01, 0.99);
+    const idx = Math.round(y * (h - 1)) * w + Math.round(x * (w - 1));
+    const isWater = !landMask[idx];
+    if (isWater) waterCount++;
+    pts.push({ x, y, isWater });
+  }
+  const distanceKm = Math.max(8, Math.round(len * 480));
+  const kind = waterCount > 2 ? 'sea' : 'lane';
+  const travelMinutes = Math.max(15, Math.round((distanceKm / (kind === 'sea' ? 12 : 5.5)) * 60));
+  return { fromId: a.id, toId: b.id, kind, tier: 2, distanceKm, travelMinutes, points: pts };
+}
+
 export function generateGeopolitics(blueprint, terrain) {
   const { width: w, height: h, landMask, elevation, seaLevel, riverFlux, biome, distToOcean } = terrain;
   const n = w * h;
   const rng = createRng(blueprint.seed ^ 0x77b4d9);
   const coastThresh = w * 0.014;
+  const isChinese = blueprint.style === 'xianxia' || blueprint.landform === 'karst_peaks';
+  const urbanDensity = blueprint.urbanDensity || 'explicit';
 
-  // 1. Strictly clone ONLY explicitly supplied realms (ZERO fabricated factions!)
+  // 1. Strictly clone ONLY explicitly supplied realms (ZERO unrequested factions/alliances/wars!)
   const realms = (blueprint.realms || []).map((r, i) => ({
     ...r,
     index: i + 1,
@@ -456,9 +553,11 @@ export function generateGeopolitics(blueprint, terrain) {
     label: null,
   }));
 
-  // 2. Place ONLY explicitly supplied settlements / landmarks on optimal matching terrain
+  // 2. Place all explicitly named settlements / landmarks first (Tier 1)
   const settlements = [];
   const takenSites = [];
+  const usedNames = new Set();
+
   for (const s of blueprint.settlements || []) {
     const realm = realms.find((r) => r.id === s.realmId) || null;
     const anchor = s.anchor || realm?.anchor || { x: 0.5, y: 0.5 };
@@ -468,10 +567,12 @@ export function generateGeopolitics(blueprint, terrain) {
       minSpacing: s.kind === 'capital' ? 0.07 : 0.045,
     }, takenSites);
     takenSites.push(site);
+    usedNames.add(s.name.toLowerCase());
 
     const idx = site.py * w + site.px;
     settlements.push({
       ...s,
+      tier: 1,
       px: site.px,
       py: site.py,
       x: site.px / (w - 1),
@@ -482,18 +583,179 @@ export function generateGeopolitics(blueprint, terrain) {
     });
   }
 
+  // 2b. Fulfill explicit urbanDensity / requestedCityCount ("busy empire with many cities", "20 cities", etc.)
+  const requestedCount = blueprint.requestedCityCount || 0;
+  const densityPlan = {
+    explicit:   { major: 0,  local: 0 },
+    sparse:     { major: 2,  local: 6 },
+    moderate:   { major: 5,  local: 14 },
+    busy:       { major: 12, local: 28 },
+    metropolis: { major: 18, local: 42 },
+  }[urbanDensity] || { major: 0, local: 0 };
+
+  const targetMajor = urbanDensity === 'explicit'
+    ? settlements.length
+    : Math.max(settlements.length, requestedCount || 0, densityPlan.major);
+  const targetLocal = urbanDensity === 'explicit' ? 0 : densityPlan.local;
+
+  const pickNextName = (pool, fallbackPrefix, count) => {
+    for (let attempt = 0; attempt < pool.length * 2; attempt++) {
+      const idx = Math.floor(rng.next() * pool.length);
+      const name = pool[idx];
+      if (!usedNames.has(name.toLowerCase())) {
+        usedNames.add(name.toLowerCase());
+        return name;
+      }
+    }
+    return `${fallbackPrefix} ${count}`;
+  };
+
+  const pickHabitableSite = (opts, minSpacingNorm) => {
+    const minSpPx = minSpacingNorm * w;
+    const step = Math.max(3, Math.round(w / 84));
+    let best = null;
+    let bestScore = -1e9;
+    for (let y = step * 3; y < h - step * 3; y += step) {
+      for (let x = step * 3; x < w - step * 3; x += step) {
+        const i = y * w + x;
+        if (!landMask[i]) continue;
+        const alt = (elevation[i] - seaLevel) / (1 - seaLevel);
+        if (opts.kind !== 'watchtower' && opts.kind !== 'mine' && alt > 0.48) continue;
+
+        let tooClose = false;
+        let minExisting = 1e9;
+        for (const t of takenSites) {
+          const d = Math.hypot(t.px - x, t.py - y);
+          if (d < minSpPx) { tooClose = true; break; }
+          if (d < minExisting) minExisting = d;
+        }
+        if (tooClose) continue;
+
+        const isCoast = distToOcean[i] <= coastThresh * 1.3;
+        const b = biome[i];
+        let score = rng.next() * 0.55;
+        if (opts.wantCoastal) {
+          score += isCoast ? 4.4 : -(distToOcean[i] / w) * 24;
+          score -= alt * 3.0;
+        } else if (opts.kind === 'watchtower' || opts.kind === 'mine') {
+          score += alt > 0.20 && alt < 0.56 ? 2.4 : -Math.abs(alt - 0.30) * 4.0;
+        } else {
+          // Inland cities prefer fertile river valleys & heartland plains rather than hugging only the coastline!
+          const distCenter = Math.hypot(x / w - 0.5, y / h - 0.5);
+          score += riverFlux[i] * 4.2 - (isCoast ? 0.75 : 0) - alt * 3.8 + (opts.wantInland ? (0.42 - distCenter) * 3.2 : 0);
+          if (b === BIOMES.GRASSLAND || b === BIOMES.TEMPERATE_FOREST) score += 1.0;
+          if (b === BIOMES.DESERT || b === BIOMES.SNOW_PEAK || b === BIOMES.VOLCANIC_ASH) score -= 2.4;
+        }
+        if (opts.nearSite) {
+          const dNear = Math.hypot(x - opts.nearSite.px, y - opts.nearSite.py) / w;
+          score -= Math.abs(dNear - 0.085) * 14.0;
+        } else if (minExisting < 1e8) {
+          score += Math.min(0.24, minExisting / w) * 3.2;
+        }
+
+        if (score > bestScore) { bestScore = score; best = { px: x, py: y }; }
+      }
+    }
+    return best;
+  };
+
+  const majorPool = isChinese ? CHINESE_MAJOR : WESTERN_MAJOR;
+  const localPool = isChinese ? CHINESE_LOCAL : WESTERN_LOCAL;
+  const hasCapital = settlements.some((s) => s.kind === 'capital');
+
+  for (let m = settlements.length; m < targetMajor; m++) {
+    const isFirstCap = !hasCapital && m === 0 && realms.length > 0;
+    const wantCoastal = !isFirstCap && (m % 3 === 1);
+    const wantInland = isFirstCap || !wantCoastal;
+    const kind = isFirstCap ? 'capital' : wantCoastal ? 'port' : (m % 5 === 4 ? 'fortress' : 'city');
+    const site = pickHabitableSite({ wantCoastal, wantInland, kind }, targetMajor >= 14 ? 0.082 : 0.102);
+    if (!site) break;
+    takenSites.push(site);
+    const idx = site.py * w + site.px;
+    const isCoast = distToOcean[idx] <= coastThresh * 1.4;
+    const resolvedKind = isFirstCap ? 'capital' : (isCoast && kind !== 'fortress' ? 'port' : kind);
+    const name = pickNextName(majorPool, 'City', m + 1);
+    settlements.push({
+      id: `city_${m + 1}`,
+      name,
+      kind: resolvedKind,
+      tier: 1,
+      realmId: realms.length === 1 ? realms[0].id : null,
+      px: site.px,
+      py: site.py,
+      x: site.px / (w - 1),
+      y: site.py / (h - 1),
+      elevation: elevation[idx],
+      isCoastal: isCoast,
+      biome: BIOME_NAMES[biome[idx]] || 'Plains & Steppe',
+      population: null,
+      description: resolvedKind === 'capital'
+        ? `Imperial seat and walled administrative center set across fertile ${BIOME_NAMES[biome[idx]] || 'valleys'}.`
+        : resolvedKind === 'port'
+          ? 'Busy coastal trade harbor with shipyards, warehouses, and maritime approaches.'
+          : resolvedKind === 'fortress'
+            ? 'Walled citadel commanding the approaches across the surrounding province.'
+            : 'Thriving regional city surrounded by cultivated fields and trade roads.',
+    });
+  }
+
+  // Place Tier-2 local towns, farming villages, watchtowers & mines (revealed progressively as user zooms in!)
+  const majorHubs = settlements.filter((s) => s.tier === 1);
+  for (let l = 0; l < targetLocal; l++) {
+    const hub = majorHubs.length ? majorHubs[l % majorHubs.length] : null;
+    const kind = l % 7 === 0 ? 'watchtower' : l % 9 === 0 ? 'mine' : l % 3 === 0 ? 'town' : 'village';
+    const wantCoastal = kind === 'village' && l % 4 === 1;
+    const site = pickHabitableSite({ wantCoastal, kind, nearSite: l < majorHubs.length * 2 ? hub : null }, 0.044);
+    if (!site) break;
+    takenSites.push(site);
+    const idx = site.py * w + site.px;
+    const isCoast = distToOcean[idx] <= coastThresh * 1.3;
+    const name = pickNextName(localPool, 'Town', l + 1);
+    settlements.push({
+      id: `local_${l + 1}`,
+      name,
+      kind,
+      tier: 2,
+      parentHubId: hub?.id || null,
+      realmId: realms.length === 1 ? realms[0].id : null,
+      px: site.px,
+      py: site.py,
+      x: site.px / (w - 1),
+      y: site.py / (h - 1),
+      elevation: elevation[idx],
+      isCoastal: isCoast,
+      biome: BIOME_NAMES[biome[idx]] || 'Plains & Steppe',
+      population: null,
+      description: kind === 'watchtower'
+        ? 'Frontier signal watchtower overlooking surrounding roads and valleys.'
+        : kind === 'mine'
+          ? 'Hillside quarry and mining settlement supplying stone and ore to nearby cities.'
+          : kind === 'town'
+            ? 'Regional market town connecting farming villages along local roads.'
+            : isCoast ? 'Coastal fishing hamlet nestled along sheltered coves.' : 'Agricultural village surrounded by fields and orchards.',
+    });
+  }
+
+  // Attach zoom-revealed City Quarters (Tier 3: visible ONLY on deep close-up zoom!) to major hubs & AllSim cities
+  for (const s of settlements) {
+    if (s.tier === 1 && (s.kind === 'capital' || s.kind === 'city' || s.kind === 'port' || s.kind === 'fortress' || s.kind === 'sanctuary' || s.children?.length)) {
+      s.quarters = buildCityQuarters(s, isChinese, terrain);
+    } else {
+      s.quarters = [];
+    }
+  }
+
   // 3. Build Geopolitical Territory Partition ONLY if realms were explicitly instructed!
   const provinceMap = new Uint8Array(n);
   let provinces = [];
 
   if (realms.length > 0) {
-    // Seed each explicit realm (either at its declared capital/settlement or its declared compass anchor)
     const seeds = [];
     const seededRealmIds = new Set();
 
-    for (const s of settlements) {
+    for (const s of settlements.filter((x) => x.tier === 1)) {
       if (s.realmId) {
-        seeds.push({ px: s.px, py: s.py, settlement: s, preferredRealmId: s.realmId, isAnchor: true });
+        seeds.push({ px: s.px, py: s.py, settlement: s, preferredRealmId: s.realmId, isAnchor: s.kind === 'capital' || !seededRealmIds.has(s.realmId) });
         seededRealmIds.add(s.realmId);
       }
     }
@@ -509,7 +771,6 @@ export function generateGeopolitics(blueprint, terrain) {
       }
     }
 
-    // Add internal natural administrative sub-basins ONLY to subdivide territories organically along mountains & rivers
     const targetSubdivisions = clamp(Math.max(seeds.length + 14, realms.length * 7), seeds.length, 48);
     const landCells = [];
     const sampleStep = Math.max(3, Math.round(w / 72));
@@ -743,16 +1004,23 @@ export function generateGeopolitics(blueprint, terrain) {
     }
   }
 
-  // 4. Trace ONLY Explicit Routes (plus optional road-network MST ONLY when spec.connectSettlements is true!)
+  // 4. Trace Primary Imperial Highways (Tier 1) + Secondary Local Country Lanes (Tier 2) + River Bridges!
   const routes = [];
   const routePairs = new Set();
-  const addRoute = (a, b, mode = 'auto') => {
+  const addRoute = (a, b, mode = 'auto', tier = 1) => {
     if (!a || !b || a.id === b.id) return;
     const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
     if (routePairs.has(key)) return;
     routePairs.add(key);
+    if (tier === 2) {
+      routes.push(buildLocalLane(terrain, a, b));
+      return;
+    }
     const traced = traceRouteAStar(terrain, a, b, mode);
-    if (traced) routes.push(traced);
+    if (traced) {
+      traced.tier = 1;
+      routes.push(traced);
+    }
   };
 
   const findSettlementByName = (name) => {
@@ -763,16 +1031,19 @@ export function generateGeopolitics(blueprint, terrain) {
   for (const er of blueprint.explicitRoutes || []) {
     const a = findSettlementByName(er.fromName);
     const b = findSettlementByName(er.toName);
-    if (a && b) addRoute(a, b, er.kind || 'auto');
+    if (a && b) addRoute(a, b, er.kind || 'auto', 1);
   }
 
-  if (blueprint.connectSettlements && settlements.length >= 2) {
-    const inTree = new Set([settlements[0].id]);
-    while (inTree.size < settlements.length) {
+  const tier1 = settlements.filter((s) => s.tier === 1);
+  const tier2 = settlements.filter((s) => s.tier === 2);
+
+  if (blueprint.connectSettlements && tier1.length >= 2) {
+    const inTree = new Set([tier1[0].id]);
+    while (inTree.size < tier1.length) {
       let bestA = null, bestB = null, bestD = 1e9;
-      for (const a of settlements) {
+      for (const a of tier1) {
         if (!inTree.has(a.id)) continue;
-        for (const b of settlements) {
+        for (const b of tier1) {
           if (inTree.has(b.id)) continue;
           const d = Math.hypot(a.x - b.x, a.y - b.y);
           if (d < bestD) { bestD = d; bestA = a; bestB = b; }
@@ -780,25 +1051,146 @@ export function generateGeopolitics(blueprint, terrain) {
       }
       if (!bestB) break;
       inTree.add(bestB.id);
-      addRoute(bestA, bestB, bestA.isCoastal && bestB.isCoastal && bestD > 0.28 ? 'sea' : 'auto');
+      addRoute(bestA, bestB, bestA.isCoastal && bestB.isCoastal && bestD > 0.28 ? 'sea' : 'auto', 1);
+    }
+
+    // Add bustling imperial trade loops in busy / metropolis worlds
+    if (urbanDensity === 'busy' || urbanDensity === 'metropolis') {
+      const extraLinks = urbanDensity === 'metropolis' ? 7 : 5;
+      let added = 0;
+      for (let i = 0; i < tier1.length && added < extraLinks; i++) {
+        const a = tier1[i];
+        let bestB = null;
+        let bestD = 0.28;
+        for (let j = i + 1; j < tier1.length; j++) {
+          const b = tier1[j];
+          const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+          if (routePairs.has(key)) continue;
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (d < bestD) { bestD = d; bestB = b; }
+        }
+        if (bestB) {
+          addRoute(a, bestB, a.isCoastal && bestB.isCoastal && bestD > 0.20 ? 'sea' : 'auto', 1);
+          added++;
+        }
+      }
     }
   }
 
-  // 5. Settlement Glow & Architectural Footprint Heat Field
+  // Secondary Tier-2 local roads connecting every village/town/watchtower to its nearest major hub (revealed on zoom!)
+  for (const loc of tier2) {
+    let nearest = null;
+    let bestD = 1e9;
+    for (const hub of tier1) {
+      const d = Math.hypot(hub.x - loc.x, hub.y - loc.y);
+      if (d < bestD) { bestD = d; nearest = hub; }
+    }
+    if (nearest) addRoute(loc, nearest, 'auto', 2);
+  }
+
+  // Detect River Bridges wherever traced roads cross rivers (revealed on mid/close zoom!)
+  const bridges = [];
+  for (const route of routes) {
+    if (route.kind === 'sea') continue;
+    const pts = route.points;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const pt = pts[i];
+      if (pt.isWater) continue;
+      const px = clamp(Math.round(pt.x * (w - 1)), 0, w - 1);
+      const py = clamp(Math.round(pt.y * (h - 1)), 0, h - 1);
+      if (riverFlux[py * w + px] > 0.14) {
+        if (!bridges.some((br) => Math.hypot(br.x - pt.x, br.y - pt.y) < 0.036)) {
+          const angle = Math.atan2(pts[i + 1].y - pts[i - 1].y, pts[i + 1].x - pts[i - 1].x);
+          bridges.push({ x: pt.x, y: pt.y, angle, tier: route.tier || 1 });
+        }
+      }
+    }
+  }
+
+  // 5. GPU Urban Architecture, Cultivated Farmland Patchwork & Highway Surface Fields!
   const settlementHeat = new Float32Array(n);
+  const urbanCore = new Float32Array(n);
+  const farmField = new Float32Array(n);
+  const roadMask = new Float32Array(n);
   const scaleR = w / 256;
+  const farmNoise = createNoise2D(blueprint.seed ^ 0x52c4a1);
+
   for (const s of settlements) {
-    const strength = s.kind === 'capital' ? 1.0 : s.kind === 'city' ? 0.85 : s.kind === 'port' ? 0.78 : 0.58;
-    const rad = Math.round((s.kind === 'capital' ? 11 : s.kind === 'city' ? 8 : 6) * scaleR);
-    for (let dy = -rad; dy <= rad; dy++) {
-      for (let dx = -rad; dx <= rad; dx++) {
+    const isMajor = s.tier === 1;
+    const strength = s.kind === 'capital' ? 1.0 : s.kind === 'city' ? 0.88 : s.kind === 'port' ? 0.82 : isMajor ? 0.68 : 0.36;
+    const coreRad = Math.round((s.kind === 'capital' ? 7.6 : s.kind === 'city' || s.kind === 'port' ? 5.6 : isMajor ? 4.4 : 2.3) * scaleR);
+    const glowRad = Math.round(coreRad * 1.55);
+    const farmRad = s.kind === 'watchtower' || s.kind === 'mine' || s.kind === 'ruin' ? 0
+      : Math.round((s.kind === 'capital' ? 34 : s.kind === 'city' || s.kind === 'port' ? 26 : s.kind === 'town' ? 20 : 14) * scaleR);
+
+    for (let dy = -glowRad; dy <= glowRad; dy++) {
+      const sy = s.py + dy;
+      if (sy < 0 || sy >= h) continue;
+      const row = sy * w;
+      for (let dx = -glowRad; dx <= glowRad; dx++) {
         const sx = s.px + dx;
-        const sy = s.py + dy;
-        if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
-        const i = sy * w + sx;
+        if (sx < 0 || sx >= w) continue;
+        const i = row + sx;
         if (!landMask[i]) continue;
-        const fall = Math.exp(-(dx * dx + dy * dy) / (rad * rad * 0.22)) * strength;
-        if (fall > settlementHeat[i]) settlementHeat[i] = fall;
+        const d2 = dx * dx + dy * dy;
+        const glow = Math.exp(-d2 / (glowRad * glowRad * 0.24)) * strength;
+        if (glow > settlementHeat[i]) settlementHeat[i] = glow;
+        if (d2 <= coreRad * coreRad) {
+          const core = Math.pow(1 - Math.sqrt(d2) / Math.max(1, coreRad), 0.55) * strength;
+          if (core > urbanCore[i]) urbanCore[i] = core;
+        }
+      }
+    }
+
+    if (farmRad > 0) {
+      for (let dy = -farmRad; dy <= farmRad; dy++) {
+        const sy = s.py + dy;
+        if (sy < 0 || sy >= h) continue;
+        const row = sy * w;
+        for (let dx = -farmRad; dx <= farmRad; dx++) {
+          const sx = s.px + dx;
+          if (sx < 0 || sx >= w) continue;
+          const i = row + sx;
+          if (!landMask[i]) continue;
+          const alt = (elevation[i] - seaLevel) / (1 - seaLevel);
+          if (alt > 0.36) continue;
+          const b = biome[i];
+          if (b === BIOMES.DESERT || b === BIOMES.SNOW_PEAK || b === BIOMES.ALPINE_ROCK || b === BIOMES.VOLCANIC_ASH) continue;
+          const d = Math.hypot(dx, dy) / farmRad;
+          if (d >= 1.0) continue;
+          const patch = clamp(0.65 + farmNoise.noise(sx * 0.045, sy * 0.045) * 0.65, 0, 1);
+          const fVal = (1 - d * d) * patch * (1 - clamp((alt - 0.16) / 0.20, 0, 1)) * (isMajor ? 0.96 : 0.78);
+          if (fVal > farmField[i]) farmField[i] = fVal;
+        }
+      }
+    }
+  }
+
+  for (const r of routes) {
+    if (r.kind === 'sea') continue;
+    const pts = r.points;
+    const rStrength = r.tier === 1 ? 0.95 : 0.55;
+    for (let k = 0; k < pts.length - 1; k++) {
+      const ax = pts[k].x * (w - 1);
+      const ay = pts[k].y * (h - 1);
+      const bx = pts[k + 1].x * (w - 1);
+      const by = pts[k + 1].y * (h - 1);
+      const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay)));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const px = Math.round(ax + (bx - ax) * t);
+        const py = Math.round(ay + (by - ay) * t);
+        for (let oy = -1; oy <= 1; oy++) {
+          for (let ox = -1; ox <= 1; ox++) {
+            const x = px + ox;
+            const y = py + oy;
+            if (x < 0 || x >= w || y < 0 || y >= h) continue;
+            const i = y * w + x;
+            if (!landMask[i]) continue;
+            const wgt = (ox === 0 && oy === 0) ? rStrength : rStrength * 0.45;
+            if (wgt > roadMask[i]) roadMask[i] = wgt;
+          }
+        }
       }
     }
   }
@@ -808,8 +1200,12 @@ export function generateGeopolitics(blueprint, terrain) {
     provinces,
     settlements,
     routes,
+    bridges,
     provinceMap,
     settlementHeat,
+    urbanCore,
+    farmField,
+    roadMask,
     realmMap: null,
     realmBorderNorm: null,
     provBorderNorm: null,

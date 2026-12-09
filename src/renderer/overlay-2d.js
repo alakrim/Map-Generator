@@ -327,6 +327,45 @@ function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSele
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+  } else if (s.kind === 'watchtower') {
+    // Crenellated stone signal watchtower (Tier-2 zoom-revealed!)
+    ctx.fillStyle = '#3a424d';
+    ctx.strokeStyle = '#efe6d2';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.rect(-r * 0.62, -r * 0.95, r * 1.24, r * 1.85);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = overlay.accentGold;
+    ctx.fillRect(-r * 0.2, -r * 0.55, r * 0.4, r * 0.42);
+  } else if (s.kind === 'mine') {
+    // Hillside arched mine entrance & ore glint (Tier-2 zoom-revealed!)
+    ctx.fillStyle = '#2d2926';
+    ctx.strokeStyle = '#e5bc69';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(0, r * 0.15, r * 0.85, Math.PI, 0);
+    ctx.lineTo(r * 0.85, r * 0.72);
+    ctx.lineTo(-r * 0.85, r * 0.72);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (s.kind === 'village') {
+    // Pitched-roof cottage silhouette (Tier-2 zoom-revealed!)
+    ctx.fillStyle = realmColor || '#b9834b';
+    ctx.strokeStyle = '#f6eedc';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 1.05);
+    ctx.lineTo(r * 0.95, -r * 0.12);
+    ctx.lineTo(r * 0.72, -r * 0.12);
+    ctx.lineTo(r * 0.72, r * 0.82);
+    ctx.lineTo(-r * 0.72, r * 0.82);
+    ctx.lineTo(-r * 0.72, -r * 0.12);
+    ctx.lineTo(-r * 0.95, -r * 0.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   } else if (s.kind === 'ruin' || s.kind === 'pass') {
     ctx.strokeStyle = overlay.labelColor;
     ctx.lineWidth = 1.4;
@@ -336,7 +375,7 @@ function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSele
     ctx.stroke();
     ctx.setLineDash([]);
   } else {
-    // City / Town / Village double-ring marker
+    // City / Town double-ring marker
     ctx.fillStyle = realmColor || overlay.accentGold;
     ctx.strokeStyle = '#f8f2e4';
     ctx.lineWidth = 1.3;
@@ -352,6 +391,103 @@ function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSele
     ctx.fill();
   }
 
+  ctx.restore();
+}
+
+// Zoom-revealed architectural miniature city curtain wall, bastion towers & harbor jetties (Tier 2–3!)
+function drawArchitecturalCityPlan(ctx, sx, sy, s, overlay, zoom, isChineseScroll) {
+  const reveal = clamp((zoom - 0.42) / 0.32, 0, 1);
+  if (reveal <= 0.02) return;
+  const baseRad = (s.kind === 'capital' ? 19 : s.kind === 'city' || s.kind === 'port' ? 14 : 11) * (0.78 + reveal * 0.72);
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.globalAlpha = reveal * 0.82;
+
+  if (isChineseScroll) {
+    // Traditional Chinese square walled city precinct with 4 cardinal gatehouses!
+    const hs = baseRad * 0.88;
+    ctx.strokeStyle = '#2d241d';
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(-hs, -hs, hs * 2, hs * 2);
+    ctx.strokeStyle = 'rgba(185, 50, 37, 0.72)';
+    ctx.lineWidth = 0.9;
+    ctx.strokeRect(-hs * 0.68, -hs * 0.68, hs * 1.36, hs * 1.36);
+    // 4 cardinal gate towers
+    ctx.fillStyle = '#b93225';
+    const gw = 3.6;
+    ctx.fillRect(-gw * 0.5, -hs - 1.8, gw, 3.6);
+    ctx.fillRect(-gw * 0.5, hs - 1.8, gw, 3.6);
+    ctx.fillRect(-hs - 1.8, -gw * 0.5, 3.6, gw);
+    ctx.fillRect(hs - 1.8, -gw * 0.5, 3.6, gw);
+  } else {
+    // Octagonal stone curtain wall + bastion corner towers!
+    const sides = s.kind === 'capital' ? 8 : 6;
+    ctx.beginPath();
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Math.PI * 2 + Math.PI / sides;
+      const px = Math.cos(a) * baseRad;
+      const py = Math.sin(a) * baseRad * 0.86;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(245, 236, 214, 0.78)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Corner bastion towers
+    ctx.fillStyle = overlay.badgeBg;
+    ctx.strokeStyle = '#f5ecd6';
+    ctx.lineWidth = 1.0;
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Math.PI * 2 + Math.PI / sides;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * baseRad, Math.sin(a) * baseRad * 0.86, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // Coastal harbor piers / wooden jetties when zoomed close to a port!
+  if (s.kind === 'port' || s.isCoastal) {
+    ctx.strokeStyle = isChineseScroll ? '#4b3b2c' : '#d6c198';
+    ctx.lineWidth = 1.35;
+    for (let j = -1; j <= 1; j++) {
+      const yOff = baseRad * 0.92 + j * 3.2;
+      ctx.beginPath();
+      ctx.moveTo(baseRad * 0.35, yOff);
+      ctx.lineTo(baseRad * 1.15, yOff + 2.2);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawStoneBridge(ctx, sx, sy, angle, overlay, alpha) {
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(angle);
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = overlay.labelStroke;
+  ctx.lineWidth = 4.2;
+  ctx.beginPath();
+  ctx.moveTo(-6, -2.5); ctx.lineTo(6, -2.5);
+  ctx.moveTo(-6, 2.5);  ctx.lineTo(6, 2.5);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#f2dfba';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-6.5, -2.6); ctx.lineTo(6.5, -2.6);
+  ctx.moveTo(-6.5, 2.6);  ctx.lineTo(6.5, 2.6);
+  // Flared stone bridge wing walls
+  ctx.moveTo(-8, -4.4); ctx.lineTo(-6.5, -2.6);
+  ctx.moveTo(-8, 4.4);  ctx.lineTo(-6.5, 2.6);
+  ctx.moveTo(8, -4.4);  ctx.lineTo(6.5, -2.6);
+  ctx.moveTo(8, 4.4);   ctx.lineTo(6.5, 2.6);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -421,16 +557,21 @@ export class CartographicOverlay2D {
       return camera.projectWorldToScreen(u * 2 - 1, wy, v * 2 - 1);
     };
 
-    // 1. ROADS, MOUNTAIN PASSES & MARITIME SEA LANES (Terrain-hugging 3D projection!)
+    // 1. ROADS, MOUNTAIN PASSES, SECONDARY COUNTRY LANES & RIVER BRIDGES (Progressive Zoom LOD!)
     if (state.showRoutes !== false && geopolitics.routes.length > 0) {
       const activeRoutes = new Set((state.plannedRoute?.routes || []).map((r) => r));
-      const routeBaseAlpha = clamp(0.45 + zoom * 0.45, 0.45, 0.92);
+      const routeBaseAlpha = clamp(0.68 + zoom * 0.28, 0.68, 0.96);
+      const tier2RouteAlpha = clamp((zoom - 0.24) / 0.22, 0, 1);
 
       for (let ri = 0; ri < geopolitics.routes.length; ri++) {
         const route = geopolitics.routes[ri];
         if (fogActive && route.discovered === false) continue;
 
         const isHighlighted = activeRoutes.has(route);
+        const isTier2 = route.tier === 2 || route.kind === 'lane';
+        // Tier-2 country lanes stay hidden at distant orbit and smoothly appear as you zoom closer!
+        if (isTier2 && !isHighlighted && tier2RouteAlpha <= 0.02) continue;
+
         const screenPts = [];
         for (const pt of route.points) {
           if (fogActive && fogAtUV(pt.x, pt.y) < 0.25) continue;
@@ -440,6 +581,8 @@ export class CartographicOverlay2D {
         if (screenPts.length < 2) continue;
 
         ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
         ctx.beginPath();
         ctx.moveTo(screenPts[0].x, screenPts[0].y);
         for (let i = 1; i < screenPts.length; i++) ctx.lineTo(screenPts[i].x, screenPts[i].y);
@@ -454,23 +597,38 @@ export class CartographicOverlay2D {
           ctx.lineDashOffset = -state.elapsedSec * 28;
           ctx.stroke();
         } else if (route.kind === 'sea') {
-          ctx.globalAlpha = routeBaseAlpha * 0.78;
+          ctx.globalAlpha = routeBaseAlpha * 0.78 * (isTier2 ? tier2RouteAlpha : 1);
           ctx.strokeStyle = ov.seaLaneColor;
-          ctx.lineWidth = 1.35 + zoom * 0.5;
+          ctx.lineWidth = (isTier2 ? 1.0 : 1.45) + zoom * 0.45;
           ctx.setLineDash([5, 6]);
           ctx.stroke();
-        } else {
-          ctx.globalAlpha = routeBaseAlpha * 0.78;
+        } else if (isTier2) {
+          ctx.globalAlpha = tier2RouteAlpha * 0.76;
+          ctx.strokeStyle = ov.labelStroke;
+          ctx.lineWidth = 2.2 + zoom * 0.5;
+          ctx.setLineDash([3, 3]);
+          ctx.stroke();
           ctx.strokeStyle = ov.roadColor;
-          ctx.lineWidth = (route.kind === 'pass' ? 1.25 : 1.55) + zoom * 0.75;
-          if (route.kind === 'pass') ctx.setLineDash([4, 3]);
+          ctx.lineWidth = 1.05 + zoom * 0.5;
+          ctx.stroke();
+        } else {
+          // Tier-1 Imperial Highway: crisp dark cartographic casing + gilded road line!
+          const rw = (route.kind === 'pass' ? 1.4 : 1.85) + zoom * 0.85;
+          if (route.kind === 'pass') ctx.setLineDash([5, 3]);
+          ctx.globalAlpha = routeBaseAlpha * 0.62;
+          ctx.strokeStyle = ov.labelStroke;
+          ctx.lineWidth = rw + 2.0;
+          ctx.stroke();
+          ctx.globalAlpha = routeBaseAlpha * 0.94;
+          ctx.strokeStyle = ov.roadColor;
+          ctx.lineWidth = rw;
           ctx.stroke();
         }
         ctx.restore();
 
-        // Living world detail: subtle moving traveler / ship fleck gliding along explicit routes!
-        if (screenPts.length >= 3 && (zoom > 0.15 || isHighlighted)) {
-          const speed = route.kind === 'sea' ? 0.075 : 0.055;
+        // Living world detail: animated trade caravans & sailing ships gliding along visible routes!
+        if (screenPts.length >= 3 && ((!isTier2 && zoom > 0.14) || (isTier2 && zoom > 0.52) || isHighlighted)) {
+          const speed = route.kind === 'sea' ? 0.075 : isTier2 ? 0.042 : 0.055;
           const phase = (state.elapsedSec * speed + ri * 0.37) % 1.0;
           const fIdx = phase * (screenPts.length - 1);
           const idx0 = Math.floor(fIdx);
@@ -481,11 +639,22 @@ export class CartographicOverlay2D {
 
           ctx.save();
           ctx.fillStyle = isHighlighted ? '#fff6cc' : route.kind === 'sea' ? '#bce9fa' : ov.accentGold;
-          ctx.globalAlpha = isHighlighted ? 0.95 : 0.72;
+          ctx.globalAlpha = isHighlighted ? 0.95 : isTier2 ? tier2RouteAlpha * 0.65 : 0.76;
           ctx.beginPath();
-          ctx.arc(mx, my, isHighlighted ? 3.2 : 2.1, 0, Math.PI * 2);
+          ctx.arc(mx, my, isHighlighted ? 3.2 : isTier2 ? 1.7 : 2.2, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
+        }
+      }
+
+      // Zoom-revealed Stone Arch River Bridges wherever highways & lanes cross rivers (invisible from orbit!)
+      if (zoom > 0.34 && geopolitics.bridges?.length) {
+        const bridgeAlpha = clamp((zoom - 0.34) / 0.22, 0, 0.92);
+        for (const br of geopolitics.bridges) {
+          if (fogActive && fogAtUV(br.x, br.y) < 0.32) continue;
+          const sp = projectUV(br.x, br.y, 0.005);
+          if (!sp || !sp.visible) continue;
+          drawStoneBridge(ctx, sp.x, sp.y, br.angle, ov, bridgeAlpha);
         }
       }
 
@@ -640,14 +809,15 @@ export class CartographicOverlay2D {
       ctx.restore();
     }
 
-    // 6. LOD-AWARE SETTLEMENT EMBLEMS & COLLISION-FREE LABELS
-    const priority = (s) => (s.isPlayerHere ? 100 : 0)
-      + (s.id === state.selectedSettlementId ? 90 : 0)
-      + (s.kind === 'capital' ? 60 : s.kind === 'sanctuary' || s.kind === 'city' ? 42 : s.kind === 'port' || s.kind === 'fortress' ? 32 : 18);
+    // 6. PROGRESSIVE 4-TIER LOD SETTLEMENTS, ARCHITECTURAL CITY PLANS & COLLISION-FREE LABELS
+    const priority = (s) => (s.isPlayerHere ? 120 : 0)
+      + (s.id === state.selectedSettlementId ? 100 : 0)
+      + (s.tier === 2 ? -35 : 0)
+      + (s.kind === 'capital' ? 64 : s.kind === 'sanctuary' || s.kind === 'city' ? 46 : s.kind === 'port' || s.kind === 'fortress' ? 36 : s.kind === 'town' ? 22 : 12);
 
     const sortedSettlements = geopolitics.settlements.slice().sort((a, b) => priority(b) - priority(a));
-    const emblemScale = clamp(0.84 + zoom * 0.42, 0.84, 1.26);
-    const sparseSettlements = sortedSettlements.length <= 10;
+    const emblemScale = clamp(0.84 + zoom * 0.44, 0.84, 1.30);
+    const visibleTier1WithQuarters = [];
 
     for (const s of sortedSettlements) {
       if (fogActive) {
@@ -655,35 +825,67 @@ export class CartographicOverlay2D {
         if (!s.discovery && fogAtUV(s.x, s.y) < 0.28) continue;
       }
 
-      const minZoomForKind = sparseSettlements || s.isPlayerHere || s.kind === 'capital' ? 0
-        : s.kind === 'city' || s.kind === 'port' || s.kind === 'sanctuary' ? 0.04
-          : s.kind === 'fortress' ? 0.12
-            : 0.22;
-      if (zoom < minZoomForKind && s.id !== state.selectedSettlementId) continue;
+      const isSelected = s.id === state.selectedSettlementId;
+      const isHovered = s.id === state.hoveredSettlementId;
+      const isTier2 = s.tier === 2;
+
+      // Progressive visibility across zoom tiers:
+      // Tier 0 (Orbital): Tier-1 capitals, cities, ports, sanctuaries & fortresses
+      // Tier 1 (Regional, zoom > 0.24): Tier-2 market towns smoothly fade in
+      // Tier 2 (Local, zoom > 0.38): Tier-2 villages, watchtowers & mines smoothly fade in
+      let revealAlpha = 1.0;
+      if (isTier2 && !isSelected && !isHovered) {
+        if (s.kind === 'town') {
+          revealAlpha = clamp((zoom - 0.24) / 0.16, 0, 1);
+        } else {
+          revealAlpha = clamp((zoom - 0.38) / 0.18, 0, 1);
+        }
+        if (revealAlpha <= 0.02) continue;
+      } else if (!isTier2 && s.kind === 'fortress' && !isSelected && !s.isPlayerHere) {
+        revealAlpha = clamp((zoom - 0.04) / 0.12, 0.55, 1);
+      }
 
       const sp = projectUV(s.x, s.y, 0.009);
       if (!sp || !sp.visible) continue;
 
       const realm = realmById.get(s.realmId);
-      const isSelected = s.id === state.selectedSettlementId;
-      const isHovered = s.id === state.hoveredSettlementId;
-
       this.projectedSettlements.push({ settlement: s, sx: sp.x, sy: sp.y });
-      drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, emblemScale, isSelected, isHovered, state.elapsedSec, isChineseScroll);
+
+      // Tier 2–3 Close-Up Reveal: Architectural stone curtain walls, bastion towers & harbor jetties!
+      if (!isTier2 && zoom > 0.42 && (s.kind === 'capital' || s.kind === 'city' || s.kind === 'port' || s.kind === 'fortress' || s.kind === 'sanctuary')) {
+        drawArchitecturalCityPlan(ctx, sp.x, sp.y, s, ov, zoom, isChineseScroll);
+      }
+
+      const itemScale = isTier2 ? emblemScale * 0.78 : emblemScale;
+      if (revealAlpha < 0.99) {
+        ctx.save();
+        ctx.globalAlpha = revealAlpha;
+        drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, isChineseScroll);
+        ctx.restore();
+      } else {
+        drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, isChineseScroll);
+      }
+
+      if (!isTier2 && s.quarters?.length && zoom > 0.56) {
+        visibleTier1WithQuarters.push({ s, sp });
+      }
 
       if (!inSafeFrame(sp.x, sp.y) && !isSelected && !s.isPlayerHere) continue;
 
-      const isMajor = s.kind === 'capital' || s.isPlayerHere || isSelected;
+      const isMajor = !isTier2 && (s.kind === 'capital' || s.isPlayerHere || isSelected);
       ctx.save();
       ctx.font = isMajor
-        ? `700 ${Math.round(12 + zoom * 2)}px "Cinzel", Georgia, serif`
-        : s.discovery === 'known'
-          ? `italic 400 ${Math.round(11 + zoom * 1.5)}px "Spectral", Georgia, serif`
-          : ov.cityFont;
+        ? `700 ${Math.round(12 + zoom * 2.2)}px "Cinzel", Georgia, serif`
+        : isTier2
+          ? `500 ${Math.round(10 + zoom * 1.4)}px "Spectral", Georgia, serif`
+          : s.discovery === 'known'
+            ? `italic 400 ${Math.round(11 + zoom * 1.5)}px "Spectral", Georgia, serif`
+            : ov.cityFont;
       const label = s.isPlayerHere ? `★ ${s.name}` : s.name;
       const tw = ctx.measureText(label).width;
-      const th = 14;
-      const offset = (s.kind === 'capital' || s.kind === 'sanctuary' ? 15 : 11.5) * emblemScale;
+      const th = isTier2 ? 12 : 14;
+      const wallLift = !isTier2 && zoom > 0.42 ? clamp((zoom - 0.42) / 0.32, 0, 1) * (s.kind === 'capital' ? 14 : 9) : 0;
+      const offset = (s.kind === 'capital' || s.kind === 'sanctuary' ? 15 : isTier2 ? 10 : 11.5) * itemScale + wallLift;
 
       const boxAbove = { x: sp.x - tw * 0.5 - 4, y: sp.y - offset - th * 0.5 - 2, w: tw + 8, h: th + 4 };
       const boxBelow = { x: sp.x - tw * 0.5 - 4, y: sp.y + offset - th * 0.5 - 2, w: tw + 8, h: th + 4 };
@@ -706,17 +908,109 @@ export class CartographicOverlay2D {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
-        ctx.lineWidth = 3.2;
+        ctx.lineWidth = isTier2 ? 2.6 : 3.2;
         ctx.strokeStyle = ov.labelStroke;
         ctx.fillStyle = isSelected || s.isPlayerHere ? ov.accentGold : ov.labelColor;
-        ctx.globalAlpha = s.discovery === 'known' ? 0.78 : 0.96;
+        ctx.globalAlpha = (s.discovery === 'known' ? 0.78 : isTier2 ? 0.90 : 0.96) * revealAlpha;
         ctx.strokeText(label, sp.x, ly);
         ctx.fillText(label, sp.x, ly);
       }
       ctx.restore();
     }
 
-    // 7. PROVINCE SUB-LABELS (fade in gently when zoomed deeply into a political map!)
+    // 7. TIER-3 CITY QUARTERS / DISTRICTS (Revealed ONLY when zoomed deeply into a walled city!)
+    if (zoom > 0.56 && visibleTier1WithQuarters.length > 0) {
+      const quarterAlpha = clamp((zoom - 0.56) / 0.20, 0, 0.92);
+      ctx.save();
+      ctx.font = 'italic 600 10.5px "Spectral", Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+
+      for (const { s, sp: citySp } of visibleTier1WithQuarters) {
+        if (citySp.x < -80 || citySp.x > this.width + 80 || citySp.y < -80 || citySp.y > this.height + 80) continue;
+        for (const q of s.quarters) {
+          if (fogActive && fogAtUV(q.x, q.y) < 0.35) continue;
+          const qsp = projectUV(q.x, q.y, 0.007);
+          if (!qsp || !qsp.visible || !inSafeFrame(qsp.x, qsp.y)) continue;
+
+          const tw = ctx.measureText(q.name).width;
+          const box = { x: qsp.x - tw * 0.5 - 4, y: qsp.y - 12, w: tw + 8, h: 15 };
+          if (collides(box)) continue;
+          placedBoxes.push(box);
+
+          // Delicate dashed cartographic leader from city wall out to the district marker
+          const dx = qsp.x - citySp.x;
+          const dy = qsp.y - citySp.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 22) {
+            const startFrac = Math.min(0.45, 16 / dist);
+            ctx.save();
+            ctx.globalAlpha = quarterAlpha * 0.55;
+            ctx.strokeStyle = isChineseScroll ? '#8c3123' : ov.accentGold;
+            ctx.lineWidth = 0.95;
+            ctx.setLineDash([2.5, 2.5]);
+            ctx.beginPath();
+            ctx.moveTo(citySp.x + dx * startFrac, citySp.y + dy * startFrac);
+            ctx.lineTo(qsp.x, qsp.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Small diamond district node
+          ctx.globalAlpha = quarterAlpha;
+          ctx.fillStyle = isChineseScroll ? '#b93225' : ov.accentGold;
+          ctx.strokeStyle = ov.labelStroke;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(qsp.x, qsp.y - 3);
+          ctx.lineTo(qsp.x + 3, qsp.y);
+          ctx.lineTo(qsp.x, qsp.y + 3);
+          ctx.lineTo(qsp.x - 3, qsp.y);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.fill();
+
+          // District name callout
+          ctx.lineWidth = 2.8;
+          ctx.strokeStyle = ov.labelStroke;
+          ctx.fillStyle = isChineseScroll ? '#3b2419' : '#f4e8cc';
+          ctx.strokeText(q.name, qsp.x, qsp.y - 8.5);
+          ctx.fillText(q.name, qsp.x, qsp.y - 8.5);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 8. ZOOM-REVEALED MOUNTAIN PEAK SPOT ELEVATIONS (▲ 3,420m — works on physical & political maps!)
+    if (zoom > 0.34 && (terrain.peaks?.length || 0) > 0) {
+      const peakAlpha = clamp((zoom - 0.34) / 0.20, 0, 0.86);
+      ctx.save();
+      ctx.font = '600 9.5px "JetBrains Mono", ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = ov.labelStroke;
+
+      for (const pk of terrain.peaks) {
+        if (fogActive && fogAtUV(pk.x, pk.y) < 0.35) continue;
+        const sp = projectUV(pk.x, pk.y, 0.011);
+        if (!sp || !sp.visible || !inSafeFrame(sp.x, sp.y)) continue;
+        const label = `▲ ${pk.meters.toLocaleString()}m`;
+        const tw = ctx.measureText(label).width;
+        const box = { x: sp.x - tw * 0.5 - 3, y: sp.y - 7, w: tw + 6, h: 14 };
+        if (collides(box)) continue;
+        placedBoxes.push(box);
+        ctx.globalAlpha = peakAlpha;
+        ctx.fillStyle = isChineseScroll ? '#2b3e3b' : '#dfe7f2';
+        ctx.strokeText(label, sp.x, sp.y);
+        ctx.fillText(label, sp.x, sp.y);
+      }
+      ctx.restore();
+    }
+
+    // 9. PROVINCE SUB-LABELS (fade in gently when zoomed deeply into a political map!)
     if (zoom > 0.52 && state.mapMode !== 'terrain' && geopolitics.provinces.length > 0) {
       const provAlpha = clamp((zoom - 0.52) / 0.28, 0, 0.58);
       const minProvArea = 45 * resScaleSq;

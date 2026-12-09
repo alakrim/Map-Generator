@@ -1,18 +1,20 @@
 // Strict Mandatory Map Specification & Validation Contract.
-// ATLAS never fabricates factions, alliances, settlements, or missing core cartographic rules.
-// If mandatory information is missing from instructions, validateMapSpec returns the exact questions required.
+// ATLAS never fabricates unrequested factions, alliances, wars, or missing core cartographic rules.
+// When instructions explicitly request urban density ("a busy empire with many cities") or relief style,
+// ATLAS faithfully generates matching cities, towns, farmlands, and zoom-revealed local infrastructure.
 
 export const LANDFORMS = [
-  { id: 'continent',       label: 'Continent',         desc: 'Single primary landmass surrounded by open ocean' },
-  { id: 'fjordland',       label: 'Nordic Fjordland',  desc: 'Glacial coastal fjords, steep alpine ridges, northern bays' },
-  { id: 'karst_peaks',     label: 'Immortal Karst Peaks', desc: 'Towering layered cultivation peaks, misty gorges & sacred rivers' },
-  { id: 'inland_sea',      label: 'Inland Sea',        desc: 'Landmasses ringing a central navigable sea' },
-  { id: 'twin_continents', label: 'Twin Continents',   desc: 'Two major continents divided by a central strait or ocean' },
-  { id: 'archipelago',     label: 'Archipelago',       desc: 'Chain of islands, straits, and volcanic atolls' },
-  { id: 'mountain_basin',  label: 'Mountain Basin',    desc: 'Highland plateau enclosed by towering mountain walls' },
-  { id: 'river_delta',     label: 'Great River Delta', desc: 'Vast alluvial river network branching into a coastal estuary' },
-  { id: 'peninsula',       label: 'Peninsula',         desc: 'Long coastal promontory flanked by twin seas' },
-  { id: 'pangaea',         label: 'Supercontinent',    desc: 'Expansive inland landmass with sweeping interior plains' },
+  { id: 'plains_heartland', label: 'Fertile Plains & Valleys', desc: 'Sweeping habitable river plains, rolling hills, sheltered bays & distant border ranges' },
+  { id: 'continent',        label: 'Continent',                desc: 'Balanced primary landmass with fertile basins, coastlines & tectonic ridges' },
+  { id: 'karst_peaks',      label: 'Immortal Karst Peaks',     desc: 'Towering layered cultivation peaks, misty gorges & sacred rivers' },
+  { id: 'fjordland',        label: 'Nordic Fjordland',         desc: 'Glacial coastal fjords, steep alpine ridges & northern bays' },
+  { id: 'inland_sea',       label: 'Inland Sea',               desc: 'Organic Mediterranean landmasses ringing a central navigable sea' },
+  { id: 'twin_continents',  label: 'Twin Continents',          desc: 'Two major continents divided by a central strait or ocean' },
+  { id: 'archipelago',      label: 'Archipelago',              desc: 'Chain of islands, straits, and coastal harbors' },
+  { id: 'mountain_basin',   label: 'Mountain Basin',           desc: 'Highland plateau enclosed by towering mountain walls' },
+  { id: 'river_delta',      label: 'Great River Delta',        desc: 'Vast alluvial river network branching into a coastal estuary' },
+  { id: 'peninsula',        label: 'Peninsula',                desc: 'Long coastal promontory flanked by twin seas' },
+  { id: 'pangaea',          label: 'Supercontinent',           desc: 'Expansive inland landmass with sweeping interior plains' },
 ];
 
 export const CLIMATES = [
@@ -30,10 +32,26 @@ export const SCOPES = [
   { id: 'political', label: 'Political & Borders', desc: 'Draws borders strictly for the territories/factions you explicitly declare' },
 ];
 
+export const URBAN_DENSITIES = [
+  { id: 'explicit',   label: 'Named Places Only',     desc: 'Places only the exact settlements named in your instructions or host data' },
+  { id: 'sparse',     label: 'Sparse Frontier',       desc: 'Scattered towns, forts, and local zoom-revealed hamlets' },
+  { id: 'moderate',   label: 'Settled Heartland',     desc: 'Regional cities, coastal ports, trade roads, farmlands & local villages' },
+  { id: 'busy',       label: 'Busy / Many Cities',    desc: 'Dense network of walled cities, ports, farmlands, bridges, towns & villages' },
+  { id: 'metropolis', label: 'Sprawling Metropolis',  desc: 'Vast urbanized empire with dense major cities, suburbs, harbors & highway grids' },
+];
+
+export const RELIEF_PROFILES = [
+  { id: 'lowland',     label: 'Habitable Plains & Hills',  desc: 'Broad fertile lowlands & river valleys with scenic distant ridges' },
+  { id: 'balanced',    label: 'Balanced Valleys & Ranges', desc: 'Realistic mountain spines paired with generous habitable basins' },
+  { id: 'mountainous', label: 'Alpine / High Peaks',       desc: 'Towering jagged mountain ranges, deep valleys & dramatic karst spires' },
+];
+
 export const VALID_STYLE_IDS = new Set(['skyrim', 'xianxia', 'parchment', 'political', 'warroom', 'orbital']);
 const LANDFORM_SET = new Set(LANDFORMS.map((l) => l.id));
 const CLIMATE_SET = new Set(CLIMATES.map((c) => c.id));
 const SCOPE_SET = new Set(SCOPES.map((s) => s.id));
+export const URBAN_DENSITY_SET = new Set(URBAN_DENSITIES.map((u) => u.id));
+export const RELIEF_PROFILE_SET = new Set(RELIEF_PROFILES.map((r) => r.id));
 
 export class MissingMapSpecError extends Error {
   constructor(missing) {
@@ -46,7 +64,7 @@ export class MissingMapSpecError extends Error {
 
 /**
  * Validates that a parsed/assembled Map Specification contains every mandatory parameter
- * required to render faithfully without guessing or fabricating content.
+ * required to render faithfully without guessing or fabricating unrequested content.
  */
 export function validateMapSpec(spec) {
   const missing = [];
@@ -55,7 +73,7 @@ export function validateMapSpec(spec) {
     missing.push({
       field: 'landform',
       label: 'Landform / Geography Shape',
-      prompt: 'Specify the macro landform (e.g. Fjordland, Immortal Karst Peaks, Continent, Inland Sea, Archipelago, Twin Continents, River Delta).',
+      prompt: 'Specify the macro landform (e.g. Fertile Plains & Valleys, Continent, Immortal Karst Peaks, Fjordland, Inland Sea, Archipelago, River Delta).',
       options: LANDFORMS.map((l) => ({ id: l.id, label: l.label })),
     });
   }
@@ -64,7 +82,7 @@ export function validateMapSpec(spec) {
     missing.push({
       field: 'climateId',
       label: 'Climate / Biome',
-      prompt: 'Specify the dominant climate (e.g. Frozen / Nordic, Misty Highland, Temperate, Mediterranean, Arid / Desert, Tropical, Volcanic).',
+      prompt: 'Specify the dominant climate (e.g. Temperate, Frozen / Nordic, Misty Highland, Mediterranean, Arid / Desert, Tropical, Volcanic).',
       options: CLIMATES.map((c) => ({ id: c.id, label: c.label })),
     });
   }
@@ -89,7 +107,7 @@ export function validateMapSpec(spec) {
     missing.push({
       field: 'realms',
       label: 'Explicit Territories / Factions',
-      prompt: 'Political mode requires at least 1 named territory/realm/sect in your instructions or territory list (ATLAS never invents factions). Switch to Physical Only if no borders are needed.',
+      prompt: 'Political mode requires at least 1 declared territory/empire/sect in your instructions or territory list (ATLAS never invents unrequested factions). Switch to Physical Only if no borders are needed.',
       options: [],
     });
   }

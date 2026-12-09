@@ -218,6 +218,15 @@ export function packWorldTextures(gl, world, selectedRealmId = null) {
     reliefBytes[o + 3] = clamp(Math.round((geopolitics.settlementHeat?.[i] || 0) * 255), 0, 255);
   }
 
+  const urbanBytes = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    urbanBytes[o] = clamp(Math.round((geopolitics.urbanCore?.[i] || 0) * 255), 0, 255);
+    urbanBytes[o + 1] = clamp(Math.round((geopolitics.farmField?.[i] || 0) * 255), 0, 255);
+    urbanBytes[o + 2] = clamp(Math.round((geopolitics.roadMask?.[i] || 0) * 255), 0, 255);
+    urbanBytes[o + 3] = clamp(Math.round((geopolitics.settlementHeat?.[i] || 0) * 255), 0, 255);
+  }
+
   const borderBytes = buildBorderBytes(world);
   const idBytes = buildIdBytes(world);
   const lutBytes = buildRealmLutBytes(geopolitics, selectedRealmId);
@@ -230,12 +239,14 @@ export function packWorldTextures(gl, world, selectedRealmId = null) {
     borderTex: createTex2D(gl, w, h, borderBytes, gl.LINEAR),
     idTex: createTex2D(gl, w, h, idBytes, gl.NEAREST),
     realmLutTex: createTex2D(gl, 256, 2, lutBytes, gl.NEAREST),
+    urbanTex: createTex2D(gl, w, h, urbanBytes, gl.LINEAR),
     dispose() {
       gl.deleteTexture(this.terrainTex);
       gl.deleteTexture(this.reliefTex);
       gl.deleteTexture(this.borderTex);
       gl.deleteTexture(this.idTex);
       gl.deleteTexture(this.realmLutTex);
+      gl.deleteTexture(this.urbanTex);
     },
   };
 }

@@ -309,11 +309,24 @@ export class MapEngine {
   }
 
   // ======================== CAMERA & NAVIGATION API ========================
-  flyToSettlement(settlementId, distance = 0.56) {
+  _surfaceHeightAtUV(u, v) {
+    if (!this.world) return 0.03;
+    const { terrain } = this.world;
+    const style = MAP_STYLES[this.state.styleId] || MAP_STYLES.skyrim;
+    const reliefScale = style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
+    const e = terrain.sampleElevation(clamp(u, 0, 1), clamp(v, 0, 1));
+    const alt = Math.max(0, (e - terrain.seaLevel) / Math.max(0.001, 1 - terrain.seaLevel));
+    return (alt > 0 ? Math.pow(alt, 1.22) * reliefScale : 0) + 0.015;
+  }
+
+  flyToSettlement(settlementId, distance = null) {
     const s = this.world?.geopolitics.settlements.find((x) => x.id === settlementId);
     if (!s) return;
     this.selectSettlement(s.id);
-    this.camera.flyToUV(s.x, s.y, { distance, pitch: 0.66 });
+    const targetDist = distance ?? (s.tier === 2 ? 0.24 : 0.31);
+    const targetPitch = targetDist < 0.36 ? 0.78 : 0.68;
+    const targetY = this._surfaceHeightAtUV(s.x, s.y);
+    this.camera.flyToUV(s.x, s.y, { distance: targetDist, pitch: targetPitch, targetY });
   }
 
   flyToRealm(realmId, distance = 0.92) {
@@ -322,7 +335,8 @@ export class MapEngine {
     this.selectRealm(r.id);
     const lx = r.label?.x ?? r.anchor?.x ?? 0.5;
     const ly = r.label?.y ?? r.anchor?.y ?? 0.5;
-    this.camera.flyToUV(lx, ly, { distance, pitch: 0.86 });
+    const targetY = this._surfaceHeightAtUV(lx, ly);
+    this.camera.flyToUV(lx, ly, { distance, pitch: 0.86, targetY });
   }
 
   zoomIn() { this.camera.zoomByFactor(0.76); }
@@ -603,9 +617,10 @@ export class MapEngine {
     this._onDblClick = (e) => {
       const info = this._pickAt(e.clientX, e.clientY);
       if (info?.settlement) {
-        this.flyToSettlement(info.settlement.id, 0.48);
+        this.flyToSettlement(info.settlement.id, info.settlement.tier === 2 ? 0.22 : 0.28);
       } else if (info?.hit) {
-        this.camera.flyToUV(info.hit.u, info.hit.v, { distance: Math.max(0.45, this.camera.distance * 0.58), pitch: 0.65 });
+        const targetY = this._surfaceHeightAtUV(info.hit.u, info.hit.v);
+        this.camera.flyToUV(info.hit.u, info.hit.v, { distance: Math.max(0.20, this.camera.distance * 0.52), pitch: 0.72, targetY });
       }
     };
 
@@ -663,6 +678,15 @@ export class MapEngine {
       if (this._keys.has('d') || this._keys.has('arrowright')) this.camera.panByScreenDelta(-panSpeed, 0);
       if (this._keys.has('q')) this.camera.goalYaw -= 1.4 * dt;
       if (this._keys.has('e')) this.camera.goalYaw += 1.4 * dt;
+
+      // Gently glide camera focus height over terrain elevation when zoomed in (prevents clipping into mountain peaks!)
+      if (this.world) {
+        const focusU = clamp((this.camera.goalX + 1) * 0.5, 0, 1);
+        const focusV = clamp((this.camera.goalZ + 1) * 0.5, 0, 1);
+        const surfY = this._surfaceHeightAtUV(focusU, focusV);
+        const blend = clamp((this.camera.zoomNormalized - 0.18) / 0.35, 0, 1);
+        this.camera.goalTargetY = 0.03 * (1 - blend) + surfY * blend;
+      }
 
       this.camera.step(dt);
 

@@ -285,13 +285,16 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
   const totalMin = (startMin + (S?.clock?.minute || 0)) % 1440;
   const timeOfDay = totalMin / 60;
 
-  // Build customized AllSim Blueprint
+  // Build customized AllSim Blueprint (strictly explicit settlements — zero non-AllSim additions!)
   const blueprint = {
     ...baseBlueprint,
     title: S?.overview?.title || S?.meta?.name || baseBlueprint.title,
     subtitle: `${S?.overview?.era || 'AllSim World'} · ${settlements.length} Places · ${realms.length} Factions`,
     style,
     suggestedStyle: style,
+    urbanDensity: 'explicit',
+    requestedCityCount: null,
+    reliefProfile: 'lowland',
     connectSettlements: false,
     climate: {
       ...baseBlueprint.climate,

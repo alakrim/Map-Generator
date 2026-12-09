@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>ATLAS — Living 3D Text-to-Map Cartography Engine</title>
   <meta name="description" content="Turn explicit instructions into ultra-crisp 3D maps combining Skyrim topographic relief and drifting clouds with Age of Civilizations borders, Chinese Cultivation Scrolls (Qinglü Shanshui), and AllSim integration." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230d1522' stroke='%23d7a64a' stroke-width='2'/%3E%3Cpolygon points='16,4 19,16 16,13 13,16' fill='%23d7a64a'/%3E%3Cpolygon points='16,28 19,16 16,19 13,16' fill='%2392a4bc'/%3E%3C/svg%3E" />
   
   <style>
 /* ATLAS Living Cartography Studio — Tactile Obsidian & Illuminated Vellum Design System */
@@ -1035,6 +1036,64 @@ body[data-ui-theme="parchment"] .diplo-chip.rival { color: #8c5212; }
   box-shadow: var(--shadow);
 }
 
+.zoom-lod-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 10px;
+  box-shadow: var(--shadow);
+}
+.zoom-tier-pill {
+  font-family: var(--label);
+  font-weight: 700;
+  font-size: 0.68rem;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+.zoom-tier-desc {
+  font-family: var(--label);
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  color: var(--ink-dim);
+  white-space: nowrap;
+}
+.scale-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+.scale-bar-line {
+  display: inline-block;
+  width: 44px;
+  height: 5px;
+  border-bottom: 1.5px solid var(--accent);
+  border-left: 1.5px solid var(--accent);
+  border-right: 1.5px solid var(--accent);
+  transition: width 0.12s ease-out;
+}
+.spec-hint.auto { color: var(--ink-dim); }
+.index-subhead {
+  font-family: var(--label);
+  font-weight: 700;
+  font-size: 0.68rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+  margin: 7px 0 3px;
+}
+.index-subhead:first-child { margin-top: 0; }
+
 .telemetry-bar {
   display: flex;
   align-items: center;
@@ -1237,6 +1296,14 @@ body[data-ui-theme="parchment"] .code-box {
           <label for="spec-scope">Scope <span class="req-star">*</span> <span id="hint-scope" class="spec-hint"></span></label>
           <select id="spec-scope"></select>
         </div>
+        <div class="spec-field" data-field="urbanDensity">
+          <label for="spec-urban">Urbanization <span id="hint-urban" class="spec-hint auto"></span></label>
+          <select id="spec-urban"></select>
+        </div>
+        <div class="spec-field" data-field="reliefProfile">
+          <label for="spec-relief">Terrain Relief <span id="hint-relief" class="spec-hint auto"></span></label>
+          <select id="spec-relief"></select>
+        </div>
       </div>
 
       <!-- Missing Mandatory Parameters Prompt Panel (shown whenever required fields are missing!) -->
@@ -1392,10 +1459,10 @@ body[data-ui-theme="parchment"] .code-box {
         <span id="bar-clouds-val" class="mono-val">50%</span>
       </div>
     </div>
-    <div class="atmo-hint">Drag to pan · Scroll to zoom through clouds · Right-drag or Shift-drag to tilt &amp; orbit</div>
+    <div class="atmo-hint">Drag to pan · Scroll deep to unlock towns, bridges, farmlands, city walls &amp; quarters · Right-drag to tilt</div>
   </section>
 
-  <!-- Bottom-Right Cartographic Instruments (Compass Rose, Zoom/Tilt, Live Telemetry) -->
+  <!-- Bottom-Right Cartographic Instruments (Compass Rose, Zoom/Tilt, Zoom LOD Tier & Telemetry) -->
   <aside class="instruments-cluster" aria-label="Map Navigation Instruments">
     <button id="compass-rose" class="compass-btn" title="Click to orient True North" aria-label="Compass Rose — Reset North">
       <svg id="compass-svg" viewBox="0 0 64 64" width="54" height="54">
@@ -1416,6 +1483,15 @@ body[data-ui-theme="parchment"] .code-box {
       <button id="btn-tilt-low" class="icon-btn" title="Lower Horizon (3D Mountain View)" aria-label="Tilt Lower">◿</button>
       <button id="btn-tilt-top" class="icon-btn" title="Top-Down Strategy View" aria-label="Tilt Top-Down">⊞</button>
       <button id="btn-reset-view" class="icon-btn" title="Reset Camera (R)" aria-label="Reset Camera">⌖</button>
+    </div>
+
+    <div class="zoom-lod-bar" id="zoom-lod-bar" title="Zoom closer to unlock towns, bridges, farmlands, walled city plans & districts">
+      <span id="zoom-tier-badge" class="zoom-tier-pill">ORBITAL</span>
+      <span id="zoom-tier-desc" class="zoom-tier-desc">Continents · Major Cities</span>
+      <span class="scale-wrap">
+        <span id="scale-bar-line" class="scale-bar-line"></span>
+        <span id="scale-bar-val" class="mono-val">250 km</span>
+      </span>
     </div>
 
     <div class="telemetry-bar" id="telemetry-bar">
@@ -1661,20 +1737,22 @@ function smoothstep(edge0, edge1, x) {
 
 // ======== src/core/spec.js ========
 // Strict Mandatory Map Specification & Validation Contract.
-// ATLAS never fabricates factions, alliances, settlements, or missing core cartographic rules.
-// If mandatory information is missing from instructions, validateMapSpec returns the exact questions required.
+// ATLAS never fabricates unrequested factions, alliances, wars, or missing core cartographic rules.
+// When instructions explicitly request urban density ("a busy empire with many cities") or relief style,
+// ATLAS faithfully generates matching cities, towns, farmlands, and zoom-revealed local infrastructure.
 
 const LANDFORMS = [
-  { id: 'continent',       label: 'Continent',         desc: 'Single primary landmass surrounded by open ocean' },
-  { id: 'fjordland',       label: 'Nordic Fjordland',  desc: 'Glacial coastal fjords, steep alpine ridges, northern bays' },
-  { id: 'karst_peaks',     label: 'Immortal Karst Peaks', desc: 'Towering layered cultivation peaks, misty gorges & sacred rivers' },
-  { id: 'inland_sea',      label: 'Inland Sea',        desc: 'Landmasses ringing a central navigable sea' },
-  { id: 'twin_continents', label: 'Twin Continents',   desc: 'Two major continents divided by a central strait or ocean' },
-  { id: 'archipelago',     label: 'Archipelago',       desc: 'Chain of islands, straits, and volcanic atolls' },
-  { id: 'mountain_basin',  label: 'Mountain Basin',    desc: 'Highland plateau enclosed by towering mountain walls' },
-  { id: 'river_delta',     label: 'Great River Delta', desc: 'Vast alluvial river network branching into a coastal estuary' },
-  { id: 'peninsula',       label: 'Peninsula',         desc: 'Long coastal promontory flanked by twin seas' },
-  { id: 'pangaea',         label: 'Supercontinent',    desc: 'Expansive inland landmass with sweeping interior plains' },
+  { id: 'plains_heartland', label: 'Fertile Plains & Valleys', desc: 'Sweeping habitable river plains, rolling hills, sheltered bays & distant border ranges' },
+  { id: 'continent',        label: 'Continent',                desc: 'Balanced primary landmass with fertile basins, coastlines & tectonic ridges' },
+  { id: 'karst_peaks',      label: 'Immortal Karst Peaks',     desc: 'Towering layered cultivation peaks, misty gorges & sacred rivers' },
+  { id: 'fjordland',        label: 'Nordic Fjordland',         desc: 'Glacial coastal fjords, steep alpine ridges & northern bays' },
+  { id: 'inland_sea',       label: 'Inland Sea',               desc: 'Organic Mediterranean landmasses ringing a central navigable sea' },
+  { id: 'twin_continents',  label: 'Twin Continents',          desc: 'Two major continents divided by a central strait or ocean' },
+  { id: 'archipelago',      label: 'Archipelago',              desc: 'Chain of islands, straits, and coastal harbors' },
+  { id: 'mountain_basin',   label: 'Mountain Basin',           desc: 'Highland plateau enclosed by towering mountain walls' },
+  { id: 'river_delta',      label: 'Great River Delta',        desc: 'Vast alluvial river network branching into a coastal estuary' },
+  { id: 'peninsula',        label: 'Peninsula',                desc: 'Long coastal promontory flanked by twin seas' },
+  { id: 'pangaea',          label: 'Supercontinent',           desc: 'Expansive inland landmass with sweeping interior plains' },
 ];
 
 const CLIMATES = [
@@ -1692,10 +1770,26 @@ const SCOPES = [
   { id: 'political', label: 'Political & Borders', desc: 'Draws borders strictly for the territories/factions you explicitly declare' },
 ];
 
+const URBAN_DENSITIES = [
+  { id: 'explicit',   label: 'Named Places Only',     desc: 'Places only the exact settlements named in your instructions or host data' },
+  { id: 'sparse',     label: 'Sparse Frontier',       desc: 'Scattered towns, forts, and local zoom-revealed hamlets' },
+  { id: 'moderate',   label: 'Settled Heartland',     desc: 'Regional cities, coastal ports, trade roads, farmlands & local villages' },
+  { id: 'busy',       label: 'Busy / Many Cities',    desc: 'Dense network of walled cities, ports, farmlands, bridges, towns & villages' },
+  { id: 'metropolis', label: 'Sprawling Metropolis',  desc: 'Vast urbanized empire with dense major cities, suburbs, harbors & highway grids' },
+];
+
+const RELIEF_PROFILES = [
+  { id: 'lowland',     label: 'Habitable Plains & Hills',  desc: 'Broad fertile lowlands & river valleys with scenic distant ridges' },
+  { id: 'balanced',    label: 'Balanced Valleys & Ranges', desc: 'Realistic mountain spines paired with generous habitable basins' },
+  { id: 'mountainous', label: 'Alpine / High Peaks',       desc: 'Towering jagged mountain ranges, deep valleys & dramatic karst spires' },
+];
+
 const VALID_STYLE_IDS = new Set(['skyrim', 'xianxia', 'parchment', 'political', 'warroom', 'orbital']);
 const LANDFORM_SET = new Set(LANDFORMS.map((l) => l.id));
 const CLIMATE_SET = new Set(CLIMATES.map((c) => c.id));
 const SCOPE_SET = new Set(SCOPES.map((s) => s.id));
+const URBAN_DENSITY_SET = new Set(URBAN_DENSITIES.map((u) => u.id));
+const RELIEF_PROFILE_SET = new Set(RELIEF_PROFILES.map((r) => r.id));
 
 class MissingMapSpecError extends Error {
   constructor(missing) {
@@ -1708,7 +1802,7 @@ class MissingMapSpecError extends Error {
 
 /**
  * Validates that a parsed/assembled Map Specification contains every mandatory parameter
- * required to render faithfully without guessing or fabricating content.
+ * required to render faithfully without guessing or fabricating unrequested content.
  */
 function validateMapSpec(spec) {
   const missing = [];
@@ -1717,7 +1811,7 @@ function validateMapSpec(spec) {
     missing.push({
       field: 'landform',
       label: 'Landform / Geography Shape',
-      prompt: 'Specify the macro landform (e.g. Fjordland, Immortal Karst Peaks, Continent, Inland Sea, Archipelago, Twin Continents, River Delta).',
+      prompt: 'Specify the macro landform (e.g. Fertile Plains & Valleys, Continent, Immortal Karst Peaks, Fjordland, Inland Sea, Archipelago, River Delta).',
       options: LANDFORMS.map((l) => ({ id: l.id, label: l.label })),
     });
   }
@@ -1726,7 +1820,7 @@ function validateMapSpec(spec) {
     missing.push({
       field: 'climateId',
       label: 'Climate / Biome',
-      prompt: 'Specify the dominant climate (e.g. Frozen / Nordic, Misty Highland, Temperate, Mediterranean, Arid / Desert, Tropical, Volcanic).',
+      prompt: 'Specify the dominant climate (e.g. Temperate, Frozen / Nordic, Misty Highland, Mediterranean, Arid / Desert, Tropical, Volcanic).',
       options: CLIMATES.map((c) => ({ id: c.id, label: c.label })),
     });
   }
@@ -1751,7 +1845,7 @@ function validateMapSpec(spec) {
     missing.push({
       field: 'realms',
       label: 'Explicit Territories / Factions',
-      prompt: 'Political mode requires at least 1 named territory/realm/sect in your instructions or territory list (ATLAS never invents factions). Switch to Physical Only if no borders are needed.',
+      prompt: 'Political mode requires at least 1 declared territory/empire/sect in your instructions or territory list (ATLAS never invents unrequested factions). Switch to Physical Only if no borders are needed.',
       options: [],
     });
   }
@@ -2050,16 +2144,17 @@ const HERALDIC_PALETTE = [
 ];
 
 const LANDFORM_DETECT = [
-  { id: 'karst_peaks',     re: /\b(karst|immortal peaks?|cultivation|xianxia|wuxia|spirit\w*\s+peaks?|misty\s+peaks?|jade\s+peaks?|tian|shenzhou|sect\s+peaks?|shanshui|chinese)\b/gi, weight: 1.7 },
-  { id: 'fjordland',       re: /\b(fjord|nordic|glacier|glacial|skyrim|viking|ice\s+coast|frozen\s+north|northern\s+fjords?)\b/gi, weight: 1.6 },
-  { id: 'twin_continents', re: /\b(twin\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?lands|eastern\s+continent|western\s+continent|sundered\s+continents?)\b/gi, weight: 1.75 },
-  { id: 'inland_sea',      re: /\b(inland\s+sea|mediterranean|ringed\s+sea|inner\s+sea|mare\s+\w+|surrounding\s+the\s+(?:great\s+)?sea)\b/gi, weight: 1.6 },
-  { id: 'archipelago',     re: /\b(archipelago|chain\s+of\s+islands?|shattered\s+isles?|island\s+chain|atolls?|islands?\s+of)\b/gi, weight: 1.5 },
-  { id: 'river_delta',     re: /\b(river\s+delta|estuary|alluvial|great\s+river|floodplain|marsh\s+delta)\b/gi, weight: 1.45 },
-  { id: 'mountain_basin',  re: /\b(mountain\s+basin|highland\s+basin|alpine\s+basin|ringed\s+valley|plateau)\b/gi, weight: 1.45 },
-  { id: 'peninsula',       re: /\b(peninsula|promontory|isthmus|cape\s+of)\b/gi, weight: 1.4 },
-  { id: 'pangaea',         re: /\b(supercontinent|pangaea|vast\s+heartland|inland\s+continent)\b/gi, weight: 1.35 },
-  { id: 'continent',       re: /\b(continent|mainland|landmass|coastal\s+realm|world\s+map)\b/gi, weight: 1.0 },
+  { id: 'karst_peaks',      re: /\b(karst|immortal peaks?|cultivation|xianxia|wuxia|spirit\w*\s+peaks?|misty\s+peaks?|jade\s+peaks?|tian|shenzhou|sect\s+peaks?|shanshui)\b/gi, weight: 1.7 },
+  { id: 'fjordland',        re: /\b(fjords?|nordic|glacier|glacial|viking|ice\s+coast|frozen\s+north|northern\s+fjords?)\b/gi, weight: 1.6 },
+  { id: 'twin_continents',  re: /\b(twin\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?lands|eastern\s+continent|western\s+continent|sundered\s+continents?)\b/gi, weight: 1.75 },
+  { id: 'inland_sea',       re: /\b(inland\s+sea|mediterranean|ringed\s+sea|inner\s+sea|mare\s+\w+|surrounding\s+the\s+(?:great\s+)?sea)\b/gi, weight: 1.6 },
+  { id: 'archipelago',      re: /\b(archipelago|chain\s+of\s+islands?|shattered\s+isles?|island\s+chain|atolls?|islands?\s+of)\b/gi, weight: 1.5 },
+  { id: 'river_delta',      re: /\b(river\s+delta|estuary|alluvial|great\s+river|floodplain|marsh\s+delta)\b/gi, weight: 1.5 },
+  { id: 'plains_heartland', re: /\b(fertile\s+plains?|river\s+plains?|imperial\s+heartland|vast\s+plains?|rolling\s+hills?|farmlands?|lowlands?|grassland\s+empire|plains\s+empire|breadbasket)\b/gi, weight: 1.7 },
+  { id: 'mountain_basin',   re: /\b(mountain\s+basin|highland\s+basin|alpine\s+basin|ringed\s+valley|plateau)\b/gi, weight: 1.45 },
+  { id: 'peninsula',        re: /\b(peninsula|promontory|isthmus|cape\s+of)\b/gi, weight: 1.4 },
+  { id: 'pangaea',          re: /\b(supercontinent|pangaea|vast\s+heartland|inland\s+continent)\b/gi, weight: 1.35 },
+  { id: 'continent',        re: /\b(continent|mainland|landmass|coastal\s+realm|world\s+map)\b/gi, weight: 1.0 },
 ];
 
 const CLIMATE_DETECT = [
@@ -2069,7 +2164,7 @@ const CLIMATE_DETECT = [
   { id: 'volcanic',       re: /\b(volcan\w*|caldera|lava|magma|ashen|cinder|scorch\w*|obsidian\s+wastes?)\b/gi, weight: 1.5 },
   { id: 'tropical_lush',  re: /\b(tropical|jungle|rainforest|monsoon|equatorial|coral|lush\s+canopy)\b/gi, weight: 1.5 },
   { id: 'mediterranean',  re: /\b(mediterranean|sunlit|olive|cypress|marble|warm\s+sea|wine|coastal\s+sun)\b/gi, weight: 1.35 },
-  { id: 'temperate',      re: /\b(temperate|green\s+valleys?|pine\s+valleys?|meadows?|oak|woodland|mild|autumn|spring|grassland)\b/gi, weight: 1.15 },
+  { id: 'temperate',      re: /\b(temperate|green\s+valleys?|pine\s+valleys?|meadows?|oak|woodland|mild|autumn|spring|grassland|fertile|farmland|plains?)\b/gi, weight: 1.15 },
 ];
 
 const STYLE_DETECT = [
@@ -2419,6 +2514,24 @@ function parseTextToBlueprint(rawText, options = {}) {
     if (er?.fromName && er?.toName) explicitRoutes.push(er);
   }
 
+  // If the user explicitly asked for a single unnamed empire/kingdom/dynasty/republic in lowercase prose
+  // (e.g. "a busy empire with many cities"), register ONLY that 1 explicitly requested territory —
+  // NEVER fabricating rival factions, alliances, or wars!
+  const explicitPhysicalText = /\b(no\s+factions?|no\s+borders?|physical\s+only|uncharted\s+wilderness|pure\s+terrain|unclaimed\s+lands?)\b/i.test(text);
+  if (realmsMap.size === 0 && !explicitPhysicalText && options.scope !== 'physical') {
+    const singlePolityMatch = text.match(/\b(?:a|an|one|the)\s+(?:(?:busy|bustling|vast|great|rich|prosperous|ancient|sprawling|fertile|coastal|northern|southern|eastern|western|central|grand|golden|jade|celestial|imperial|merchant|trading|temperate|crowded|thriving|populated)\s+){0,3}(empire|kingdom|dynasty|republic|sultanate|realm|principality|duchy|commonwealth|federation|sect|dominion)\b/i);
+    if (singlePolityMatch) {
+      const polityNoun = singlePolityMatch[1];
+      const titleMatch = text.match(/^(?:title|world|map)\s*:\s*([^\n.]{2,60})/im);
+      const explicitTitle = options.title ? String(options.title).trim() : (titleMatch ? titleMatch[1].trim() : null);
+      const capNoun = polityNoun.charAt(0).toUpperCase() + polityNoun.slice(1).toLowerCase();
+      const realmName = explicitTitle || `The ${capNoun}`;
+      registerRealm(realmName, text.slice(0, 180), detectCompassAnchor(text) || { x: 0.5, y: 0.5 }, {
+        government: inferGovernment(capNoun, text),
+      });
+    }
+  }
+
   const realms = [...realmsMap.values()];
   const settlements = [...settlementsMap.values()];
 
@@ -2463,26 +2576,63 @@ function parseTextToBlueprint(rawText, options = {}) {
   }
 
   // Determine explicit Scope: Physical Only vs Political & Borders
-  const explicitPhysicalText = /\b(no\s+factions?|no\s+borders?|physical\s+only|uncharted\s+wilderness|pure\s+terrain|unclaimed\s+lands?)\b/i.test(text);
   let scope = options.scope || null;
   if (!scope) {
     if (explicitPhysicalText) scope = 'physical';
     else if (realms.length > 0) scope = 'political';
   }
-  // If user chose Physical Only, explicitly omit territories/borders
   const finalRealms = scope === 'physical' ? [] : realms;
 
-  // Climate parameters derived strictly from chosen climate preset + landform
+  // Detect explicitly requested Urbanization / Settlement Density & optional exact city count!
+  let requestedCityCount = options.requestedCityCount ? clamp(Number(options.requestedCityCount), 0, 40) : 0;
+  const countMatch = text.match(/\b(\d{1,2})\s+(?:major\s+|bustling\s+|busy\s+|great\s+|walled\s+|coastal\s+)?(cities|towns|settlements|ports|harbors|villages|fortresses)\b/i);
+  if (!requestedCityCount && countMatch) {
+    requestedCityCount = clamp(parseInt(countMatch[1], 10) || 0, 1, 36);
+  }
+
+  let detectedUrbanDensity = 'explicit';
+  if (explicitPhysicalText || scope === 'physical') {
+    detectedUrbanDensity = 'explicit';
+  } else if (/\b(megacit\w*|metropolis|sprawling\s+cities|urban\s+sprawl|countless\s+cities|overpopulated|dozens\s+of\s+cities)\b/i.test(text) || requestedCityCount >= 18) {
+    detectedUrbanDensity = 'metropolis';
+  } else if (/\b(busy|bustling|many\s+cities|numerous\s+cities|densely\s+populated|dense\s+cities|crowded|thriving\s+(?:empire|kingdom|realm|cities)|full\s+of\s+cities|lots\s+of\s+cities|many\s+towns|many\s+settlements|rich\s+trade\s+cities|imperial\s+heartland)\b/i.test(text) || requestedCityCount >= 8) {
+    detectedUrbanDensity = 'busy';
+  } else if (/\b(settled|populated|several\s+cities|towns\s+and\s+villages|farming\s+villages|trade\s+towns|farmlands?|many\s+villages|villages\s+and\s+towns)\b/i.test(text) || requestedCityCount >= 3) {
+    detectedUrbanDensity = 'moderate';
+  } else if (/\b(sparse|frontier\s+outposts?|scattered\s+villages|few\s+towns)\b/i.test(text) || requestedCityCount >= 1) {
+    detectedUrbanDensity = 'sparse';
+  }
+
+  const urbanDensity = (options.urbanDensity && URBAN_DENSITY_SET.has(options.urbanDensity))
+    ? options.urbanDensity
+    : detectedUrbanDensity;
+
+  // Detect Relief / Topography Profile (prevents busy plains empires from becoming wall-to-wall snow Alps!)
+  const wantsMountains = /\b(mountainous|towering\s+peaks?|alpine|jagged\s+peaks?|crags?|karst|immortal\s+peaks?|fjord|glacier|snow-capped|high\s+peaks?|volcan\w*)\b/i.test(text);
+  const wantsLowlands = /\b(plains?|flat|lowlands?|fertile|farmlands?|meadows?|rolling\s+hills?|river\s+valleys?|river\s+delta|floodplain|breadbasket|steppe)\b/i.test(text);
+
+  let detectedRelief = 'balanced';
+  if (landform === 'karst_peaks' || landform === 'fjordland' || landform === 'mountain_basin' || wantsMountains) {
+    detectedRelief = 'mountainous';
+  } else if (landform === 'plains_heartland' || landform === 'river_delta' || wantsLowlands || ((urbanDensity === 'busy' || urbanDensity === 'metropolis') && !wantsMountains)) {
+    detectedRelief = 'lowland';
+  }
+
+  const reliefProfile = (options.reliefProfile && RELIEF_PROFILE_SET.has(options.reliefProfile))
+    ? options.reliefProfile
+    : detectedRelief;
+
+  // Climate parameters derived strictly from chosen climate preset, landform, and relief profile
   const cPreset = climateId ? climatePresetById(climateId) : null;
   const seaLevel = landform === 'archipelago' ? 0.54
     : landform === 'inland_sea' ? 0.44
-      : landform === 'pangaea' || landform === 'mountain_basin' ? 0.34
+      : landform === 'pangaea' || landform === 'mountain_basin' || landform === 'plains_heartland' ? 0.35
         : landform === 'karst_peaks' ? 0.36
           : 0.43;
-  const ruggedness = landform === 'karst_peaks' ? 1.28
-    : landform === 'fjordland' || landform === 'mountain_basin' ? 1.15
-      : landform === 'river_delta' ? 0.65
-        : 0.95;
+  const ruggedness = reliefProfile === 'lowland' ? 0.58
+    : landform === 'karst_peaks' ? 1.28
+      : landform === 'fjordland' || landform === 'mountain_basin' || reliefProfile === 'mountainous' ? 1.15
+        : 0.88;
 
   const timeOfDay = /\b(night|midnight|moon|nocturn)\b/i.test(text) ? 21.5
     : /\b(dawn|sunrise|morning)\b/i.test(text) ? 7.0
@@ -2497,7 +2647,7 @@ function parseTextToBlueprint(rawText, options = {}) {
     seaLevel,
     volcanism: cPreset ? cPreset.volcanism : 0,
     weather: cPreset ? cPreset.weather : 'clouds',
-    cloudDensity: climateId === 'arid_desert' ? 0.25 : climateId === 'misty_highland' ? 0.62 : 0.48,
+    cloudDensity: climateId === 'arid_desert' ? 0.25 : climateId === 'misty_highland' ? 0.58 : 0.44,
     timeOfDay,
   };
 
@@ -2505,8 +2655,13 @@ function parseTextToBlueprint(rawText, options = {}) {
   const subtitle = [
     landform ? landform.replace(/_/g, ' ') : null,
     climateId ? climateId.replace(/_/g, ' ') : null,
+    urbanDensity !== 'explicit' ? urbanDensity : null,
     scope === 'political' ? `${finalRealms.length} ${finalRealms.length === 1 ? 'territory' : 'territories'}` : scope === 'physical' ? 'physical terrain' : null,
   ].filter(Boolean).join(' · ');
+
+  const connectSettlements = options.connectSettlements !== undefined
+    ? !!options.connectSettlements
+    : (urbanDensity !== 'explicit' || /\b(busy|bustling|trade\s+network|roads?|highways?|connected)\b/i.test(text));
 
   const blueprint = {
     title,
@@ -2514,12 +2669,15 @@ function parseTextToBlueprint(rawText, options = {}) {
     seed,
     sourceText: text,
     landform,
-    archetype: landform, // backward-compatible alias
+    archetype: landform,
     climateId,
     style,
     suggestedStyle: style,
     scope,
-    connectSettlements: !!options.connectSettlements,
+    urbanDensity,
+    requestedCityCount,
+    reliefProfile,
+    connectSettlements,
     climate,
     terrainFeatures,
     realms: finalRealms,
@@ -2541,6 +2699,23 @@ function parseTextToBlueprint(rawText, options = {}) {
 
 const WORLD_PRESETS = [
   {
+    id: 'aurelian_heartland',
+    name: 'Busy Imperial Heartland (Many Cities)',
+    badge: 'Dense Cities × Zoom LOD',
+    landform: 'plains_heartland',
+    climateId: 'temperate',
+    style: 'skyrim',
+    scope: 'political',
+    urbanDensity: 'busy',
+    reliefProfile: 'lowland',
+    mode: 'hybrid',
+    seed: 20481,
+    connectSettlements: true,
+    prompt: `Title: Aurelian Imperial Heartland
+A busy temperate empire of fertile river plains, rolling farmlands, and coastal bays with many cities, walled ports, farming villages, stone bridges, and bustling trade highways.
+The Sunward Bay opens along the southern coast beneath distant northern hills.`,
+  },
+  {
     id: 'xianxia_nine_heavens',
     name: 'Nine-Heavens Cultivation Scroll (青绿山水)',
     badge: 'Chinese Cultivation',
@@ -2548,6 +2723,8 @@ const WORLD_PRESETS = [
     climateId: 'misty_highland',
     style: 'xianxia',
     scope: 'political',
+    urbanDensity: 'moderate',
+    reliefProfile: 'mountainous',
     mode: 'hybrid',
     seed: 77889,
     connectSettlements: true,
@@ -2937,6 +3114,15 @@ function archetypeHeight(landform, nx, ny, noiseA, noiseB) {
       const eastBay = Math.exp(-(((nx - 0.58) / 0.32) ** 2 + ((ny - 0.18) / 0.40) ** 2)) * 0.60;
       return (westMass - eastBay) * edgeFalloff;
     }
+    case 'plains_heartland': {
+      // Sweeping fertile continental heartland with broad river plains, southern gulf & scenic northern hills!
+      const core = Math.exp(-(((nx + 0.04) / 0.66) ** 2 + ((ny + 0.02) / 0.56) ** 2)) * 0.94;
+      const eastReach = Math.exp(-(((nx - 0.44) / 0.28) ** 2 + ((ny + 0.14) / 0.32) ** 2)) * 0.78;
+      const southBay = Math.exp(-(((nx - 0.04) / 0.26) ** 2 + ((ny - 0.48) / 0.22) ** 2)) * 0.52;
+      const westEstuary = Math.exp(-(((nx + 0.54) / 0.20) ** 2 + ((ny - 0.12) / 0.18) ** 2)) * 0.34;
+      const northHills = Math.exp(-(((ny + 0.44) / 0.18) ** 2 + ((nx + 0.08) / 0.48) ** 2)) * 0.16;
+      return (Math.max(core, eastReach) - southBay - westEstuary + northHills) * edgeFalloff;
+    }
     case 'peninsula': {
       const spine = Math.exp(-(((nx - ny * 0.35) / 0.34) ** 2 + ((ny + 0.06) / 0.64) ** 2)) * 0.96;
       const eastIsle = Math.exp(-(((nx - 0.52) / 0.20) ** 2 + ((ny - 0.22) / 0.22) ** 2)) * 0.68;
@@ -2961,6 +3147,9 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
   const h = size;
   const n = w * h;
   const landform = blueprint.landform || blueprint.archetype || 'continent';
+  const reliefProfile = blueprint.reliefProfile
+    || (landform === 'karst_peaks' || landform === 'fjordland' || landform === 'mountain_basin' ? 'mountainous'
+      : landform === 'plains_heartland' || landform === 'river_delta' ? 'lowland' : 'balanced');
   const rng = createRng(blueprint.seed ^ 0x51a7c3);
   const continentNoise = createNoise2D(blueprint.seed ^ 0x102938);
   const ridgeNoise = createNoise2D(blueprint.seed ^ 0x445566);
@@ -2987,7 +3176,7 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
   const cosA = Math.cos(ridgeAngle);
   const sinA = Math.sin(ridgeAngle);
 
-  // 1. Multi-Scale High-Definition Tectonic Elevation Field (crisp ridges, crags & sharp coastlines!)
+  // 1. Multi-Scale High-Definition Tectonic Elevation Field (respects lowland / balanced / mountainous relief!)
   for (let y = 0; y < h; y++) {
     const uvY = y / (h - 1);
     const ny = uvY * 2 - 1;
@@ -2997,12 +3186,11 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
       const idx = y * w + x;
 
       const macro = archetypeHeight(landform, nx, ny, continentNoise, ridgeNoise);
-      // Higher-frequency domain-warped coastlines so shorelines have jagged fjords, coves & rocky headlands!
       const warp = continentNoise.warpedFbm(nx * 2.4, ny * 2.4, 0.82, 3);
       const fine = detailNoise.fbm(nx * 9.5, ny * 9.5, 3);
       const crags = detailNoise.ridged(nx * 16.0, ny * 16.0, 2);
 
-      let elev = macro * 0.78 + (warp * 0.48 + 0.27) * 0.56 + fine * 0.11;
+      let elev = macro * 0.78 + (warp * 0.48 + 0.27) * 0.56 + fine * (reliefProfile === 'lowland' ? 0.06 : 0.11);
 
       // Apply explicit directional features from user's instructions
       for (const f of features) {
@@ -3016,7 +3204,6 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
         const str = f.strength ?? 0.85;
 
         if (f.kind === 'sea' || f.kind === 'bay') {
-          // Organic warped sea/bay carving (never punches a geometric circle!)
           const bayWarp = 0.65 + (continentNoise.noise(nx * 3.8 + 2.1, ny * 3.8 - 1.7) * 0.5 + 0.5) * 0.70;
           const cutScale = landform === 'inland_sea' && Math.hypot(f.anchor.x - 0.5, f.anchor.y - 0.5) < 0.12 ? 0.16 : 0.42;
           elev -= falloff * cutScale * bayWarp * str;
@@ -3033,34 +3220,50 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
         } else if (f.kind === 'island') {
           elev += falloff * 0.34 * str;
         } else if (f.kind === 'forest' || f.kind === 'desert' || f.kind === 'valley') {
-          elev += falloff * 0.06 * str;
+          elev += falloff * 0.05 * str;
         }
       }
 
-      // Gently ensure solid landmass beneath explicitly anchored territories
+      // Gently ensure dry land beneath explicitly anchored territories (NEVER pile an artificial peak onto dry plains!)
       for (const r of realms) {
         if (!r.anchor) continue;
         const dx = uvX - r.anchor.x;
         const dy = uvY - r.anchor.y;
         const d2 = dx * dx + dy * dy;
         if (d2 > 0.06) continue;
-        elev += Math.exp(-d2 / 0.015) * 0.16;
+        if (elev < seaLevel + 0.08) {
+          elev += Math.exp(-d2 / 0.015) * (seaLevel + 0.09 - elev);
+        }
       }
 
-      // Sculpt sharp ridged mountain spines + crisp rugged sub-ridges on land
+      // Sculpt tectonic mountain chains scaled faithfully to reliefProfile (never burying fertile plains in Alps!)
       if (elev > seaLevel - 0.05) {
         const rx = nx * cosA - ny * sinA;
         const ry = nx * sinA + ny * cosA;
         const primarySpine = ridgeNoise.ridged(rx * 3.1, ry * 3.8, 4);
         const secondaryRidges = ridgeNoise.ridged(nx * 7.2 + 11.2, ny * 7.2 - 4.7, 3);
         const landWeight = smoothstep(seaLevel - 0.01, seaLevel + 0.15, elev);
-        const mountainMask = smoothstep(0.18, 0.76, continentNoise.fbm(nx * 1.9 - 5.2, ny * 1.9 + 3.8, 2) + 0.52);
+        const rawBelt = continentNoise.fbm(nx * 1.9 - 5.2, ny * 1.9 + 3.8, 2) + 0.52;
 
         if (landform === 'karst_peaks') {
-          // Layered pinnacle karst spires & deep terraced ravines (Chinese cultivation geography!)
+          const mountainMask = smoothstep(0.22, 0.76, rawBelt);
           const spire = Math.pow(ridgeNoise.ridged(nx * 5.4, ny * 5.4, 4), 1.45);
           elev += landWeight * (primarySpine * 0.32 * mountainMask + spire * 0.34 + crags * 0.10) * ruggedness;
+        } else if (reliefProfile === 'lowland') {
+          // Broad green river plains & gentle wooded rolling hills — keep the central heartland fertile & open!
+          const peripheral = smoothstep(0.32, 0.72, Math.hypot(nx, ny));
+          const edgeRange = smoothstep(0.48, 0.86, rawBelt) * (0.28 + 0.72 * peripheral);
+          const rollingHills = Math.max(0, fine) * 0.065;
+          // Carve a gentle central fertile river basin across lowland continents so cities thrive inland too!
+          const centralBasin = Math.exp(-((nx * 1.35) ** 2 + (ny * 1.35) ** 2)) * 0.14;
+          elev += landWeight * (primarySpine * 0.20 * edgeRange + secondaryRidges * 0.05 * edgeRange + rollingHills + crags * 0.02 - centralBasin) * ruggedness;
+        } else if (reliefProfile === 'balanced') {
+          // Distinct scenic mountain spines separated by generous habitable valleys (~30% highland/mountain)
+          const mountainMask = smoothstep(0.36, 0.80, rawBelt);
+          elev += landWeight * (primarySpine * 0.38 * mountainMask + secondaryRidges * 0.11 * mountainMask + crags * 0.05) * ruggedness;
         } else {
+          // Alpine / Mountainous worlds
+          const mountainMask = smoothstep(0.20, 0.74, rawBelt);
           elev += landWeight * (primarySpine * 0.44 * mountainMask + secondaryRidges * 0.16 + crags * 0.08) * ruggedness;
         }
       }
@@ -3080,8 +3283,8 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
   let landCount = 0;
   for (let i = 0; i < n; i++) if (elevation[i] > seaLevel) landCount++;
   const landRatio = landCount / n;
-  const targetMin = landform === 'archipelago' ? 0.24 : 0.34;
-  const targetMax = landform === 'pangaea' || landform === 'mountain_basin' || landform === 'karst_peaks' ? 0.56 : 0.49;
+  const targetMin = landform === 'archipelago' ? 0.24 : landform === 'plains_heartland' ? 0.44 : 0.34;
+  const targetMax = landform === 'pangaea' || landform === 'mountain_basin' || landform === 'karst_peaks' || landform === 'plains_heartland' ? 0.60 : 0.49;
   if (landRatio < targetMin || landRatio > targetMax) {
     const sorted = Float32Array.from(elevation).sort();
     const desiredRatio = clamp(landRatio, targetMin + 0.04, targetMax - 0.03);
@@ -3090,17 +3293,22 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
     for (let i = 0; i < n; i++) elevation[i] = Math.max(0.02, elevation[i] + shift);
   }
 
-  // 2b. Smooth Alpine Sculpting (ZERO flat tabletop clamping — soaring sharp peaks & textured valleys!)
+  // 2b. Profile-Faithful Elevation Sculpting (Lowlands stay green rolling valleys & scenic wooded ridges — zero polar snow slab!)
   let maxLandElev = seaLevel + 0.05;
   for (let i = 0; i < n; i++) if (elevation[i] > maxLandElev) maxLandElev = elevation[i];
   const landSpan = Math.max(0.08, maxLandElev - seaLevel);
+  const peakTop = reliefProfile === 'lowland'
+    ? seaLevel + (0.97 - seaLevel) * 0.40
+    : reliefProfile === 'balanced'
+      ? seaLevel + (0.97 - seaLevel) * 0.88
+      : 0.97;
+  const exp = landform === 'karst_peaks' ? 1.56 : reliefProfile === 'lowland' ? 1.55 : 1.52;
+
   for (let i = 0; i < n; i++) {
     const e = elevation[i];
     if (e > seaLevel) {
       const normAlt = clamp((e - seaLevel) / landSpan, 0, 1);
-      // Karst peaks get steeper spire drop-offs; standard landforms get broad valleys + dramatic peaks
-      const exp = landform === 'karst_peaks' ? 1.56 : 1.44;
-      elevation[i] = seaLevel + Math.pow(normAlt, exp) * (0.97 - seaLevel);
+      elevation[i] = seaLevel + Math.pow(normAlt, exp) * (peakTop - seaLevel);
     } else {
       elevation[i] = clamp(e, 0.02, seaLevel);
     }
@@ -3417,6 +3625,37 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
     }
   }
 
+  // Extract top distinct mountain/hill summits for zoom-revealed topographic spot elevation markers (▲ 3,420m)
+  const peakCandidates = [];
+  const pStep = Math.max(3, Math.round(w / 96));
+  const minPeakElev = seaLevel + (1 - seaLevel) * (reliefProfile === 'lowland' ? 0.24 : 0.42);
+  for (let y = pStep * 2; y < h - pStep * 2; y += pStep) {
+    for (let x = pStep * 2; x < w - pStep * 2; x += pStep) {
+      const i = y * w + x;
+      const e = elevation[i];
+      if (!landMask[i] || e < minPeakElev) continue;
+      if (
+        e >= elevation[(y - pStep) * w + x] && e >= elevation[(y + pStep) * w + x] &&
+        e >= elevation[y * w + (x - pStep)] && e >= elevation[y * w + (x + pStep)]
+      ) {
+        peakCandidates.push({ x: x / (w - 1), y: y / (h - 1), elevation: e });
+      }
+    }
+  }
+  peakCandidates.sort((a, b) => b.elevation - a.elevation);
+  const peaks = [];
+  for (const cand of peakCandidates) {
+    if (peaks.length >= 12) break;
+    if (peaks.some((p) => Math.hypot(p.x - cand.x, p.y - cand.y) < 0.10)) continue;
+    const alt = Math.max(0, (cand.elevation - seaLevel) / (1 - seaLevel));
+    peaks.push({
+      x: cand.x,
+      y: cand.y,
+      elevation: cand.elevation,
+      meters: Math.round(alt * 4800),
+    });
+  }
+
   function sampleElevation(uvX, uvY) {
     const fx = clamp(uvX, 0, 1) * (w - 1);
     const fy = clamp(uvY, 0, 1) * (h - 1);
@@ -3437,6 +3676,7 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
     width: w,
     height: h,
     seaLevel,
+    reliefProfile,
     elevation,
     moisture,
     temperature,
@@ -3449,6 +3689,7 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
     distToLand,
     ao,
     rivers,
+    peaks,
     geographicLabels,
     waterLabels,
     sampleElevation,
@@ -3898,13 +4139,110 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
   return { fromId: from.id, toId: to.id, kind, distanceKm, travelMinutes, points: decimated };
 }
 
+const WESTERN_MAJOR = [
+  'Aurelion', 'Crownsbridge', 'Valencourt', 'Oakhaven', 'Westport', 'Silverton', 'Rivergate', 'Highspire',
+  'Goldcrest', 'Eastmarch', 'Alderbrook', 'Sunhaven', 'Fairhaven', 'Ironford', 'Stonebridge', 'Whitehall',
+  'Kingsford', 'Clearwater', 'Redfield', 'Southport', 'Northhaven', 'Brightwater', 'Marigold', 'Cinderport',
+];
+const WESTERN_LOCAL = [
+  'Millford', 'Briarwood', 'Ashford', 'Greenhollow', 'Saltwick', 'Copperhill', 'Meadowbrook', 'Thornfield',
+  'Oldbridge', 'Pinewatch', 'Barleyton', 'Coldwell', 'Hawkridge', 'Larkspur', 'Willowbend', 'Stonecross',
+  'Flintford', 'Haymarket', 'Oakhill', 'Redmill', 'Timberfall', 'Creekside', 'Foxhollow', 'Sunnyside',
+  'Moorgate', 'Waverly', 'Bellwatch', 'Grainford', 'Ferndale', 'Claybank', 'Bridgewater', 'Windswept',
+  'Brambleton', 'Marshwick', 'Hilltop', 'Brookside', 'Vintner', 'Orchardton', 'Ferrycross', 'Chalkcliff',
+  'Hearthstone', 'Westmill', 'Cloverton', 'Stonemill', 'Reedbank', 'Gables', 'Appleford', 'Crestwatch',
+];
+const CHINESE_MAJOR = [
+  'Qinghe City', 'Yuncheng', 'Baishui Port', 'Lingshan', 'Fenglai', 'Longwan', 'Ziyang', 'Meilin',
+  'Heshan', 'Jinyang', 'Cangzhou', 'Xuanwu Gate', 'Baiyun', 'Lanxi', 'Qingshan', 'Wuling',
+  'Nanping', 'Donghai Port', 'Yuzhou', 'Suzhou Wharf',
+];
+const CHINESE_LOCAL = [
+  'Bamboo Ferry', 'Stonebridge Village', 'Crane Pavilion', 'Pine Mist Hamlet', 'Jade Mill', 'Lotus Pond',
+  'Willow Wharf', 'Cloud Watch', 'Riverford', 'Tea Terrace', 'Peach Grove', 'Bell Tower', 'Red Cliff Post',
+  'Creek Crossing', 'Lantern Market', 'Plum Village', 'Moss Gate', 'South Ferry', 'Cypress Shrine', 'Salt Wharf',
+  'Misty Ridge', 'White Reed Town', 'Orchid Valley', 'Iron Mine', 'East Pass', 'West Pagoda', 'Stillwater',
+  'Green Terrace', 'Mulberry Village', 'Autumn Bridge', 'Gold Sand Wharf', 'Spring Pavilion', 'Dragonford',
+  'Reed Ferry', 'Cloud Mill', 'Inkstone Hamlet', 'Jade Creek', 'Ginkgo Village', 'Silver Stream', 'North Watch',
+  'Cedar Gate', 'Terrace Bend',
+];
+
+function buildCityQuarters(s, isChinese, terrain) {
+  const { width: w, height: h, landMask } = terrain;
+  const angles = [-0.6, 1.05, 2.55, -2.25];
+  const dist = s.kind === 'capital' ? 0.0155 : 0.0125;
+
+  // Preserve exact AllSim districts when supplied!
+  if (Array.isArray(s.children) && s.children.length > 0) {
+    return s.children.slice(0, 5).map((ch, idx) => {
+      const ang = angles[idx % angles.length];
+      const qx = clamp(s.x + Math.cos(ang) * dist, 0.02, 0.98);
+      const qy = clamp(s.y + Math.sin(ang) * dist, 0.02, 0.98);
+      return { id: ch.id || `${s.id}_q${idx}`, name: ch.name, type: ch.type || 'district', x: qx, y: qy };
+    });
+  }
+
+  let labels;
+  if (isChinese) {
+    if (s.kind === 'capital') labels = ['Inner Palace', 'Spirit Market', 'East Gate Ward', s.isCoastal ? 'Jade Wharf' : 'Academy Precinct'];
+    else if (s.kind === 'port') labels = ['River Wharf', 'Salt Guild', 'Lantern Docks'];
+    else if (s.kind === 'sanctuary' || s.kind === 'fortress') labels = ['Mountain Gate', 'Dao Hall', 'Sword Terrace'];
+    else labels = ['Tea Market', 'Stone Courtyard', 'Artisan Ward'];
+  } else {
+    if (s.kind === 'capital') labels = ['Citadel Keep', 'Grand Market', 'Old Quarter', s.isCoastal ? 'Harbor Docks' : 'Artisan Ward'];
+    else if (s.kind === 'port') labels = ['Shipyards', 'Customs Quay', 'Sailors Quarter'];
+    else if (s.kind === 'fortress' || s.kind === 'sanctuary') labels = ['Inner Keep', 'Garrison Yard', 'Outer Gate'];
+    else labels = ['Market Square', 'Guild Quarter', 'Old Gate'];
+  }
+
+  const out = [];
+  for (let i = 0; i < labels.length; i++) {
+    const ang = angles[i % angles.length] + ((s.px + s.py) % 7) * 0.14;
+    const qx = clamp(s.x + Math.cos(ang) * dist, 0.02, 0.98);
+    const qy = clamp(s.y + Math.sin(ang) * dist, 0.02, 0.98);
+    const qi = Math.round(qy * (h - 1)) * w + Math.round(qx * (w - 1));
+    if (!landMask[qi] && !/wharf|docks|quay|shipyards/i.test(labels[i])) continue;
+    out.push({ id: `${s.id}_q${i}`, name: labels[i], type: 'quarter', x: qx, y: qy });
+  }
+  return out;
+}
+
+function buildLocalLane(terrain, a, b) {
+  const { width: w, height: h, landMask } = terrain;
+  const pts = [];
+  const steps = 8;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const bend = (((a.px * 31 + b.py * 17) % 11) - 5) * 0.0028;
+  const nx = -dy / len;
+  const ny = dx / len;
+  let waterCount = 0;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const arch = 4 * t * (1 - t) * bend;
+    const x = clamp(a.x + dx * t + nx * arch, 0.01, 0.99);
+    const y = clamp(a.y + dy * t + ny * arch, 0.01, 0.99);
+    const idx = Math.round(y * (h - 1)) * w + Math.round(x * (w - 1));
+    const isWater = !landMask[idx];
+    if (isWater) waterCount++;
+    pts.push({ x, y, isWater });
+  }
+  const distanceKm = Math.max(8, Math.round(len * 480));
+  const kind = waterCount > 2 ? 'sea' : 'lane';
+  const travelMinutes = Math.max(15, Math.round((distanceKm / (kind === 'sea' ? 12 : 5.5)) * 60));
+  return { fromId: a.id, toId: b.id, kind, tier: 2, distanceKm, travelMinutes, points: pts };
+}
+
 function generateGeopolitics(blueprint, terrain) {
   const { width: w, height: h, landMask, elevation, seaLevel, riverFlux, biome, distToOcean } = terrain;
   const n = w * h;
   const rng = createRng(blueprint.seed ^ 0x77b4d9);
   const coastThresh = w * 0.014;
+  const isChinese = blueprint.style === 'xianxia' || blueprint.landform === 'karst_peaks';
+  const urbanDensity = blueprint.urbanDensity || 'explicit';
 
-  // 1. Strictly clone ONLY explicitly supplied realms (ZERO fabricated factions!)
+  // 1. Strictly clone ONLY explicitly supplied realms (ZERO unrequested factions/alliances/wars!)
   const realms = (blueprint.realms || []).map((r, i) => ({
     ...r,
     index: i + 1,
@@ -3914,9 +4252,11 @@ function generateGeopolitics(blueprint, terrain) {
     label: null,
   }));
 
-  // 2. Place ONLY explicitly supplied settlements / landmarks on optimal matching terrain
+  // 2. Place all explicitly named settlements / landmarks first (Tier 1)
   const settlements = [];
   const takenSites = [];
+  const usedNames = new Set();
+
   for (const s of blueprint.settlements || []) {
     const realm = realms.find((r) => r.id === s.realmId) || null;
     const anchor = s.anchor || realm?.anchor || { x: 0.5, y: 0.5 };
@@ -3926,10 +4266,12 @@ function generateGeopolitics(blueprint, terrain) {
       minSpacing: s.kind === 'capital' ? 0.07 : 0.045,
     }, takenSites);
     takenSites.push(site);
+    usedNames.add(s.name.toLowerCase());
 
     const idx = site.py * w + site.px;
     settlements.push({
       ...s,
+      tier: 1,
       px: site.px,
       py: site.py,
       x: site.px / (w - 1),
@@ -3940,18 +4282,179 @@ function generateGeopolitics(blueprint, terrain) {
     });
   }
 
+  // 2b. Fulfill explicit urbanDensity / requestedCityCount ("busy empire with many cities", "20 cities", etc.)
+  const requestedCount = blueprint.requestedCityCount || 0;
+  const densityPlan = {
+    explicit:   { major: 0,  local: 0 },
+    sparse:     { major: 2,  local: 6 },
+    moderate:   { major: 5,  local: 14 },
+    busy:       { major: 12, local: 28 },
+    metropolis: { major: 18, local: 42 },
+  }[urbanDensity] || { major: 0, local: 0 };
+
+  const targetMajor = urbanDensity === 'explicit'
+    ? settlements.length
+    : Math.max(settlements.length, requestedCount || 0, densityPlan.major);
+  const targetLocal = urbanDensity === 'explicit' ? 0 : densityPlan.local;
+
+  const pickNextName = (pool, fallbackPrefix, count) => {
+    for (let attempt = 0; attempt < pool.length * 2; attempt++) {
+      const idx = Math.floor(rng.next() * pool.length);
+      const name = pool[idx];
+      if (!usedNames.has(name.toLowerCase())) {
+        usedNames.add(name.toLowerCase());
+        return name;
+      }
+    }
+    return `${fallbackPrefix} ${count}`;
+  };
+
+  const pickHabitableSite = (opts, minSpacingNorm) => {
+    const minSpPx = minSpacingNorm * w;
+    const step = Math.max(3, Math.round(w / 84));
+    let best = null;
+    let bestScore = -1e9;
+    for (let y = step * 3; y < h - step * 3; y += step) {
+      for (let x = step * 3; x < w - step * 3; x += step) {
+        const i = y * w + x;
+        if (!landMask[i]) continue;
+        const alt = (elevation[i] - seaLevel) / (1 - seaLevel);
+        if (opts.kind !== 'watchtower' && opts.kind !== 'mine' && alt > 0.48) continue;
+
+        let tooClose = false;
+        let minExisting = 1e9;
+        for (const t of takenSites) {
+          const d = Math.hypot(t.px - x, t.py - y);
+          if (d < minSpPx) { tooClose = true; break; }
+          if (d < minExisting) minExisting = d;
+        }
+        if (tooClose) continue;
+
+        const isCoast = distToOcean[i] <= coastThresh * 1.3;
+        const b = biome[i];
+        let score = rng.next() * 0.55;
+        if (opts.wantCoastal) {
+          score += isCoast ? 4.4 : -(distToOcean[i] / w) * 24;
+          score -= alt * 3.0;
+        } else if (opts.kind === 'watchtower' || opts.kind === 'mine') {
+          score += alt > 0.20 && alt < 0.56 ? 2.4 : -Math.abs(alt - 0.30) * 4.0;
+        } else {
+          // Inland cities prefer fertile river valleys & heartland plains rather than hugging only the coastline!
+          const distCenter = Math.hypot(x / w - 0.5, y / h - 0.5);
+          score += riverFlux[i] * 4.2 - (isCoast ? 0.75 : 0) - alt * 3.8 + (opts.wantInland ? (0.42 - distCenter) * 3.2 : 0);
+          if (b === BIOMES.GRASSLAND || b === BIOMES.TEMPERATE_FOREST) score += 1.0;
+          if (b === BIOMES.DESERT || b === BIOMES.SNOW_PEAK || b === BIOMES.VOLCANIC_ASH) score -= 2.4;
+        }
+        if (opts.nearSite) {
+          const dNear = Math.hypot(x - opts.nearSite.px, y - opts.nearSite.py) / w;
+          score -= Math.abs(dNear - 0.085) * 14.0;
+        } else if (minExisting < 1e8) {
+          score += Math.min(0.24, minExisting / w) * 3.2;
+        }
+
+        if (score > bestScore) { bestScore = score; best = { px: x, py: y }; }
+      }
+    }
+    return best;
+  };
+
+  const majorPool = isChinese ? CHINESE_MAJOR : WESTERN_MAJOR;
+  const localPool = isChinese ? CHINESE_LOCAL : WESTERN_LOCAL;
+  const hasCapital = settlements.some((s) => s.kind === 'capital');
+
+  for (let m = settlements.length; m < targetMajor; m++) {
+    const isFirstCap = !hasCapital && m === 0 && realms.length > 0;
+    const wantCoastal = !isFirstCap && (m % 3 === 1);
+    const wantInland = isFirstCap || !wantCoastal;
+    const kind = isFirstCap ? 'capital' : wantCoastal ? 'port' : (m % 5 === 4 ? 'fortress' : 'city');
+    const site = pickHabitableSite({ wantCoastal, wantInland, kind }, targetMajor >= 14 ? 0.082 : 0.102);
+    if (!site) break;
+    takenSites.push(site);
+    const idx = site.py * w + site.px;
+    const isCoast = distToOcean[idx] <= coastThresh * 1.4;
+    const resolvedKind = isFirstCap ? 'capital' : (isCoast && kind !== 'fortress' ? 'port' : kind);
+    const name = pickNextName(majorPool, 'City', m + 1);
+    settlements.push({
+      id: `city_${m + 1}`,
+      name,
+      kind: resolvedKind,
+      tier: 1,
+      realmId: realms.length === 1 ? realms[0].id : null,
+      px: site.px,
+      py: site.py,
+      x: site.px / (w - 1),
+      y: site.py / (h - 1),
+      elevation: elevation[idx],
+      isCoastal: isCoast,
+      biome: BIOME_NAMES[biome[idx]] || 'Plains & Steppe',
+      population: null,
+      description: resolvedKind === 'capital'
+        ? `Imperial seat and walled administrative center set across fertile ${BIOME_NAMES[biome[idx]] || 'valleys'}.`
+        : resolvedKind === 'port'
+          ? 'Busy coastal trade harbor with shipyards, warehouses, and maritime approaches.'
+          : resolvedKind === 'fortress'
+            ? 'Walled citadel commanding the approaches across the surrounding province.'
+            : 'Thriving regional city surrounded by cultivated fields and trade roads.',
+    });
+  }
+
+  // Place Tier-2 local towns, farming villages, watchtowers & mines (revealed progressively as user zooms in!)
+  const majorHubs = settlements.filter((s) => s.tier === 1);
+  for (let l = 0; l < targetLocal; l++) {
+    const hub = majorHubs.length ? majorHubs[l % majorHubs.length] : null;
+    const kind = l % 7 === 0 ? 'watchtower' : l % 9 === 0 ? 'mine' : l % 3 === 0 ? 'town' : 'village';
+    const wantCoastal = kind === 'village' && l % 4 === 1;
+    const site = pickHabitableSite({ wantCoastal, kind, nearSite: l < majorHubs.length * 2 ? hub : null }, 0.044);
+    if (!site) break;
+    takenSites.push(site);
+    const idx = site.py * w + site.px;
+    const isCoast = distToOcean[idx] <= coastThresh * 1.3;
+    const name = pickNextName(localPool, 'Town', l + 1);
+    settlements.push({
+      id: `local_${l + 1}`,
+      name,
+      kind,
+      tier: 2,
+      parentHubId: hub?.id || null,
+      realmId: realms.length === 1 ? realms[0].id : null,
+      px: site.px,
+      py: site.py,
+      x: site.px / (w - 1),
+      y: site.py / (h - 1),
+      elevation: elevation[idx],
+      isCoastal: isCoast,
+      biome: BIOME_NAMES[biome[idx]] || 'Plains & Steppe',
+      population: null,
+      description: kind === 'watchtower'
+        ? 'Frontier signal watchtower overlooking surrounding roads and valleys.'
+        : kind === 'mine'
+          ? 'Hillside quarry and mining settlement supplying stone and ore to nearby cities.'
+          : kind === 'town'
+            ? 'Regional market town connecting farming villages along local roads.'
+            : isCoast ? 'Coastal fishing hamlet nestled along sheltered coves.' : 'Agricultural village surrounded by fields and orchards.',
+    });
+  }
+
+  // Attach zoom-revealed City Quarters (Tier 3: visible ONLY on deep close-up zoom!) to major hubs & AllSim cities
+  for (const s of settlements) {
+    if (s.tier === 1 && (s.kind === 'capital' || s.kind === 'city' || s.kind === 'port' || s.kind === 'fortress' || s.kind === 'sanctuary' || s.children?.length)) {
+      s.quarters = buildCityQuarters(s, isChinese, terrain);
+    } else {
+      s.quarters = [];
+    }
+  }
+
   // 3. Build Geopolitical Territory Partition ONLY if realms were explicitly instructed!
   const provinceMap = new Uint8Array(n);
   let provinces = [];
 
   if (realms.length > 0) {
-    // Seed each explicit realm (either at its declared capital/settlement or its declared compass anchor)
     const seeds = [];
     const seededRealmIds = new Set();
 
-    for (const s of settlements) {
+    for (const s of settlements.filter((x) => x.tier === 1)) {
       if (s.realmId) {
-        seeds.push({ px: s.px, py: s.py, settlement: s, preferredRealmId: s.realmId, isAnchor: true });
+        seeds.push({ px: s.px, py: s.py, settlement: s, preferredRealmId: s.realmId, isAnchor: s.kind === 'capital' || !seededRealmIds.has(s.realmId) });
         seededRealmIds.add(s.realmId);
       }
     }
@@ -3967,7 +4470,6 @@ function generateGeopolitics(blueprint, terrain) {
       }
     }
 
-    // Add internal natural administrative sub-basins ONLY to subdivide territories organically along mountains & rivers
     const targetSubdivisions = clamp(Math.max(seeds.length + 14, realms.length * 7), seeds.length, 48);
     const landCells = [];
     const sampleStep = Math.max(3, Math.round(w / 72));
@@ -4201,16 +4703,23 @@ function generateGeopolitics(blueprint, terrain) {
     }
   }
 
-  // 4. Trace ONLY Explicit Routes (plus optional road-network MST ONLY when spec.connectSettlements is true!)
+  // 4. Trace Primary Imperial Highways (Tier 1) + Secondary Local Country Lanes (Tier 2) + River Bridges!
   const routes = [];
   const routePairs = new Set();
-  const addRoute = (a, b, mode = 'auto') => {
+  const addRoute = (a, b, mode = 'auto', tier = 1) => {
     if (!a || !b || a.id === b.id) return;
     const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
     if (routePairs.has(key)) return;
     routePairs.add(key);
+    if (tier === 2) {
+      routes.push(buildLocalLane(terrain, a, b));
+      return;
+    }
     const traced = traceRouteAStar(terrain, a, b, mode);
-    if (traced) routes.push(traced);
+    if (traced) {
+      traced.tier = 1;
+      routes.push(traced);
+    }
   };
 
   const findSettlementByName = (name) => {
@@ -4221,16 +4730,19 @@ function generateGeopolitics(blueprint, terrain) {
   for (const er of blueprint.explicitRoutes || []) {
     const a = findSettlementByName(er.fromName);
     const b = findSettlementByName(er.toName);
-    if (a && b) addRoute(a, b, er.kind || 'auto');
+    if (a && b) addRoute(a, b, er.kind || 'auto', 1);
   }
 
-  if (blueprint.connectSettlements && settlements.length >= 2) {
-    const inTree = new Set([settlements[0].id]);
-    while (inTree.size < settlements.length) {
+  const tier1 = settlements.filter((s) => s.tier === 1);
+  const tier2 = settlements.filter((s) => s.tier === 2);
+
+  if (blueprint.connectSettlements && tier1.length >= 2) {
+    const inTree = new Set([tier1[0].id]);
+    while (inTree.size < tier1.length) {
       let bestA = null, bestB = null, bestD = 1e9;
-      for (const a of settlements) {
+      for (const a of tier1) {
         if (!inTree.has(a.id)) continue;
-        for (const b of settlements) {
+        for (const b of tier1) {
           if (inTree.has(b.id)) continue;
           const d = Math.hypot(a.x - b.x, a.y - b.y);
           if (d < bestD) { bestD = d; bestA = a; bestB = b; }
@@ -4238,25 +4750,146 @@ function generateGeopolitics(blueprint, terrain) {
       }
       if (!bestB) break;
       inTree.add(bestB.id);
-      addRoute(bestA, bestB, bestA.isCoastal && bestB.isCoastal && bestD > 0.28 ? 'sea' : 'auto');
+      addRoute(bestA, bestB, bestA.isCoastal && bestB.isCoastal && bestD > 0.28 ? 'sea' : 'auto', 1);
+    }
+
+    // Add bustling imperial trade loops in busy / metropolis worlds
+    if (urbanDensity === 'busy' || urbanDensity === 'metropolis') {
+      const extraLinks = urbanDensity === 'metropolis' ? 7 : 5;
+      let added = 0;
+      for (let i = 0; i < tier1.length && added < extraLinks; i++) {
+        const a = tier1[i];
+        let bestB = null;
+        let bestD = 0.28;
+        for (let j = i + 1; j < tier1.length; j++) {
+          const b = tier1[j];
+          const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+          if (routePairs.has(key)) continue;
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (d < bestD) { bestD = d; bestB = b; }
+        }
+        if (bestB) {
+          addRoute(a, bestB, a.isCoastal && bestB.isCoastal && bestD > 0.20 ? 'sea' : 'auto', 1);
+          added++;
+        }
+      }
     }
   }
 
-  // 5. Settlement Glow & Architectural Footprint Heat Field
+  // Secondary Tier-2 local roads connecting every village/town/watchtower to its nearest major hub (revealed on zoom!)
+  for (const loc of tier2) {
+    let nearest = null;
+    let bestD = 1e9;
+    for (const hub of tier1) {
+      const d = Math.hypot(hub.x - loc.x, hub.y - loc.y);
+      if (d < bestD) { bestD = d; nearest = hub; }
+    }
+    if (nearest) addRoute(loc, nearest, 'auto', 2);
+  }
+
+  // Detect River Bridges wherever traced roads cross rivers (revealed on mid/close zoom!)
+  const bridges = [];
+  for (const route of routes) {
+    if (route.kind === 'sea') continue;
+    const pts = route.points;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const pt = pts[i];
+      if (pt.isWater) continue;
+      const px = clamp(Math.round(pt.x * (w - 1)), 0, w - 1);
+      const py = clamp(Math.round(pt.y * (h - 1)), 0, h - 1);
+      if (riverFlux[py * w + px] > 0.14) {
+        if (!bridges.some((br) => Math.hypot(br.x - pt.x, br.y - pt.y) < 0.036)) {
+          const angle = Math.atan2(pts[i + 1].y - pts[i - 1].y, pts[i + 1].x - pts[i - 1].x);
+          bridges.push({ x: pt.x, y: pt.y, angle, tier: route.tier || 1 });
+        }
+      }
+    }
+  }
+
+  // 5. GPU Urban Architecture, Cultivated Farmland Patchwork & Highway Surface Fields!
   const settlementHeat = new Float32Array(n);
+  const urbanCore = new Float32Array(n);
+  const farmField = new Float32Array(n);
+  const roadMask = new Float32Array(n);
   const scaleR = w / 256;
+  const farmNoise = createNoise2D(blueprint.seed ^ 0x52c4a1);
+
   for (const s of settlements) {
-    const strength = s.kind === 'capital' ? 1.0 : s.kind === 'city' ? 0.85 : s.kind === 'port' ? 0.78 : 0.58;
-    const rad = Math.round((s.kind === 'capital' ? 11 : s.kind === 'city' ? 8 : 6) * scaleR);
-    for (let dy = -rad; dy <= rad; dy++) {
-      for (let dx = -rad; dx <= rad; dx++) {
+    const isMajor = s.tier === 1;
+    const strength = s.kind === 'capital' ? 1.0 : s.kind === 'city' ? 0.88 : s.kind === 'port' ? 0.82 : isMajor ? 0.68 : 0.36;
+    const coreRad = Math.round((s.kind === 'capital' ? 7.6 : s.kind === 'city' || s.kind === 'port' ? 5.6 : isMajor ? 4.4 : 2.3) * scaleR);
+    const glowRad = Math.round(coreRad * 1.55);
+    const farmRad = s.kind === 'watchtower' || s.kind === 'mine' || s.kind === 'ruin' ? 0
+      : Math.round((s.kind === 'capital' ? 34 : s.kind === 'city' || s.kind === 'port' ? 26 : s.kind === 'town' ? 20 : 14) * scaleR);
+
+    for (let dy = -glowRad; dy <= glowRad; dy++) {
+      const sy = s.py + dy;
+      if (sy < 0 || sy >= h) continue;
+      const row = sy * w;
+      for (let dx = -glowRad; dx <= glowRad; dx++) {
         const sx = s.px + dx;
-        const sy = s.py + dy;
-        if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
-        const i = sy * w + sx;
+        if (sx < 0 || sx >= w) continue;
+        const i = row + sx;
         if (!landMask[i]) continue;
-        const fall = Math.exp(-(dx * dx + dy * dy) / (rad * rad * 0.22)) * strength;
-        if (fall > settlementHeat[i]) settlementHeat[i] = fall;
+        const d2 = dx * dx + dy * dy;
+        const glow = Math.exp(-d2 / (glowRad * glowRad * 0.24)) * strength;
+        if (glow > settlementHeat[i]) settlementHeat[i] = glow;
+        if (d2 <= coreRad * coreRad) {
+          const core = Math.pow(1 - Math.sqrt(d2) / Math.max(1, coreRad), 0.55) * strength;
+          if (core > urbanCore[i]) urbanCore[i] = core;
+        }
+      }
+    }
+
+    if (farmRad > 0) {
+      for (let dy = -farmRad; dy <= farmRad; dy++) {
+        const sy = s.py + dy;
+        if (sy < 0 || sy >= h) continue;
+        const row = sy * w;
+        for (let dx = -farmRad; dx <= farmRad; dx++) {
+          const sx = s.px + dx;
+          if (sx < 0 || sx >= w) continue;
+          const i = row + sx;
+          if (!landMask[i]) continue;
+          const alt = (elevation[i] - seaLevel) / (1 - seaLevel);
+          if (alt > 0.36) continue;
+          const b = biome[i];
+          if (b === BIOMES.DESERT || b === BIOMES.SNOW_PEAK || b === BIOMES.ALPINE_ROCK || b === BIOMES.VOLCANIC_ASH) continue;
+          const d = Math.hypot(dx, dy) / farmRad;
+          if (d >= 1.0) continue;
+          const patch = clamp(0.65 + farmNoise.noise(sx * 0.045, sy * 0.045) * 0.65, 0, 1);
+          const fVal = (1 - d * d) * patch * (1 - clamp((alt - 0.16) / 0.20, 0, 1)) * (isMajor ? 0.96 : 0.78);
+          if (fVal > farmField[i]) farmField[i] = fVal;
+        }
+      }
+    }
+  }
+
+  for (const r of routes) {
+    if (r.kind === 'sea') continue;
+    const pts = r.points;
+    const rStrength = r.tier === 1 ? 0.95 : 0.55;
+    for (let k = 0; k < pts.length - 1; k++) {
+      const ax = pts[k].x * (w - 1);
+      const ay = pts[k].y * (h - 1);
+      const bx = pts[k + 1].x * (w - 1);
+      const by = pts[k + 1].y * (h - 1);
+      const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay)));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const px = Math.round(ax + (bx - ax) * t);
+        const py = Math.round(ay + (by - ay) * t);
+        for (let oy = -1; oy <= 1; oy++) {
+          for (let ox = -1; ox <= 1; ox++) {
+            const x = px + ox;
+            const y = py + oy;
+            if (x < 0 || x >= w || y < 0 || y >= h) continue;
+            const i = y * w + x;
+            if (!landMask[i]) continue;
+            const wgt = (ox === 0 && oy === 0) ? rStrength : rStrength * 0.45;
+            if (wgt > roadMask[i]) roadMask[i] = wgt;
+          }
+        }
       }
     }
   }
@@ -4266,8 +4899,12 @@ function generateGeopolitics(blueprint, terrain) {
     provinces,
     settlements,
     routes,
+    bridges,
     provinceMap,
     settlementHeat,
+    urbanCore,
+    farmField,
+    roadMask,
     realmMap: null,
     realmBorderNorm: null,
     provBorderNorm: null,
@@ -4602,13 +5239,16 @@ function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512, style
   const totalMin = (startMin + (S?.clock?.minute || 0)) % 1440;
   const timeOfDay = totalMin / 60;
 
-  // Build customized AllSim Blueprint
+  // Build customized AllSim Blueprint (strictly explicit settlements — zero non-AllSim additions!)
   const blueprint = {
     ...baseBlueprint,
     title: S?.overview?.title || S?.meta?.name || baseBlueprint.title,
     subtitle: `${S?.overview?.era || 'AllSim World'} · ${settlements.length} Places · ${realms.length} Factions`,
     style,
     suggestedStyle: style,
+    urbanDensity: 'explicit',
+    requestedCityCount: null,
+    reliefProfile: 'lowland',
     connectSettlements: false,
     climate: {
       ...baseBlueprint.climate,
@@ -4766,14 +5406,15 @@ function mat4Invert(m) {
 
 class MapCamera {
   constructor() {
-    this.minDistance = 0.25;
+    this.minDistance = 0.13;
     this.maxDistance = 2.55;
-    this.minPitch = 0.42; // Dramatic low-angle Skyrim horizon flight (~24 deg)
+    this.minPitch = 0.38; // Dramatic low-angle Skyrim horizon flight (~22 deg)
     this.maxPitch = 1.48; // Nearly top-down grand strategy view (~85 deg)
     this.fov = (42 * Math.PI) / 180;
 
     // Live smoothed state
     this.targetX = 0;
+    this.targetY = 0.03;
     this.targetZ = 0.02;
     this.distance = 1.94;
     this.pitch = 1.04;
@@ -4781,6 +5422,7 @@ class MapCamera {
 
     // Desired target state (exponentially damped toward every frame)
     this.goalX = 0;
+    this.goalTargetY = 0.03;
     this.goalZ = 0.02;
     this.goalDistance = 1.94;
     this.goalPitch = 1.04;
@@ -4813,6 +5455,7 @@ class MapCamera {
 
   setViewportDefaults() {
     this.goalX = 0;
+    this.goalTargetY = 0.03;
     this.goalZ = 0.02;
     this.goalDistance = 1.94;
     this.goalPitch = 1.04;
@@ -4820,9 +5463,10 @@ class MapCamera {
     this.autoTilt = true;
   }
 
-  flyToUV(u, v, { distance = 0.62, pitch = 0.68, yaw = null } = {}) {
+  flyToUV(u, v, { distance = 0.62, pitch = 0.68, yaw = null, targetY = null } = {}) {
     this.goalX = clamp(u * 2 - 1, -0.92, 0.92);
     this.goalZ = clamp(v * 2 - 1, -0.92, 0.92);
+    if (targetY !== null) this.goalTargetY = clamp(targetY, 0.02, 0.45);
     this.goalDistance = clamp(distance, this.minDistance, this.maxDistance);
     if (pitch !== null) {
       this.goalPitch = clamp(pitch, this.minPitch, this.maxPitch);
@@ -4862,7 +5506,7 @@ class MapCamera {
 
     // Zoom smoothly toward cursor point on ground plane
     if (anchorScreenX !== null && anchorScreenY !== null) {
-      const hitBefore = this.rayPlaneIntersect(anchorScreenX, anchorScreenY, 0.03);
+      const hitBefore = this.rayPlaneIntersect(anchorScreenX, anchorScreenY, this.targetY);
       this.goalDistance = nextDist;
       if (hitBefore) {
         const pull = 1 - nextDist / prevDist;
@@ -4890,6 +5534,7 @@ class MapCamera {
   step(dtSec) {
     const k = 1 - Math.exp(-Math.min(0.05, dtSec) * 11.5);
     this.targetX = lerp(this.targetX, this.goalX, k);
+    this.targetY = lerp(this.targetY, this.goalTargetY, k);
     this.targetZ = lerp(this.targetZ, this.goalZ, k);
     this.distance = lerp(this.distance, this.goalDistance, k);
     this.pitch = lerp(this.pitch, this.goalPitch, k);
@@ -4904,11 +5549,12 @@ class MapCamera {
     const cosY = Math.cos(this.yaw);
 
     this.eye[0] = this.targetX + this.distance * cosP * sinY;
-    this.eye[1] = 0.03 + this.distance * sinP;
+    this.eye[1] = this.targetY + this.distance * sinP;
     this.eye[2] = this.targetZ + this.distance * cosP * cosY;
 
-    this.proj = mat4Perspective(this.fov, this.width / this.height, 0.04, 14.0);
-    this.view = mat4LookAt(this.eye, [this.targetX, 0.03, this.targetZ], [0, 1, 0]);
+    const near = Math.max(0.012, Math.min(0.04, this.distance * 0.05));
+    this.proj = mat4Perspective(this.fov, this.width / this.height, near, 14.0);
+    this.view = mat4LookAt(this.eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
     this.viewProj = mat4Multiply(this.proj, this.view);
     const inv = mat4Invert(this.viewProj);
     if (inv) this.invViewProj = inv;
@@ -5265,6 +5911,15 @@ function packWorldTextures(gl, world, selectedRealmId = null) {
     reliefBytes[o + 3] = clamp(Math.round((geopolitics.settlementHeat?.[i] || 0) * 255), 0, 255);
   }
 
+  const urbanBytes = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    urbanBytes[o] = clamp(Math.round((geopolitics.urbanCore?.[i] || 0) * 255), 0, 255);
+    urbanBytes[o + 1] = clamp(Math.round((geopolitics.farmField?.[i] || 0) * 255), 0, 255);
+    urbanBytes[o + 2] = clamp(Math.round((geopolitics.roadMask?.[i] || 0) * 255), 0, 255);
+    urbanBytes[o + 3] = clamp(Math.round((geopolitics.settlementHeat?.[i] || 0) * 255), 0, 255);
+  }
+
   const borderBytes = buildBorderBytes(world);
   const idBytes = buildIdBytes(world);
   const lutBytes = buildRealmLutBytes(geopolitics, selectedRealmId);
@@ -5277,12 +5932,14 @@ function packWorldTextures(gl, world, selectedRealmId = null) {
     borderTex: __tex_createTex2D(gl, w, h, borderBytes, gl.LINEAR),
     idTex: __tex_createTex2D(gl, w, h, idBytes, gl.NEAREST),
     realmLutTex: __tex_createTex2D(gl, 256, 2, lutBytes, gl.NEAREST),
+    urbanTex: __tex_createTex2D(gl, w, h, urbanBytes, gl.LINEAR),
     dispose() {
       gl.deleteTexture(this.terrainTex);
       gl.deleteTexture(this.reliefTex);
       gl.deleteTexture(this.borderTex);
       gl.deleteTexture(this.idTex);
       gl.deleteTexture(this.realmLutTex);
+      gl.deleteTexture(this.urbanTex);
     },
   };
 }
@@ -5466,6 +6123,7 @@ uniform sampler2D uIdTex;
 uniform sampler2D uRealmLutTex;
 uniform sampler2D uNoiseTex;  // Cloud & silk/water atlas
 uniform sampler2D uDetailTex; // Mipmapped high-frequency rock crag / tree canopy / eroded grit / ink hatch atlas!
+uniform sampler2D uUrbanTex;  // R=urbanCore, G=farmField, B=roadMask, A=settlementHeat
 
 uniform vec3 uCameraPos;
 uniform vec3 uSunDir;
@@ -5477,6 +6135,7 @@ uniform float uTime;
 uniform float uSeaLevel;
 uniform float uReliefScale;
 uniform float uTexelSize;
+uniform float uZoom;          // 0.0 orbital -> 1.0 deep tactical close-up!
 
 uniform int uStyleMode;       // 0=skyrim, 1=parchment, 2=political, 3=warroom, 4=xianxia (Chinese Scroll), 5=orbital
 uniform int uMapMode;         // 0=hybrid, 1=terrain, 2=political, 3=diplomacy, 4=prosperity, 5=fog
@@ -5502,6 +6161,12 @@ uniform float uSelectedRealm;
 uniform int uShadowSteps;
 
 out vec4 fragColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
 
 float sampleCloudShadow(vec2 uv) {
   vec2 p = uv * 1.25 + uWindOffset;
@@ -5607,8 +6272,12 @@ void main() {
   float realmId = idData.r;
   float provId = idData.g;
 
-  // Sub-texel organic fractal coastline detail (eliminates zoomed-in shoreline stairsteps!)
-  float shorePerturb = ((detCoarse.r - 0.5) * 0.010 + (detFine.b - 0.5) * 0.005) * smoothstep(0.42, 0.54, coastDist);
+  vec4 uData = texture(uUrbanTex, vUv);
+  float urbanCore = uData.r;
+
+  // Sub-texel organic coastline curve strictly along the shore edge (never punching water holes into flat inland plains or coastal cities!)
+  float shoreBand = exp(-pow((coastDist - 0.50) * 32.0, 2.0)) * (1.0 - smoothstep(0.08, 0.25, urbanCore));
+  float shorePerturb = ((detCoarse.r - 0.5) * 0.0038 + (detFine.b - 0.5) * 0.0018) * shoreBand;
   float effElev = elev + shorePerturb;
   bool isLand = effElev > uSeaLevel;
   float alt = max(0.0, (effElev - uSeaLevel) / max(0.001, 1.0 - uSeaLevel));
@@ -5816,6 +6485,127 @@ void main() {
       baseCol = surf * (skyFill + diffuse) + uSunColor * (riverSpec + snowSpec);
     }
 
+    // ======================== CULTIVATED FARMLANDS, IMPERIAL ROADS & ARCHITECTURAL CITY GRIDS ========================
+    // Progressive Zoom LOD: subtle warm cultivated basins & towns from orbit,
+    // resolving into crisp pastoral strip fields, hedgerows, stone boulevards, curtain walls & tiny pitched rooftops up close!
+    float farmMask  = uData.g * (1.0 - riverMask * 0.85);
+    float roadSurf  = uData.b * (1.0 - riverMask * 0.75);
+    float zoomMid   = smoothstep(0.18, 0.56, uZoom);
+    float zoomClose = smoothstep(0.36, 0.80, uZoom);
+
+    // 1. Cultivated Agricultural Patchwork Fields (or contour-hugging emerald terraced paddies in Chinese Scroll!)
+    if (farmMask > 0.08 && uStyleMode != 3 && uStyleMode != 5) {
+      float fm = smoothstep(0.08, 0.52, farmMask);
+      if (uStyleMode == 4) {
+        // Traditional Chinese terraced hillside rice paddies (梯田)
+        float terrace = abs(fract(alt * 64.0 + grit * 0.35) - 0.5);
+        float ridgeLine = 1.0 - smoothstep(0.0, 0.10, terrace);
+        vec3 paddyCol = mix(vec3(0.46, 0.58, 0.34), vec3(0.70, 0.68, 0.38), smoothstep(0.3, 0.8, grit));
+        paddyCol = mix(paddyCol, vec3(0.22, 0.34, 0.22), ridgeLine * (0.30 + 0.42 * zoomClose));
+        baseCol = mix(baseCol, paddyCol * mix(0.84, 1.06, wrapLight * totalShadow), fm * (0.24 + 0.26 * zoomMid));
+      } else {
+        // Rotated pastoral strip-field patchwork (golden wheat, emerald pasture, tilled loam & dark tree hedgerows!)
+        vec2 fUv = (mat2(0.84, -0.54, 0.54, 0.84) * vUv) * vec2(56.0, 88.0);
+        vec2 cell = floor(fUv);
+        vec2 cf = fract(fUv);
+        float h = hash21(cell);
+        vec3 cropCol = h < 0.34 ? vec3(0.56, 0.50, 0.24) // Sunlit golden wheat
+          : h < 0.70 ? vec3(0.28, 0.44, 0.19)            // Lush grazing pasture
+          : vec3(0.42, 0.36, 0.23);                      // Plowed fertile loam
+        float hedge = 1.0 - smoothstep(0.025, 0.085, min(min(cf.x, 1.0 - cf.x), min(cf.y, 1.0 - cf.y)));
+        float furrow = sin((h > 0.5 ? cf.x : cf.y) * 44.0) * 0.035 * zoomClose;
+        cropCol = mix(cropCol + furrow, vec3(0.11, 0.21, 0.09), hedge * (0.28 + 0.52 * zoomMid));
+        vec3 litCrop = uStyleMode == 1
+          ? mix(vec3(0.84, 0.77, 0.58), cropCol * 1.15, 0.45)
+          : cropCol * (uAmbientColor * ao + uSunColor * ndl * totalShadow * 1.08);
+        baseCol = mix(baseCol, litCrop, fm * (0.28 + 0.34 * zoomMid));
+      }
+    }
+
+    // 2. Ground-Carved Packed-Earth / Cobble Highway Ribbons (sharpen as you descend!)
+    if (roadSurf > 0.14) {
+      float rm = smoothstep(0.14, 0.58, roadSurf) * (0.24 + 0.56 * zoomMid);
+      vec3 roadCol = uStyleMode == 4 ? vec3(0.68, 0.55, 0.38)
+        : uStyleMode == 1 ? vec3(0.56, 0.44, 0.30)
+        : uStyleMode == 3 ? vec3(0.42, 0.36, 0.22)
+        : vec3(0.54, 0.47, 0.36) * (uAmbientColor + uSunColor * ndl * totalShadow);
+      baseCol = mix(baseCol, roadCol, rm * 0.65);
+    }
+
+    // 3. Ultra-Fine Organic Architectural Walled Cities (tiny pitched rooftops, boulevards, plazas & stone walls!)
+    if (urbanCore > 0.14) {
+      float uMask = smoothstep(0.14, 0.46, urbanCore);
+      // Organic angled street coordinate warp so medieval quarters feel curved and lived-in, NOT a rigid chessboard!
+      vec2 warpOff = (nSample.rg - 0.5) * 0.0024;
+      vec2 rotUv = mat2(0.92, -0.39, 0.39, 0.92) * (vUv + warpOff);
+
+      // Major stone avenues (coarse) vs dense individual pitched houses (fine 680x)
+      vec2 avUv = fract(rotUv * 220.0);
+      float mainAvenue = 1.0 - smoothstep(0.035, 0.085, min(min(avUv.x, 1.0 - avUv.x), min(avUv.y, 1.0 - avUv.y)));
+
+      vec2 hUv = rotUv * vec2(660.0, 560.0);
+      vec2 bCell = floor(hUv);
+      vec2 bf = fract(hUv);
+      float bh = hash21(bCell);
+      float bh2 = hash21(bCell + vec2(37.2, 91.7));
+
+      // Narrow cobblestone alleys + tiny sunlit courtyard gardens between pitched houses
+      float alley = 1.0 - smoothstep(0.08, 0.17, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y)));
+      float isPlaza = smoothstep(0.76, 0.90, urbanCore) * (1.0 - smoothstep(0.18, 0.42, length(avUv - 0.5)));
+      float street = clamp(mainAvenue * 0.95 + alley * 0.72 + isPlaza * 0.85, 0.0, 1.0);
+
+      // Crisp 3D pitched roof shading (sunlit roof slope vs shaded roof slope!)
+      float pitchCoord = bh2 > 0.5 ? bf.x : bf.y;
+      float roofShade = mix(0.76, 1.18, smoothstep(0.42, 0.58, pitchCoord));
+      float wallRing = smoothstep(0.16, 0.25, urbanCore) * (1.0 - smoothstep(0.28, 0.39, urbanCore));
+
+      vec3 roofCol;
+      vec3 streetCol;
+      vec3 wallCol;
+      if (uStyleMode == 4) {
+        // Chinese Imperial Courtyard Cities: slate-grey curved tile roofs, vermilion central palace halls & grey brick walls!
+        roofCol = (bh > 0.78 && urbanCore > 0.52) ? vec3(0.74, 0.24, 0.18) : mix(vec3(0.24, 0.28, 0.30), vec3(0.40, 0.43, 0.41), bh);
+        streetCol = vec3(0.76, 0.70, 0.56);
+        wallCol = vec3(0.28, 0.24, 0.20);
+      } else if (uStyleMode == 1) {
+        roofCol = mix(vec3(0.60, 0.34, 0.22), vec3(0.46, 0.33, 0.24), bh);
+        streetCol = vec3(0.84, 0.76, 0.60);
+        wallCol = vec3(0.30, 0.22, 0.14);
+      } else if (uStyleMode == 3 || uStyleMode == 5) {
+        roofCol = mix(vec3(0.24, 0.32, 0.42), vec3(0.56, 0.48, 0.30), bh);
+        streetCol = vec3(0.10, 0.14, 0.20);
+        wallCol = vec3(0.76, 0.62, 0.34);
+      } else {
+        // Skyrim / Political: warm terracotta tiles, weathered cedar shingle, limestone & slate roofs!
+        roofCol = bh < 0.48 ? vec3(0.60, 0.33, 0.22)
+          : bh < 0.78 ? vec3(0.50, 0.44, 0.35)
+          : vec3(0.34, 0.38, 0.43);
+        streetCol = vec3(0.66, 0.60, 0.49);
+        wallCol = vec3(0.76, 0.72, 0.63);
+      }
+      roofCol *= mix(1.0, roofShade, zoomClose);
+
+      // Hide tiny village blobs at orbital distance; unveil rich dense city roofs & stone streets smoothly on zoom!
+      float tierVis = urbanCore > 0.45 ? mix(0.42, 0.96, zoomMid) : mix(0.0, 0.88, smoothstep(0.26, 0.62, uZoom));
+      vec3 cityFar = mix(roofCol, streetCol, 0.36);
+      vec3 cityNear = mix(roofCol, streetCol, street * 0.86);
+      vec3 cityCol = mix(cityFar, cityNear, smoothstep(0.16, 0.56, uZoom));
+      cityCol = mix(cityCol, wallCol, wallRing * (0.42 + 0.50 * zoomClose));
+
+      vec3 litCity = (uStyleMode == 1 || uStyleMode == 4)
+        ? cityCol * mix(0.82, 1.08, wrapLight * totalShadow)
+        : cityCol * (uAmbientColor * 1.12 + uSunColor * ndl * totalShadow * 1.15);
+      baseCol = mix(baseCol, litCity, uMask * tierVis);
+    }
+
+    // 4. Zoom-Revealed Fine Topographic Elevation Contours (invisible from orbit, crisp relief reading up close!)
+    if (uZoom > 0.46 && uStyleMode != 3) {
+      float cVis = smoothstep(0.46, 0.86, uZoom) * smoothstep(0.08, 0.45, slope);
+      float fineC = 1.0 - smoothstep(0.0, 0.06, abs(fract(alt * 34.0) - 0.5));
+      vec3 cTint = (uStyleMode == 1 || uStyleMode == 4) ? vec3(0.24, 0.18, 0.12) : vec3(0.06, 0.08, 0.10);
+      baseCol = mix(baseCol, cTint, fineC * cVis * 0.22);
+    }
+
     // ======================== RAZOR-SHARP SCREEN-SPACE DERIVATIVE BORDERS ========================
     if (uShowBorders > 0.5 && uMapMode != 1) {
       float lutRow = uMapMode == 3 ? 0.75 : 0.25;
@@ -5851,11 +6641,13 @@ void main() {
         float fwR = max(fwidth(rDist), 0.007);
         float fwP = max(fwidth(pDist), 0.010);
 
-        // Tight refined inner border ribbon (keeps craggy terrain underneath 100% crisp!)
+        // Tight refined inner border ribbon (keeps craggy terrain, farmlands & cities 100% crisp underneath!)
         float innerBevel = (1.0 - smoothstep(0.03, 0.30, rDist));
-        float interiorFill = fillAlpha * (uMapMode == 0 ? 0.36 : 0.78);
+        float interiorFill = fillAlpha * (uMapMode == 0 ? 0.30 : 0.74);
         float bevelBoost = uMapMode == 0 ? 0.40 : 0.22;
         float combinedFill = clamp(interiorFill + innerBevel * bevelBoost, 0.0, 0.78);
+        // Slightly attenuate interior political tint over dense cities/farms when zoomed in close so architecture shines!
+        combinedFill *= mix(1.0, 0.45, smoothstep(0.18, 0.55, urbanCore) * zoomMid);
 
         vec3 shadedFill = fillCol * mix(0.48, 1.24, clamp(wrapLight * ao * totalShadow, 0.0, 1.0));
         baseCol = mix(baseCol, shadedFill, combinedFill * uBorderOpacity);
@@ -5892,11 +6684,11 @@ void main() {
       }
     }
 
-    // ======================== SETTLEMENT ARCHITECTURAL FOOTPRINTS & NIGHT LIGHTS ========================
+    // ======================== LANTERN-LIT NIGHT CITY CONSTELLATIONS ========================
     if (cityHeat > 0.05 && uCityLightBoost > 0.04) {
-      float nightGlow = mix(0.20, 1.35, uNightFactor);
+      float nightGlow = mix(0.14, 1.45, uNightFactor);
       float urbanGrid = smoothstep(0.36, 0.84, detFine.g) * 0.65 + 0.35;
-      baseCol += vec3(1.0, 0.74, 0.32) * pow(cityHeat, 1.35) * urbanGrid * nightGlow * uCityLightBoost * 0.75;
+      baseCol += vec3(1.0, 0.74, 0.32) * pow(cityHeat, 1.35) * urbanGrid * nightGlow * uCityLightBoost * 0.78;
     }
   }
 
@@ -6399,8 +7191,9 @@ class WebGLMapRenderer {
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, tp.realmLutTex);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.noiseTex);
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.detailTex);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, tp.urbanTex);
 
-    // 2. PASS 2: 3D Displaced Relief Terrain + Micro-Detail Normals + Cast Shadows + fwidth() Borders
+    // 2. PASS 2: 3D Displaced Relief Terrain + Micro-Detail Normals + Cast Shadows + Urban Grids + fwidth() Borders
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
@@ -6415,6 +7208,7 @@ class WebGLMapRenderer {
     gl.uniform1i(tu.uRealmLutTex, 4);
     gl.uniform1i(tu.uNoiseTex, 5);
     gl.uniform1i(tu.uDetailTex, 6);
+    gl.uniform1i(tu.uUrbanTex, 7);
 
     gl.uniform3fv(tu.uCameraPos, camera.eye);
     gl.uniform3fv(tu.uSunDir, light.sunDir);
@@ -6426,6 +7220,7 @@ class WebGLMapRenderer {
     gl.uniform1f(tu.uSeaLevel, this.world.terrain.seaLevel);
     gl.uniform1f(tu.uReliefScale, reliefScale);
     gl.uniform1f(tu.uTexelSize, 1.0 / tp.width);
+    gl.uniform1f(tu.uZoom, camera.zoomNormalized);
 
     gl.uniform1i(tu.uStyleMode, style.shaderMode);
     gl.uniform1i(tu.uMapMode, mapModeIdx);
@@ -6873,6 +7668,45 @@ function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSele
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+  } else if (s.kind === 'watchtower') {
+    // Crenellated stone signal watchtower (Tier-2 zoom-revealed!)
+    ctx.fillStyle = '#3a424d';
+    ctx.strokeStyle = '#efe6d2';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.rect(-r * 0.62, -r * 0.95, r * 1.24, r * 1.85);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = overlay.accentGold;
+    ctx.fillRect(-r * 0.2, -r * 0.55, r * 0.4, r * 0.42);
+  } else if (s.kind === 'mine') {
+    // Hillside arched mine entrance & ore glint (Tier-2 zoom-revealed!)
+    ctx.fillStyle = '#2d2926';
+    ctx.strokeStyle = '#e5bc69';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(0, r * 0.15, r * 0.85, Math.PI, 0);
+    ctx.lineTo(r * 0.85, r * 0.72);
+    ctx.lineTo(-r * 0.85, r * 0.72);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (s.kind === 'village') {
+    // Pitched-roof cottage silhouette (Tier-2 zoom-revealed!)
+    ctx.fillStyle = realmColor || '#b9834b';
+    ctx.strokeStyle = '#f6eedc';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 1.05);
+    ctx.lineTo(r * 0.95, -r * 0.12);
+    ctx.lineTo(r * 0.72, -r * 0.12);
+    ctx.lineTo(r * 0.72, r * 0.82);
+    ctx.lineTo(-r * 0.72, r * 0.82);
+    ctx.lineTo(-r * 0.72, -r * 0.12);
+    ctx.lineTo(-r * 0.95, -r * 0.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   } else if (s.kind === 'ruin' || s.kind === 'pass') {
     ctx.strokeStyle = overlay.labelColor;
     ctx.lineWidth = 1.4;
@@ -6882,7 +7716,7 @@ function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSele
     ctx.stroke();
     ctx.setLineDash([]);
   } else {
-    // City / Town / Village double-ring marker
+    // City / Town double-ring marker
     ctx.fillStyle = realmColor || overlay.accentGold;
     ctx.strokeStyle = '#f8f2e4';
     ctx.lineWidth = 1.3;
@@ -6898,6 +7732,103 @@ function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSele
     ctx.fill();
   }
 
+  ctx.restore();
+}
+
+// Zoom-revealed architectural miniature city curtain wall, bastion towers & harbor jetties (Tier 2–3!)
+function drawArchitecturalCityPlan(ctx, sx, sy, s, overlay, zoom, isChineseScroll) {
+  const reveal = clamp((zoom - 0.42) / 0.32, 0, 1);
+  if (reveal <= 0.02) return;
+  const baseRad = (s.kind === 'capital' ? 19 : s.kind === 'city' || s.kind === 'port' ? 14 : 11) * (0.78 + reveal * 0.72);
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.globalAlpha = reveal * 0.82;
+
+  if (isChineseScroll) {
+    // Traditional Chinese square walled city precinct with 4 cardinal gatehouses!
+    const hs = baseRad * 0.88;
+    ctx.strokeStyle = '#2d241d';
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(-hs, -hs, hs * 2, hs * 2);
+    ctx.strokeStyle = 'rgba(185, 50, 37, 0.72)';
+    ctx.lineWidth = 0.9;
+    ctx.strokeRect(-hs * 0.68, -hs * 0.68, hs * 1.36, hs * 1.36);
+    // 4 cardinal gate towers
+    ctx.fillStyle = '#b93225';
+    const gw = 3.6;
+    ctx.fillRect(-gw * 0.5, -hs - 1.8, gw, 3.6);
+    ctx.fillRect(-gw * 0.5, hs - 1.8, gw, 3.6);
+    ctx.fillRect(-hs - 1.8, -gw * 0.5, 3.6, gw);
+    ctx.fillRect(hs - 1.8, -gw * 0.5, 3.6, gw);
+  } else {
+    // Octagonal stone curtain wall + bastion corner towers!
+    const sides = s.kind === 'capital' ? 8 : 6;
+    ctx.beginPath();
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Math.PI * 2 + Math.PI / sides;
+      const px = Math.cos(a) * baseRad;
+      const py = Math.sin(a) * baseRad * 0.86;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(245, 236, 214, 0.78)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Corner bastion towers
+    ctx.fillStyle = overlay.badgeBg;
+    ctx.strokeStyle = '#f5ecd6';
+    ctx.lineWidth = 1.0;
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Math.PI * 2 + Math.PI / sides;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * baseRad, Math.sin(a) * baseRad * 0.86, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // Coastal harbor piers / wooden jetties when zoomed close to a port!
+  if (s.kind === 'port' || s.isCoastal) {
+    ctx.strokeStyle = isChineseScroll ? '#4b3b2c' : '#d6c198';
+    ctx.lineWidth = 1.35;
+    for (let j = -1; j <= 1; j++) {
+      const yOff = baseRad * 0.92 + j * 3.2;
+      ctx.beginPath();
+      ctx.moveTo(baseRad * 0.35, yOff);
+      ctx.lineTo(baseRad * 1.15, yOff + 2.2);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawStoneBridge(ctx, sx, sy, angle, overlay, alpha) {
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(angle);
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = overlay.labelStroke;
+  ctx.lineWidth = 4.2;
+  ctx.beginPath();
+  ctx.moveTo(-6, -2.5); ctx.lineTo(6, -2.5);
+  ctx.moveTo(-6, 2.5);  ctx.lineTo(6, 2.5);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#f2dfba';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-6.5, -2.6); ctx.lineTo(6.5, -2.6);
+  ctx.moveTo(-6.5, 2.6);  ctx.lineTo(6.5, 2.6);
+  // Flared stone bridge wing walls
+  ctx.moveTo(-8, -4.4); ctx.lineTo(-6.5, -2.6);
+  ctx.moveTo(-8, 4.4);  ctx.lineTo(-6.5, 2.6);
+  ctx.moveTo(8, -4.4);  ctx.lineTo(6.5, -2.6);
+  ctx.moveTo(8, 4.4);   ctx.lineTo(6.5, 2.6);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -6967,16 +7898,21 @@ class CartographicOverlay2D {
       return camera.projectWorldToScreen(u * 2 - 1, wy, v * 2 - 1);
     };
 
-    // 1. ROADS, MOUNTAIN PASSES & MARITIME SEA LANES (Terrain-hugging 3D projection!)
+    // 1. ROADS, MOUNTAIN PASSES, SECONDARY COUNTRY LANES & RIVER BRIDGES (Progressive Zoom LOD!)
     if (state.showRoutes !== false && geopolitics.routes.length > 0) {
       const activeRoutes = new Set((state.plannedRoute?.routes || []).map((r) => r));
-      const routeBaseAlpha = clamp(0.45 + zoom * 0.45, 0.45, 0.92);
+      const routeBaseAlpha = clamp(0.68 + zoom * 0.28, 0.68, 0.96);
+      const tier2RouteAlpha = clamp((zoom - 0.24) / 0.22, 0, 1);
 
       for (let ri = 0; ri < geopolitics.routes.length; ri++) {
         const route = geopolitics.routes[ri];
         if (fogActive && route.discovered === false) continue;
 
         const isHighlighted = activeRoutes.has(route);
+        const isTier2 = route.tier === 2 || route.kind === 'lane';
+        // Tier-2 country lanes stay hidden at distant orbit and smoothly appear as you zoom closer!
+        if (isTier2 && !isHighlighted && tier2RouteAlpha <= 0.02) continue;
+
         const screenPts = [];
         for (const pt of route.points) {
           if (fogActive && fogAtUV(pt.x, pt.y) < 0.25) continue;
@@ -6986,6 +7922,8 @@ class CartographicOverlay2D {
         if (screenPts.length < 2) continue;
 
         ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
         ctx.beginPath();
         ctx.moveTo(screenPts[0].x, screenPts[0].y);
         for (let i = 1; i < screenPts.length; i++) ctx.lineTo(screenPts[i].x, screenPts[i].y);
@@ -7000,23 +7938,38 @@ class CartographicOverlay2D {
           ctx.lineDashOffset = -state.elapsedSec * 28;
           ctx.stroke();
         } else if (route.kind === 'sea') {
-          ctx.globalAlpha = routeBaseAlpha * 0.78;
+          ctx.globalAlpha = routeBaseAlpha * 0.78 * (isTier2 ? tier2RouteAlpha : 1);
           ctx.strokeStyle = ov.seaLaneColor;
-          ctx.lineWidth = 1.35 + zoom * 0.5;
+          ctx.lineWidth = (isTier2 ? 1.0 : 1.45) + zoom * 0.45;
           ctx.setLineDash([5, 6]);
           ctx.stroke();
-        } else {
-          ctx.globalAlpha = routeBaseAlpha * 0.78;
+        } else if (isTier2) {
+          ctx.globalAlpha = tier2RouteAlpha * 0.76;
+          ctx.strokeStyle = ov.labelStroke;
+          ctx.lineWidth = 2.2 + zoom * 0.5;
+          ctx.setLineDash([3, 3]);
+          ctx.stroke();
           ctx.strokeStyle = ov.roadColor;
-          ctx.lineWidth = (route.kind === 'pass' ? 1.25 : 1.55) + zoom * 0.75;
-          if (route.kind === 'pass') ctx.setLineDash([4, 3]);
+          ctx.lineWidth = 1.05 + zoom * 0.5;
+          ctx.stroke();
+        } else {
+          // Tier-1 Imperial Highway: crisp dark cartographic casing + gilded road line!
+          const rw = (route.kind === 'pass' ? 1.4 : 1.85) + zoom * 0.85;
+          if (route.kind === 'pass') ctx.setLineDash([5, 3]);
+          ctx.globalAlpha = routeBaseAlpha * 0.62;
+          ctx.strokeStyle = ov.labelStroke;
+          ctx.lineWidth = rw + 2.0;
+          ctx.stroke();
+          ctx.globalAlpha = routeBaseAlpha * 0.94;
+          ctx.strokeStyle = ov.roadColor;
+          ctx.lineWidth = rw;
           ctx.stroke();
         }
         ctx.restore();
 
-        // Living world detail: subtle moving traveler / ship fleck gliding along explicit routes!
-        if (screenPts.length >= 3 && (zoom > 0.15 || isHighlighted)) {
-          const speed = route.kind === 'sea' ? 0.075 : 0.055;
+        // Living world detail: animated trade caravans & sailing ships gliding along visible routes!
+        if (screenPts.length >= 3 && ((!isTier2 && zoom > 0.14) || (isTier2 && zoom > 0.52) || isHighlighted)) {
+          const speed = route.kind === 'sea' ? 0.075 : isTier2 ? 0.042 : 0.055;
           const phase = (state.elapsedSec * speed + ri * 0.37) % 1.0;
           const fIdx = phase * (screenPts.length - 1);
           const idx0 = Math.floor(fIdx);
@@ -7027,11 +7980,22 @@ class CartographicOverlay2D {
 
           ctx.save();
           ctx.fillStyle = isHighlighted ? '#fff6cc' : route.kind === 'sea' ? '#bce9fa' : ov.accentGold;
-          ctx.globalAlpha = isHighlighted ? 0.95 : 0.72;
+          ctx.globalAlpha = isHighlighted ? 0.95 : isTier2 ? tier2RouteAlpha * 0.65 : 0.76;
           ctx.beginPath();
-          ctx.arc(mx, my, isHighlighted ? 3.2 : 2.1, 0, Math.PI * 2);
+          ctx.arc(mx, my, isHighlighted ? 3.2 : isTier2 ? 1.7 : 2.2, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
+        }
+      }
+
+      // Zoom-revealed Stone Arch River Bridges wherever highways & lanes cross rivers (invisible from orbit!)
+      if (zoom > 0.34 && geopolitics.bridges?.length) {
+        const bridgeAlpha = clamp((zoom - 0.34) / 0.22, 0, 0.92);
+        for (const br of geopolitics.bridges) {
+          if (fogActive && fogAtUV(br.x, br.y) < 0.32) continue;
+          const sp = projectUV(br.x, br.y, 0.005);
+          if (!sp || !sp.visible) continue;
+          drawStoneBridge(ctx, sp.x, sp.y, br.angle, ov, bridgeAlpha);
         }
       }
 
@@ -7186,14 +8150,15 @@ class CartographicOverlay2D {
       ctx.restore();
     }
 
-    // 6. LOD-AWARE SETTLEMENT EMBLEMS & COLLISION-FREE LABELS
-    const priority = (s) => (s.isPlayerHere ? 100 : 0)
-      + (s.id === state.selectedSettlementId ? 90 : 0)
-      + (s.kind === 'capital' ? 60 : s.kind === 'sanctuary' || s.kind === 'city' ? 42 : s.kind === 'port' || s.kind === 'fortress' ? 32 : 18);
+    // 6. PROGRESSIVE 4-TIER LOD SETTLEMENTS, ARCHITECTURAL CITY PLANS & COLLISION-FREE LABELS
+    const priority = (s) => (s.isPlayerHere ? 120 : 0)
+      + (s.id === state.selectedSettlementId ? 100 : 0)
+      + (s.tier === 2 ? -35 : 0)
+      + (s.kind === 'capital' ? 64 : s.kind === 'sanctuary' || s.kind === 'city' ? 46 : s.kind === 'port' || s.kind === 'fortress' ? 36 : s.kind === 'town' ? 22 : 12);
 
     const sortedSettlements = geopolitics.settlements.slice().sort((a, b) => priority(b) - priority(a));
-    const emblemScale = clamp(0.84 + zoom * 0.42, 0.84, 1.26);
-    const sparseSettlements = sortedSettlements.length <= 10;
+    const emblemScale = clamp(0.84 + zoom * 0.44, 0.84, 1.30);
+    const visibleTier1WithQuarters = [];
 
     for (const s of sortedSettlements) {
       if (fogActive) {
@@ -7201,35 +8166,67 @@ class CartographicOverlay2D {
         if (!s.discovery && fogAtUV(s.x, s.y) < 0.28) continue;
       }
 
-      const minZoomForKind = sparseSettlements || s.isPlayerHere || s.kind === 'capital' ? 0
-        : s.kind === 'city' || s.kind === 'port' || s.kind === 'sanctuary' ? 0.04
-          : s.kind === 'fortress' ? 0.12
-            : 0.22;
-      if (zoom < minZoomForKind && s.id !== state.selectedSettlementId) continue;
+      const isSelected = s.id === state.selectedSettlementId;
+      const isHovered = s.id === state.hoveredSettlementId;
+      const isTier2 = s.tier === 2;
+
+      // Progressive visibility across zoom tiers:
+      // Tier 0 (Orbital): Tier-1 capitals, cities, ports, sanctuaries & fortresses
+      // Tier 1 (Regional, zoom > 0.24): Tier-2 market towns smoothly fade in
+      // Tier 2 (Local, zoom > 0.38): Tier-2 villages, watchtowers & mines smoothly fade in
+      let revealAlpha = 1.0;
+      if (isTier2 && !isSelected && !isHovered) {
+        if (s.kind === 'town') {
+          revealAlpha = clamp((zoom - 0.24) / 0.16, 0, 1);
+        } else {
+          revealAlpha = clamp((zoom - 0.38) / 0.18, 0, 1);
+        }
+        if (revealAlpha <= 0.02) continue;
+      } else if (!isTier2 && s.kind === 'fortress' && !isSelected && !s.isPlayerHere) {
+        revealAlpha = clamp((zoom - 0.04) / 0.12, 0.55, 1);
+      }
 
       const sp = projectUV(s.x, s.y, 0.009);
       if (!sp || !sp.visible) continue;
 
       const realm = realmById.get(s.realmId);
-      const isSelected = s.id === state.selectedSettlementId;
-      const isHovered = s.id === state.hoveredSettlementId;
-
       this.projectedSettlements.push({ settlement: s, sx: sp.x, sy: sp.y });
-      drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, emblemScale, isSelected, isHovered, state.elapsedSec, isChineseScroll);
+
+      // Tier 2–3 Close-Up Reveal: Architectural stone curtain walls, bastion towers & harbor jetties!
+      if (!isTier2 && zoom > 0.42 && (s.kind === 'capital' || s.kind === 'city' || s.kind === 'port' || s.kind === 'fortress' || s.kind === 'sanctuary')) {
+        drawArchitecturalCityPlan(ctx, sp.x, sp.y, s, ov, zoom, isChineseScroll);
+      }
+
+      const itemScale = isTier2 ? emblemScale * 0.78 : emblemScale;
+      if (revealAlpha < 0.99) {
+        ctx.save();
+        ctx.globalAlpha = revealAlpha;
+        drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, isChineseScroll);
+        ctx.restore();
+      } else {
+        drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, isChineseScroll);
+      }
+
+      if (!isTier2 && s.quarters?.length && zoom > 0.56) {
+        visibleTier1WithQuarters.push({ s, sp });
+      }
 
       if (!inSafeFrame(sp.x, sp.y) && !isSelected && !s.isPlayerHere) continue;
 
-      const isMajor = s.kind === 'capital' || s.isPlayerHere || isSelected;
+      const isMajor = !isTier2 && (s.kind === 'capital' || s.isPlayerHere || isSelected);
       ctx.save();
       ctx.font = isMajor
-        ? `700 ${Math.round(12 + zoom * 2)}px "Cinzel", Georgia, serif`
-        : s.discovery === 'known'
-          ? `italic 400 ${Math.round(11 + zoom * 1.5)}px "Spectral", Georgia, serif`
-          : ov.cityFont;
+        ? `700 ${Math.round(12 + zoom * 2.2)}px "Cinzel", Georgia, serif`
+        : isTier2
+          ? `500 ${Math.round(10 + zoom * 1.4)}px "Spectral", Georgia, serif`
+          : s.discovery === 'known'
+            ? `italic 400 ${Math.round(11 + zoom * 1.5)}px "Spectral", Georgia, serif`
+            : ov.cityFont;
       const label = s.isPlayerHere ? `★ ${s.name}` : s.name;
       const tw = ctx.measureText(label).width;
-      const th = 14;
-      const offset = (s.kind === 'capital' || s.kind === 'sanctuary' ? 15 : 11.5) * emblemScale;
+      const th = isTier2 ? 12 : 14;
+      const wallLift = !isTier2 && zoom > 0.42 ? clamp((zoom - 0.42) / 0.32, 0, 1) * (s.kind === 'capital' ? 14 : 9) : 0;
+      const offset = (s.kind === 'capital' || s.kind === 'sanctuary' ? 15 : isTier2 ? 10 : 11.5) * itemScale + wallLift;
 
       const boxAbove = { x: sp.x - tw * 0.5 - 4, y: sp.y - offset - th * 0.5 - 2, w: tw + 8, h: th + 4 };
       const boxBelow = { x: sp.x - tw * 0.5 - 4, y: sp.y + offset - th * 0.5 - 2, w: tw + 8, h: th + 4 };
@@ -7252,17 +8249,109 @@ class CartographicOverlay2D {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
-        ctx.lineWidth = 3.2;
+        ctx.lineWidth = isTier2 ? 2.6 : 3.2;
         ctx.strokeStyle = ov.labelStroke;
         ctx.fillStyle = isSelected || s.isPlayerHere ? ov.accentGold : ov.labelColor;
-        ctx.globalAlpha = s.discovery === 'known' ? 0.78 : 0.96;
+        ctx.globalAlpha = (s.discovery === 'known' ? 0.78 : isTier2 ? 0.90 : 0.96) * revealAlpha;
         ctx.strokeText(label, sp.x, ly);
         ctx.fillText(label, sp.x, ly);
       }
       ctx.restore();
     }
 
-    // 7. PROVINCE SUB-LABELS (fade in gently when zoomed deeply into a political map!)
+    // 7. TIER-3 CITY QUARTERS / DISTRICTS (Revealed ONLY when zoomed deeply into a walled city!)
+    if (zoom > 0.56 && visibleTier1WithQuarters.length > 0) {
+      const quarterAlpha = clamp((zoom - 0.56) / 0.20, 0, 0.92);
+      ctx.save();
+      ctx.font = 'italic 600 10.5px "Spectral", Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+
+      for (const { s, sp: citySp } of visibleTier1WithQuarters) {
+        if (citySp.x < -80 || citySp.x > this.width + 80 || citySp.y < -80 || citySp.y > this.height + 80) continue;
+        for (const q of s.quarters) {
+          if (fogActive && fogAtUV(q.x, q.y) < 0.35) continue;
+          const qsp = projectUV(q.x, q.y, 0.007);
+          if (!qsp || !qsp.visible || !inSafeFrame(qsp.x, qsp.y)) continue;
+
+          const tw = ctx.measureText(q.name).width;
+          const box = { x: qsp.x - tw * 0.5 - 4, y: qsp.y - 12, w: tw + 8, h: 15 };
+          if (collides(box)) continue;
+          placedBoxes.push(box);
+
+          // Delicate dashed cartographic leader from city wall out to the district marker
+          const dx = qsp.x - citySp.x;
+          const dy = qsp.y - citySp.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 22) {
+            const startFrac = Math.min(0.45, 16 / dist);
+            ctx.save();
+            ctx.globalAlpha = quarterAlpha * 0.55;
+            ctx.strokeStyle = isChineseScroll ? '#8c3123' : ov.accentGold;
+            ctx.lineWidth = 0.95;
+            ctx.setLineDash([2.5, 2.5]);
+            ctx.beginPath();
+            ctx.moveTo(citySp.x + dx * startFrac, citySp.y + dy * startFrac);
+            ctx.lineTo(qsp.x, qsp.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Small diamond district node
+          ctx.globalAlpha = quarterAlpha;
+          ctx.fillStyle = isChineseScroll ? '#b93225' : ov.accentGold;
+          ctx.strokeStyle = ov.labelStroke;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(qsp.x, qsp.y - 3);
+          ctx.lineTo(qsp.x + 3, qsp.y);
+          ctx.lineTo(qsp.x, qsp.y + 3);
+          ctx.lineTo(qsp.x - 3, qsp.y);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.fill();
+
+          // District name callout
+          ctx.lineWidth = 2.8;
+          ctx.strokeStyle = ov.labelStroke;
+          ctx.fillStyle = isChineseScroll ? '#3b2419' : '#f4e8cc';
+          ctx.strokeText(q.name, qsp.x, qsp.y - 8.5);
+          ctx.fillText(q.name, qsp.x, qsp.y - 8.5);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 8. ZOOM-REVEALED MOUNTAIN PEAK SPOT ELEVATIONS (▲ 3,420m — works on physical & political maps!)
+    if (zoom > 0.34 && (terrain.peaks?.length || 0) > 0) {
+      const peakAlpha = clamp((zoom - 0.34) / 0.20, 0, 0.86);
+      ctx.save();
+      ctx.font = '600 9.5px "JetBrains Mono", ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = ov.labelStroke;
+
+      for (const pk of terrain.peaks) {
+        if (fogActive && fogAtUV(pk.x, pk.y) < 0.35) continue;
+        const sp = projectUV(pk.x, pk.y, 0.011);
+        if (!sp || !sp.visible || !inSafeFrame(sp.x, sp.y)) continue;
+        const label = `▲ ${pk.meters.toLocaleString()}m`;
+        const tw = ctx.measureText(label).width;
+        const box = { x: sp.x - tw * 0.5 - 3, y: sp.y - 7, w: tw + 6, h: 14 };
+        if (collides(box)) continue;
+        placedBoxes.push(box);
+        ctx.globalAlpha = peakAlpha;
+        ctx.fillStyle = isChineseScroll ? '#2b3e3b' : '#dfe7f2';
+        ctx.strokeText(label, sp.x, sp.y);
+        ctx.fillText(label, sp.x, sp.y);
+      }
+      ctx.restore();
+    }
+
+    // 9. PROVINCE SUB-LABELS (fade in gently when zoomed deeply into a political map!)
     if (zoom > 0.52 && state.mapMode !== 'terrain' && geopolitics.provinces.length > 0) {
       const provAlpha = clamp((zoom - 0.52) / 0.28, 0, 0.58);
       const minProvArea = 45 * resScaleSq;
@@ -7606,11 +8695,24 @@ class MapEngine {
   }
 
   // ======================== CAMERA & NAVIGATION API ========================
-  flyToSettlement(settlementId, distance = 0.56) {
+  _surfaceHeightAtUV(u, v) {
+    if (!this.world) return 0.03;
+    const { terrain } = this.world;
+    const style = MAP_STYLES[this.state.styleId] || MAP_STYLES.skyrim;
+    const reliefScale = style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
+    const e = terrain.sampleElevation(clamp(u, 0, 1), clamp(v, 0, 1));
+    const alt = Math.max(0, (e - terrain.seaLevel) / Math.max(0.001, 1 - terrain.seaLevel));
+    return (alt > 0 ? Math.pow(alt, 1.22) * reliefScale : 0) + 0.015;
+  }
+
+  flyToSettlement(settlementId, distance = null) {
     const s = this.world?.geopolitics.settlements.find((x) => x.id === settlementId);
     if (!s) return;
     this.selectSettlement(s.id);
-    this.camera.flyToUV(s.x, s.y, { distance, pitch: 0.66 });
+    const targetDist = distance ?? (s.tier === 2 ? 0.24 : 0.31);
+    const targetPitch = targetDist < 0.36 ? 0.78 : 0.68;
+    const targetY = this._surfaceHeightAtUV(s.x, s.y);
+    this.camera.flyToUV(s.x, s.y, { distance: targetDist, pitch: targetPitch, targetY });
   }
 
   flyToRealm(realmId, distance = 0.92) {
@@ -7619,7 +8721,8 @@ class MapEngine {
     this.selectRealm(r.id);
     const lx = r.label?.x ?? r.anchor?.x ?? 0.5;
     const ly = r.label?.y ?? r.anchor?.y ?? 0.5;
-    this.camera.flyToUV(lx, ly, { distance, pitch: 0.86 });
+    const targetY = this._surfaceHeightAtUV(lx, ly);
+    this.camera.flyToUV(lx, ly, { distance, pitch: 0.86, targetY });
   }
 
   zoomIn() { this.camera.zoomByFactor(0.76); }
@@ -7900,9 +9003,10 @@ class MapEngine {
     this._onDblClick = (e) => {
       const info = this._pickAt(e.clientX, e.clientY);
       if (info?.settlement) {
-        this.flyToSettlement(info.settlement.id, 0.48);
+        this.flyToSettlement(info.settlement.id, info.settlement.tier === 2 ? 0.22 : 0.28);
       } else if (info?.hit) {
-        this.camera.flyToUV(info.hit.u, info.hit.v, { distance: Math.max(0.45, this.camera.distance * 0.58), pitch: 0.65 });
+        const targetY = this._surfaceHeightAtUV(info.hit.u, info.hit.v);
+        this.camera.flyToUV(info.hit.u, info.hit.v, { distance: Math.max(0.20, this.camera.distance * 0.52), pitch: 0.72, targetY });
       }
     };
 
@@ -7960,6 +9064,15 @@ class MapEngine {
       if (this._keys.has('d') || this._keys.has('arrowright')) this.camera.panByScreenDelta(-panSpeed, 0);
       if (this._keys.has('q')) this.camera.goalYaw -= 1.4 * dt;
       if (this._keys.has('e')) this.camera.goalYaw += 1.4 * dt;
+
+      // Gently glide camera focus height over terrain elevation when zoomed in (prevents clipping into mountain peaks!)
+      if (this.world) {
+        const focusU = clamp((this.camera.goalX + 1) * 0.5, 0, 1);
+        const focusV = clamp((this.camera.goalZ + 1) * 0.5, 0, 1);
+        const surfY = this._surfaceHeightAtUV(focusU, focusV);
+        const blend = clamp((this.camera.zoomNormalized - 0.18) / 0.35, 0, 1);
+        this.camera.goalTargetY = 0.03 * (1 - blend) + surfY * blend;
+      }
 
       this.camera.step(dt);
 
@@ -8039,9 +9152,9 @@ function showToast(msg) {
 // Boot the live 3D WebGL2 MapEngine inside #map-viewport
 const viewport = $('map-viewport');
 const engine = createMapEngine(viewport, {
-  style: 'xianxia',
+  style: WORLD_PRESETS[0].style || 'skyrim',
   mode: 'hybrid',
-  cloudDensity: 0.50,
+  cloudDensity: 0.44,
   windSpeed: 1.0,
 });
 
@@ -8049,7 +9162,7 @@ let activePresetId = WORLD_PRESETS[0].id;
 let selectedTarget = null;
 let explicitRealms = [];
 
-// ---------------- MANDATORY SPEC CONTROLS ----------------
+// ---------------- MANDATORY & OPTIONAL SPEC CONTROLS ----------------
 function populateSpecDropdowns() {
   const fill = (selectEl, items, placeholder) => {
     selectEl.innerHTML = `<option value="">${placeholder}</option>` + items
@@ -8060,6 +9173,8 @@ function populateSpecDropdowns() {
   fill($('spec-climate'), CLIMATES, '— Auto or Select —');
   fill($('spec-style'), STYLE_LIST.map((s) => ({ id: s.id, label: s.name })), '— Auto or Select —');
   fill($('spec-scope'), SCOPES, '— Auto or Select —');
+  fill($('spec-urban'), URBAN_DENSITIES, '— Auto from text —');
+  fill($('spec-relief'), RELIEF_PROFILES, '— Auto from text —');
 }
 
 function buildCurrentSpecOptions({ randomizeSeed = false } = {}) {
@@ -8074,8 +9189,10 @@ function buildCurrentSpecOptions({ randomizeSeed = false } = {}) {
     climateId: $('spec-climate').value || undefined,
     style: $('spec-style').value || undefined,
     scope: $('spec-scope').value || undefined,
+    urbanDensity: $('spec-urban').value || undefined,
+    reliefProfile: $('spec-relief').value || undefined,
     realms: explicitRealms.length ? explicitRealms.map((r) => ({ ...r })) : undefined,
-    connectSettlements: $('chk-connect-roads').checked,
+    connectSettlements: $('chk-connect-roads').checked ? true : undefined,
     autoStyle: true,
   };
   return opts;
@@ -8087,18 +9204,21 @@ function updateSpecStatusHints() {
   const res = engine.validateTextSpec(prompt, opts);
   const bp = res.blueprint;
 
-  const updateHint = (hintId, selectedVal, detectedVal) => {
+  const updateHint = (hintId, selectedVal, detectedVal, optional = false) => {
     const el = $(hintId);
     if (!el) return;
     if (selectedVal) {
       el.textContent = 'Set';
       el.classList.remove('missing');
+      el.classList.remove('auto');
     } else if (detectedVal) {
-      el.textContent = 'From text';
+      el.textContent = optional ? detectedVal : 'From text';
       el.classList.remove('missing');
+      el.classList.toggle('auto', optional);
     } else {
-      el.textContent = 'Required';
-      el.classList.add('missing');
+      el.textContent = optional ? 'Auto' : 'Required';
+      el.classList.toggle('missing', !optional);
+      el.classList.toggle('auto', optional);
     }
   };
 
@@ -8106,6 +9226,8 @@ function updateSpecStatusHints() {
   updateHint('hint-climate', opts.climateId, bp.climateId);
   updateHint('hint-style', opts.style, bp.style);
   updateHint('hint-scope', opts.scope, bp.scope);
+  updateHint('hint-urban', opts.urbanDensity, bp.urbanDensity, true);
+  updateHint('hint-relief', opts.reliefProfile, bp.reliefProfile, true);
 
   // If the validation alert is already visible, refresh it dynamically as the user fills in answers!
   if (!$('validation-panel').hidden) {
@@ -8284,6 +9406,8 @@ function loadPreset(preset) {
   $('spec-climate').value = preset.climateId || '';
   $('spec-style').value = preset.style || '';
   $('spec-scope').value = preset.scope || '';
+  $('spec-urban').value = preset.urbanDensity || '';
+  $('spec-relief').value = preset.reliefProfile || '';
   $('chk-connect-roads').checked = !!preset.connectSettlements;
 
   if (preset.isAllSimDemo) {
@@ -8300,6 +9424,8 @@ function loadPreset(preset) {
       climateId: preset.climateId,
       style: preset.style,
       scope: preset.scope,
+      urbanDensity: preset.urbanDensity || undefined,
+      reliefProfile: preset.reliefProfile || undefined,
       connectSettlements: !!preset.connectSettlements,
       autoStyle: true,
       mode: preset.mode || null,
@@ -8385,27 +9511,46 @@ function renderAtlasIndex(filter = '') {
 
   const sWrap = $('settlement-index');
   sWrap.innerHTML = '';
-  if (settlements.length === 0) {
+  const visiblePlaces = settlements.filter((s) => {
+    if (engine.state.fogOfWar && s.discovery === 'unknown') return false;
+    if (q && !s.name.toLowerCase().includes(q) && !s.kind.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (visiblePlaces.length === 0) {
     sWrap.innerHTML = '<p class="small-copy">No settlements declared in this specification.</p>';
   } else {
-    for (const s of settlements) {
-      if (engine.state.fogOfWar && s.discovery === 'unknown') continue;
-      if (q && !s.name.toLowerCase().includes(q) && !s.kind.toLowerCase().includes(q)) continue;
-      const r = realmById.get(s.realmId);
-      const popStr = formatPop(s.population);
-      const meta = popStr ? `${s.kind} · ${popStr}` : s.kind;
-      const btn = document.createElement('button');
-      btn.className = 'index-row';
-      btn.innerHTML = `
-        <span class="index-left">
-          <span class="swatch-dot" style="background:${r?.color || '#d7a64a'}"></span>
-          <strong>${s.isPlayerHere ? '★ ' : ''}${s.name}</strong>
-        </span>
-        <span class="index-meta">${meta}</span>
-      `;
-      btn.addEventListener('click', () => engine.flyToSettlement(s.id));
-      sWrap.appendChild(btn);
-    }
+    const tier1 = visiblePlaces.filter((s) => s.tier !== 2);
+    const tier2 = visiblePlaces.filter((s) => s.tier === 2);
+
+    const appendGroup = (heading, items) => {
+      if (!items.length) return;
+      if (tier2.length > 0) {
+        const sub = document.createElement('div');
+        sub.className = 'index-subhead';
+        sub.textContent = `${heading} (${items.length})`;
+        sWrap.appendChild(sub);
+      }
+      for (const s of items) {
+        const r = realmById.get(s.realmId);
+        const popStr = formatPop(s.population);
+        const meta = popStr ? `${s.kind} · ${popStr}` : s.kind;
+        const btn = document.createElement('button');
+        btn.className = 'index-row';
+        btn.innerHTML = `
+          <span class="index-left">
+            <span class="swatch-dot" style="background:${r?.color || '#d7a64a'}"></span>
+            <strong>${s.isPlayerHere ? '★ ' : ''}${s.name}</strong>
+          </span>
+          <span class="index-meta">${meta}</span>
+        `;
+        btn.addEventListener('click', () => engine.flyToSettlement(s.id));
+        sWrap.appendChild(btn);
+      }
+    };
+
+    appendGroup('Major Cities & Hubs', tier1);
+    appendGroup('Local Towns, Villages & Outposts (Zoom Detail)', tier2);
   }
 }
 
@@ -8561,20 +9706,27 @@ function renderDossier(payload) {
     }
   }
 
-  if (settlement?.children?.length) {
+  const districts = settlement?.children?.length ? settlement.children : settlement?.quarters;
+  if (districts?.length) {
     const ih = document.createElement('div');
     ih.className = 'section-heading';
-    ih.textContent = 'Local Districts (AllSim)';
+    ih.textContent = settlement.children?.length ? 'Local Districts (AllSim)' : 'City Quarters (Close-Up Detail)';
     extra.appendChild(ih);
     const ul = document.createElement('div');
     ul.className = 'index-list';
-    for (const child of settlement.children) {
+    for (const child of districts) {
       const div = document.createElement('div');
       div.className = 'index-row';
-      div.innerHTML = `<strong>${child.name}</strong><span class="index-meta">${child.type || 'district'}</span>`;
+      div.innerHTML = `<strong>${child.name}</strong><span class="index-meta">${child.type || 'quarter'}</span>`;
       ul.appendChild(div);
     }
     extra.appendChild(ul);
+    const zoomBtn = document.createElement('button');
+    zoomBtn.className = 'btn-secondary full-w';
+    zoomBtn.style.marginTop = '8px';
+    zoomBtn.textContent = 'Zoom In to Street & Quarter Level';
+    zoomBtn.addEventListener('click', () => engine.flyToSettlement(settlement.id, 0.20));
+    extra.appendChild(zoomBtn);
   }
 }
 
@@ -8618,9 +9770,40 @@ engine.on('hover', (info) => {
   }
 });
 
-engine.on('frame', ({ yaw }) => {
+let lastLodKey = '';
+engine.on('frame', ({ yaw, zoom = 0, distance = 1.94 }) => {
   const deg = (yaw * 180) / Math.PI;
   $('compass-svg').style.transform = `rotate(${deg.toFixed(1)}deg)`;
+
+  let tier = 'ORBITAL';
+  let desc = 'Continents · Major Cities';
+  if (zoom >= 0.58) {
+    tier = 'DISTRICT';
+    desc = 'City Walls · Streets · Quarters';
+  } else if (zoom >= 0.38) {
+    tier = 'LOCAL';
+    desc = 'Villages · Bridges · Fields · Peaks';
+  } else if (zoom >= 0.24) {
+    tier = 'REGIONAL';
+    desc = 'Market Towns · Lanes · Caravans';
+  }
+
+  // Approximate real-world scale bar corresponding to ~48px on screen
+  const rawKm = Math.max(1, distance * 135);
+  const niceSteps = [2, 5, 10, 15, 25, 40, 60, 100, 150, 200, 300, 400];
+  let niceKm = niceSteps[niceSteps.length - 1];
+  for (const s of niceSteps) {
+    if (s >= rawKm * 0.72) { niceKm = s; break; }
+  }
+  const barW = Math.round(Math.max(28, Math.min(64, (niceKm / rawKm) * 44)));
+  const key = `${tier}|${niceKm}|${barW}`;
+  if (key !== lastLodKey) {
+    lastLodKey = key;
+    $('zoom-tier-badge').textContent = tier;
+    $('zoom-tier-desc').textContent = desc;
+    $('scale-bar-val').textContent = `${niceKm} km`;
+    $('scale-bar-line').style.width = `${barW}px`;
+  }
 });
 
 // ---------------- STUDIO UI INTERACTIONS ----------------
@@ -8676,6 +9859,8 @@ $('btn-clear-spec').addEventListener('click', () => {
   $('spec-climate').value = '';
   $('spec-style').value = '';
   $('spec-scope').value = '';
+  $('spec-urban').value = '';
+  $('spec-relief').value = '';
   $('chk-connect-roads').checked = false;
   explicitRealms = [];
   activePresetId = null;
@@ -8687,7 +9872,7 @@ $('btn-clear-spec').addEventListener('click', () => {
   showToast('Blank spec ready — mandatory fields will be verified before forging');
 });
 
-for (const id of ['prompt-input', 'spec-landform', 'spec-climate', 'spec-style', 'spec-scope']) {
+for (const id of ['prompt-input', 'spec-landform', 'spec-climate', 'spec-style', 'spec-scope', 'spec-urban', 'spec-relief']) {
   $(id).addEventListener('input', updateSpecStatusHints);
   $(id).addEventListener('change', updateSpecStatusHints);
 }

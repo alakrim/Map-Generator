@@ -325,8 +325,9 @@ export class WebGLMapRenderer {
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, tp.realmLutTex);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.noiseTex);
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.detailTex);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, tp.urbanTex);
 
-    // 2. PASS 2: 3D Displaced Relief Terrain + Micro-Detail Normals + Cast Shadows + fwidth() Borders
+    // 2. PASS 2: 3D Displaced Relief Terrain + Micro-Detail Normals + Cast Shadows + Urban Grids + fwidth() Borders
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
@@ -341,6 +342,7 @@ export class WebGLMapRenderer {
     gl.uniform1i(tu.uRealmLutTex, 4);
     gl.uniform1i(tu.uNoiseTex, 5);
     gl.uniform1i(tu.uDetailTex, 6);
+    gl.uniform1i(tu.uUrbanTex, 7);
 
     gl.uniform3fv(tu.uCameraPos, camera.eye);
     gl.uniform3fv(tu.uSunDir, light.sunDir);
@@ -352,6 +354,7 @@ export class WebGLMapRenderer {
     gl.uniform1f(tu.uSeaLevel, this.world.terrain.seaLevel);
     gl.uniform1f(tu.uReliefScale, reliefScale);
     gl.uniform1f(tu.uTexelSize, 1.0 / tp.width);
+    gl.uniform1f(tu.uZoom, camera.zoomNormalized);
 
     gl.uniform1i(tu.uStyleMode, style.shaderMode);
     gl.uniform1i(tu.uMapMode, mapModeIdx);

@@ -32,8 +32,37 @@ for (const landform of landforms) {
   const ratio = land / (128 * 128);
   assert.ok(ratio >= 0.18 && ratio <= 0.80, `Landform ${landform} balanced land ratio: ${ratio.toFixed(2)}`);
   assert.ok(rivers > 4, `Landform ${landform} should carve rivers, got ${rivers} river cells`);
-  assert.ok(maxElev > 0.72 && maxElev <= 0.99, `Landform ${landform} crisp alpine peaks without tabletop clamp: ${maxElev.toFixed(2)}`);
+  const minPeak = t.reliefProfile === 'lowland' ? 0.55 : 0.72;
+  const maxPeak = t.reliefProfile === 'lowland' ? 0.78 : 0.99;
+  assert.ok(maxElev >= minPeak && maxElev <= maxPeak, `Landform ${landform} (${t.reliefProfile}) peak elevation within profile range [${minPeak}, ${maxPeak}]: ${maxElev.toFixed(2)}`);
 }
+
+// Lowland relief profile & plains_heartland check (NOT wall-to-wall Alps!)
+const lowBp = parseTextToBlueprint('A busy empire with many cities across fertile plains.', {
+  seed: 2025,
+  landform: 'plains_heartland',
+  climateId: 'temperate',
+  style: 'skyrim',
+  scope: 'political',
+  reliefProfile: 'lowland',
+});
+assert.equal(lowBp.validation.valid, true);
+const lowTerrain = generateTerrain(lowBp, { size: 128 });
+let lowLand = 0;
+let habitableLow = 0;
+let lowMaxElev = 0;
+for (let i = 0; i < lowTerrain.elevation.length; i++) {
+  if (lowTerrain.landMask[i]) {
+    lowLand++;
+    const alt = (lowTerrain.elevation[i] - lowTerrain.seaLevel) / (1 - lowTerrain.seaLevel);
+    if (alt < 0.34) habitableLow++;
+    if (lowTerrain.elevation[i] > lowMaxElev) lowMaxElev = lowTerrain.elevation[i];
+  }
+}
+const habitableShare = habitableLow / Math.max(1, lowLand);
+assert.ok(habitableShare >= 0.60, `Lowland plains_heartland must be mostly fertile habitable lowlands, got ${(habitableShare * 100).toFixed(1)}%`);
+assert.ok(lowMaxElev < 0.80, `Lowland relief must cap distant hills below extreme Alps (${lowMaxElev.toFixed(2)})`);
+assert.ok(Array.isArray(lowTerrain.peaks) && lowTerrain.peaks.length >= 2, 'Terrain must extract summit peaks for zoom-revealed spot elevations');
 
 // Determinism check
 const bp = parseTextToBlueprint('Pure physical terrain only.', {

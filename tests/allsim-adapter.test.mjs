@@ -15,12 +15,16 @@ const ferrymen = world.geopolitics.realms.find((r) => r.id === 'fac_ferrymen');
 assert.ok(crown && ferrymen);
 assert.equal(crown.relations.fac_ferrymen, 'war');
 
-// Player location & child district preserved
+// Player location & child district preserved (and zero non-AllSim settlements added!)
+const expectedTopCount = Object.values(run.geography.locations).filter((l) => !l.parentId).length;
 const alfama = world.geopolitics.settlements.find((s) => s.id === 'loc_alfama');
 assert.ok(alfama, 'Alfama settlement must exist');
+assert.equal(world.blueprint.urbanDensity, 'explicit', 'AllSim adapter must stay strictly explicit');
+assert.equal(world.geopolitics.settlements.length, expectedTopCount, 'AllSim adapter must not invent extra non-AllSim settlements');
 assert.equal(alfama.isPlayerHere, true, 'Alfama must be flagged as player location');
 assert.equal(alfama.discovery, 'visited');
 assert.ok(alfama.children.some((c) => c.id === 'loc_baixa'), 'Child district Baixa Exchange preserved inside Alfama');
+assert.ok(alfama.quarters?.some((q) => q.id === 'loc_baixa'), 'AllSim child district exposed as close-zoom quarter');
 
 // Fog of War discovery states respected from places_known.json
 const belem = world.geopolitics.settlements.find((s) => s.id === 'loc_belem');

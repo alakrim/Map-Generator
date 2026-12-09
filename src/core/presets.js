@@ -4,6 +4,23 @@
 
 export const WORLD_PRESETS = [
   {
+    id: 'aurelian_heartland',
+    name: 'Busy Imperial Heartland (Many Cities)',
+    badge: 'Dense Cities × Zoom LOD',
+    landform: 'plains_heartland',
+    climateId: 'temperate',
+    style: 'skyrim',
+    scope: 'political',
+    urbanDensity: 'busy',
+    reliefProfile: 'lowland',
+    mode: 'hybrid',
+    seed: 20481,
+    connectSettlements: true,
+    prompt: `Title: Aurelian Imperial Heartland
+A busy temperate empire of fertile river plains, rolling farmlands, and coastal bays with many cities, walled ports, farming villages, stone bridges, and bustling trade highways.
+The Sunward Bay opens along the southern coast beneath distant northern hills.`,
+  },
+  {
     id: 'xianxia_nine_heavens',
     name: 'Nine-Heavens Cultivation Scroll (青绿山水)',
     badge: 'Chinese Cultivation',
@@ -11,6 +28,8 @@ export const WORLD_PRESETS = [
     climateId: 'misty_highland',
     style: 'xianxia',
     scope: 'political',
+    urbanDensity: 'moderate',
+    reliefProfile: 'mountainous',
     mode: 'hybrid',
     seed: 77889,
     connectSettlements: true,

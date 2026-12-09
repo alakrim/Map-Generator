@@ -3,7 +3,7 @@
 
 export { MapEngine, createMapEngine, generateWorldFromText, buildWorldFromBlueprint } from './engine/map-engine.js';
 export { parseTextToBlueprint, HERALDIC_PALETTE } from './core/parser.js';
-export { LANDFORMS, CLIMATES, SCOPES, VALID_STYLE_IDS, validateMapSpec, MissingMapSpecError, climatePresetById } from './core/spec.js';
+export { LANDFORMS, CLIMATES, SCOPES, URBAN_DENSITIES, RELIEF_PROFILES, VALID_STYLE_IDS, validateMapSpec, MissingMapSpecError, climatePresetById } from './core/spec.js';
 export { generateTerrain, BIOMES, BIOME_NAMES } from './core/terrain.js';
 export { generateGeopolitics, recomputeBorderFields } from './core/geopolitics.js';
 export { fromAllSimState, computeFogField } from './core/allsim-adapter.js';

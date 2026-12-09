@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>ATLAS — Living 3D Text-to-Map Cartography Engine</title>
   <meta name="description" content="Turn explicit instructions into ultra-crisp 3D maps combining Skyrim topographic relief and drifting clouds with Age of Civilizations borders, Chinese Cultivation Scrolls (Qinglü Shanshui), and AllSim integration." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230d1522' stroke='%23d7a64a' stroke-width='2'/%3E%3Cpolygon points='16,4 19,16 16,13 13,16' fill='%23d7a64a'/%3E%3Cpolygon points='16,28 19,16 16,19 13,16' fill='%2392a4bc'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles/fonts.css" />
   <link rel="stylesheet" href="./styles/studio.css" />
 </head>
@@ -83,6 +84,14 @@
         <div class="spec-field" data-field="scope">
           <label for="spec-scope">Scope <span class="req-star">*</span> <span id="hint-scope" class="spec-hint"></span></label>
           <select id="spec-scope"></select>
+        </div>
+        <div class="spec-field" data-field="urbanDensity">
+          <label for="spec-urban">Urbanization <span id="hint-urban" class="spec-hint auto"></span></label>
+          <select id="spec-urban"></select>
+        </div>
+        <div class="spec-field" data-field="reliefProfile">
+          <label for="spec-relief">Terrain Relief <span id="hint-relief" class="spec-hint auto"></span></label>
+          <select id="spec-relief"></select>
         </div>
       </div>
 
@@ -239,10 +248,10 @@
         <span id="bar-clouds-val" class="mono-val">50%</span>
       </div>
     </div>
-    <div class="atmo-hint">Drag to pan · Scroll to zoom through clouds · Right-drag or Shift-drag to tilt &amp; orbit</div>
+    <div class="atmo-hint">Drag to pan · Scroll deep to unlock towns, bridges, farmlands, city walls &amp; quarters · Right-drag to tilt</div>
   </section>
 
-  <!-- Bottom-Right Cartographic Instruments (Compass Rose, Zoom/Tilt, Live Telemetry) -->
+  <!-- Bottom-Right Cartographic Instruments (Compass Rose, Zoom/Tilt, Zoom LOD Tier & Telemetry) -->
   <aside class="instruments-cluster" aria-label="Map Navigation Instruments">
     <button id="compass-rose" class="compass-btn" title="Click to orient True North" aria-label="Compass Rose — Reset North">
       <svg id="compass-svg" viewBox="0 0 64 64" width="54" height="54">
@@ -263,6 +272,15 @@
       <button id="btn-tilt-low" class="icon-btn" title="Lower Horizon (3D Mountain View)" aria-label="Tilt Lower">◿</button>
       <button id="btn-tilt-top" class="icon-btn" title="Top-Down Strategy View" aria-label="Tilt Top-Down">⊞</button>
       <button id="btn-reset-view" class="icon-btn" title="Reset Camera (R)" aria-label="Reset Camera">⌖</button>
+    </div>
+
+    <div class="zoom-lod-bar" id="zoom-lod-bar" title="Zoom closer to unlock towns, bridges, farmlands, walled city plans & districts">
+      <span id="zoom-tier-badge" class="zoom-tier-pill">ORBITAL</span>
+      <span id="zoom-tier-desc" class="zoom-tier-desc">Continents · Major Cities</span>
+      <span class="scale-wrap">
+        <span id="scale-bar-line" class="scale-bar-line"></span>
+        <span id="scale-bar-val" class="mono-val">250 km</span>
+      </span>
     </div>
 
     <div class="telemetry-bar" id="telemetry-bar">
