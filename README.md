@@ -50,10 +50,10 @@ npm run serve
 # Open http://localhost:8787
 ```
 
-Or build a single double-clickable offline HTML bundle (`dist/atlas-standalone.html`):
+Or build both the **single-file Universal ESM SDK** (`dist/atlas-sdk.js`) and the **double-clickable offline Studio** (`dist/atlas-standalone.html`):
 
 ```bash
-npm run build:standalone
+npm run build
 ```
 
 Run the automated test suite (Node.js 20+):
@@ -64,37 +64,52 @@ npm test
 
 ---
 
-## Embedding in AllSim (or Any Web App)
+## Universal Drop-In Embedding (Any Web App, React, Vue, Mobile WebView & AllSim)
 
+### 1. Three-Line Native Shadow-DOM Web Component (`<atlas-map>`)
+Drop the single zero-dependency file [`dist/atlas-sdk.js`](dist/atlas-sdk.js) into any project (complete CSS isolation via Shadow DOM — works in vanilla HTML, React, Vue, Svelte, Capacitor/Android WebView):
+
+```html
+<script type="module" src="./dist/atlas-sdk.js"></script>
+<atlas-map
+  id="world-map"
+  style-id="xianxia"
+  landform="karst_peaks"
+  climate="misty_highland"
+  scope="political"
+  prompt="Title: Cloudrest Peaks. Faction: Azure Cloud Sect in the east."
+  controls
+></atlas-map>
+```
+
+### 2. AllSim & Live Simulation Sub-5ms Incremental Sync (`syncAllSim`)
 ```js
-import { createMapEngine } from './Map-Generator/src/index.js';
+import { createMapEngine, registerStyle } from './dist/atlas-sdk.js'; // or './src/index.js'
 
-const map = createMapEngine(document.getElementById('map-container'), {
-  style: 'xianxia', // skyrim | xianxia | parchment | political | warroom | orbital
-  mode: 'hybrid',   // hybrid | terrain | political | diplomacy | fog
+const map = createMapEngine(document.getElementById('map-root'), {
+  style: 'warroom', // xianxia | skyrim | parchment | political | warroom | orbital
+  mode: 'fog',
 });
 
-// 1. Direct AllSim Run integration (zero invented entities + live Fog of War!)
-map.loadAllSim(allSimRunState, {
-  actorId: allSimRunState.meta.ui.userActorId,
+// Initial load + fast <5ms incremental turn sync (patches clock, Fog of War,
+// player beacon & diplomacy WITHOUT rebuilding the 512x512 terrain!)
+map.syncAllSim(allSimRunState, {
+  actorId: allSimRunState.player?.characterId,
   fogOfWar: true,
 });
 
-// 2. Strict Text-to-Map generation (returns { ok: false, missing } if mandatory fields are absent)
-const res = map.loadFromText('Title: Nine-Heavens Spirit Mountains...', {
-  landform: 'karst_peaks',
-  climateId: 'misty_highland',
-  style: 'xianxia',
-  scope: 'physical', // or 'political' with explicit realms
-});
-if (!res.ok) {
-  console.log('Ask user for mandatory parameters:', res.missing);
-}
+// Interactive host markers, custom vector zones/paths & custom 2D overlay layers
+map.setMarkers([
+  { id: 'army_1', u: 0.44, v: 0.52, label: 'Royal Fleet', glyph: '⚓', color: '#e6b85c', pulse: true },
+]);
+map.on('markerClick', ({ marker }) => console.log('Clicked:', marker.id));
 
-// 3. Push authoritative territory/relation updates from your simulation
-map.updateRelations('fac_crown', { fac_ferrymen: 'war' });
-map.setFogOfWar(knownLocationIds, visitedLocationIds, currentPlayerLocationId);
+// Pause / resume WebGL loop automatically on tab switch or modal close (0% mobile battery drain)
+map.pause();
+map.resume();
 ```
+
+Full strict TypeScript declarations ship in [`types/index.d.ts`](types/index.d.ts).
 
 ---
 

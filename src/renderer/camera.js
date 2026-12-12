@@ -126,6 +126,11 @@ export class MapCamera {
     this.goalYaw = 0;
     this.autoTilt = true;
 
+    // Tactile AAA drag-release momentum & parabolic long-distance flight arc
+    this.velX = 0;
+    this.velZ = 0;
+    this._flyArc = null;
+
     this.width = 1280;
     this.height = 720;
     this.eye = new Float32Array(3);
@@ -150,7 +155,78 @@ export class MapCamera {
     return clamp(1 - (Math.log(this.distance) - logMin) / (logMax - logMin), 0, 1);
   }
 
+  get isMoving() {
+    return Boolean(this._flyArc)
+      || Math.hypot(this.velX, this.velZ) > 0.004
+      || Math.abs(this.targetX - this.goalX) > 0.0008
+      || Math.abs(this.targetZ - this.goalZ) > 0.0008
+      || Math.abs(this.distance - this.goalDistance) > 0.0015
+      || Math.abs(this.pitch - this.goalPitch) > 0.0015
+      || Math.abs(this.yaw - this.goalYaw) > 0.0015;
+  }
+
+  getState() {
+    return {
+      u: clamp((this.goalX + 1) * 0.5, 0, 1),
+      v: clamp((this.goalZ + 1) * 0.5, 0, 1),
+      targetX: this.goalX,
+      targetY: this.goalTargetY,
+      targetZ: this.goalZ,
+      distance: this.goalDistance,
+      pitch: this.goalPitch,
+      yaw: this.goalYaw,
+      zoom: this.zoomNormalized,
+    };
+  }
+
+  setState(cam = {}, { immediate = false } = {}) {
+    this._flyArc = null;
+    this.velX = 0;
+    this.velZ = 0;
+    if (cam.u !== undefined) this.goalX = clamp(cam.u * 2 - 1, -0.96, 0.96);
+    if (cam.v !== undefined) this.goalZ = clamp(cam.v * 2 - 1, -0.96, 0.96);
+    if (cam.targetX !== undefined) this.goalX = clamp(cam.targetX, -0.96, 0.96);
+    if (cam.targetY !== undefined) this.goalTargetY = clamp(cam.targetY, 0.02, 0.45);
+    if (cam.targetZ !== undefined) this.goalZ = clamp(cam.targetZ, -0.96, 0.96);
+    if (cam.distance !== undefined) this.goalDistance = clamp(cam.distance, this.minDistance, this.maxDistance);
+    if (cam.pitch !== undefined) {
+      this.goalPitch = clamp(cam.pitch, this.minPitch, this.maxPitch);
+      this.autoTilt = false;
+    }
+    if (cam.yaw !== undefined) this.goalYaw = cam.yaw;
+    if (immediate) {
+      this.targetX = this.goalX;
+      this.targetY = this.goalTargetY;
+      this.targetZ = this.goalZ;
+      this.distance = this.goalDistance;
+      this.pitch = this.goalPitch;
+      this.yaw = this.goalYaw;
+      this.updateMatrices();
+    }
+  }
+
+  stopMomentum() {
+    this.velX = 0;
+    this.velZ = 0;
+    this._flyArc = null;
+  }
+
+  addPanMomentum(screenVxPxPerSec, screenVyPxPerSec) {
+    const worldPerPx = (2 * this.distance * Math.tan(this.fov * 0.5)) / Math.max(1, this.height);
+    const cosY = Math.cos(this.yaw);
+    const sinY = Math.sin(this.yaw);
+    const pitchBoost = 1 / Math.max(0.40, Math.sin(this.pitch));
+    const vx = (-screenVxPxPerSec * cosY - screenVyPxPerSec * pitchBoost * sinY) * worldPerPx;
+    const vz = (screenVxPxPerSec * sinY - screenVyPxPerSec * pitchBoost * cosY) * worldPerPx;
+    const maxV = this.distance * 2.2;
+    const mag = Math.hypot(vx, vz);
+    const scale = mag > maxV ? maxV / mag : 1;
+    this.velX = vx * scale;
+    this.velZ = vz * scale;
+  }
+
   setViewportDefaults() {
+    this.stopMomentum();
     this.goalX = 0;
     this.goalTargetY = 0.03;
     this.goalZ = 0.02;
@@ -161,18 +237,50 @@ export class MapCamera {
   }
 
   flyToUV(u, v, { distance = 0.62, pitch = 0.68, yaw = null, targetY = null } = {}) {
-    this.goalX = clamp(u * 2 - 1, -0.92, 0.92);
-    this.goalZ = clamp(v * 2 - 1, -0.92, 0.92);
-    if (targetY !== null) this.goalTargetY = clamp(targetY, 0.02, 0.45);
-    this.goalDistance = clamp(distance, this.minDistance, this.maxDistance);
+    this.velX = 0;
+    this.velZ = 0;
+    const endX = clamp(u * 2 - 1, -0.92, 0.92);
+    const endZ = clamp(v * 2 - 1, -0.92, 0.92);
+    const endDist = clamp(distance, this.minDistance, this.maxDistance);
+    const endPitch = pitch !== null ? clamp(pitch, this.minPitch, this.maxPitch) : this.goalPitch;
+    const endY = targetY !== null ? clamp(targetY, 0.02, 0.45) : this.goalTargetY;
+    const span = Math.hypot(endX - this.targetX, endZ - this.targetZ);
+
+    // Smooth parabolic camera swoop across longer city-to-city flights (orbital dives glide directly down!)
+    if (span > 0.22 && endDist < 0.72 && this.distance < 0.95) {
+      const peakDist = clamp(Math.max(this.distance, endDist) + span * 0.42, endDist, this.maxDistance * 0.88);
+      this._flyArc = {
+        elapsed: 0,
+        duration: clamp(0.65 + span * 0.35, 0.65, 1.15),
+        startX: this.targetX,
+        startY: this.targetY,
+        startZ: this.targetZ,
+        startDist: this.distance,
+        startPitch: this.pitch,
+        peakDist,
+        endX,
+        endY,
+        endZ,
+        endDist,
+        endPitch,
+      };
+    } else {
+      this._flyArc = null;
+    }
+
+    this.goalX = endX;
+    this.goalZ = endZ;
+    this.goalTargetY = endY;
+    this.goalDistance = endDist;
     if (pitch !== null) {
-      this.goalPitch = clamp(pitch, this.minPitch, this.maxPitch);
+      this.goalPitch = endPitch;
       this.autoTilt = false;
     }
     if (yaw !== null) this.goalYaw = yaw;
   }
 
   panByScreenDelta(dxPx, dyPx) {
+    this._flyArc = null;
     // Scale pan speed proportional to camera distance so ground tracks cursor 1:1
     const worldPerPx = (2 * this.distance * Math.tan(this.fov * 0.5)) / Math.max(1, this.height);
     const cosY = Math.cos(this.yaw);
@@ -191,24 +299,28 @@ export class MapCamera {
   }
 
   orbitByScreenDelta(dxPx, dyPx) {
+    this._flyArc = null;
     this.goalYaw -= dxPx * 0.0055;
     this.goalPitch = clamp(this.goalPitch + dyPx * 0.0052, this.minPitch, this.maxPitch);
     this.autoTilt = false;
   }
 
   zoomByFactor(factor, anchorScreenX = null, anchorScreenY = null) {
+    this._flyArc = null;
+    this.velX *= 0.4;
+    this.velZ *= 0.4;
     const prevDist = this.goalDistance;
     const nextDist = clamp(prevDist * factor, this.minDistance, this.maxDistance);
     if (Math.abs(nextDist - prevDist) < 1e-5) return;
 
-    // Zoom smoothly toward cursor point on ground plane
+    // Exact 1:1 Zoom-to-Cursor anchor so the hovered city stays locked directly under the pointer!
     if (anchorScreenX !== null && anchorScreenY !== null) {
       const hitBefore = this.rayPlaneIntersect(anchorScreenX, anchorScreenY, this.targetY);
       this.goalDistance = nextDist;
       if (hitBefore) {
         const pull = 1 - nextDist / prevDist;
-        this.goalX = clamp(this.goalX + (hitBefore.x - this.goalX) * pull * 0.55, -0.96, 0.96);
-        this.goalZ = clamp(this.goalZ + (hitBefore.z - this.goalZ) * pull * 0.55, -0.96, 0.96);
+        this.goalX = clamp(this.goalX + (hitBefore.x - this.goalX) * pull * 0.92, -0.96, 0.96);
+        this.goalZ = clamp(this.goalZ + (hitBefore.z - this.goalZ) * pull * 0.92, -0.96, 0.96);
       }
     } else {
       this.goalDistance = nextDist;
@@ -229,7 +341,41 @@ export class MapCamera {
   }
 
   step(dtSec) {
-    const k = 1 - Math.exp(-Math.min(0.05, dtSec) * 11.5);
+    const dt = Math.min(0.28, Math.max(0.001, dtSec));
+
+    if (this._flyArc) {
+      const arc = this._flyArc;
+      arc.elapsed += dt;
+      const u = clamp(arc.elapsed / arc.duration, 0, 1);
+      // Cubic ease-in-out
+      const e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) * 0.5;
+      this.targetX = lerp(arc.startX, arc.endX, e);
+      this.targetY = lerp(arc.startY, arc.endY, e);
+      this.targetZ = lerp(arc.startZ, arc.endZ, e);
+      const baseDist = lerp(arc.startDist, arc.endDist, e);
+      const lift = 4 * u * (1 - u) * Math.max(0, arc.peakDist - baseDist);
+      this.distance = baseDist + lift;
+      this.pitch = lerp(arc.startPitch, arc.endPitch, e);
+      const kYaw = 1 - Math.exp(-dt * 10);
+      this.yaw = lerp(this.yaw, this.goalYaw, kYaw);
+      if (u >= 1) this._flyArc = null;
+      this.updateMatrices();
+      return;
+    }
+
+    // Smooth exponential flick-pan inertia decay
+    if (Math.hypot(this.velX, this.velZ) > 0.002) {
+      this.goalX = clamp(this.goalX + this.velX * dt, -0.96, 0.96);
+      this.goalZ = clamp(this.goalZ + this.velZ * dt, -0.96, 0.96);
+      const drag = Math.exp(-dt * 6.5);
+      this.velX *= drag;
+      this.velZ *= drag;
+    } else {
+      this.velX = 0;
+      this.velZ = 0;
+    }
+
+    const k = 1 - Math.exp(-dt * 11.5);
     this.targetX = lerp(this.targetX, this.goalX, k);
     this.targetY = lerp(this.targetY, this.goalTargetY, k);
     this.targetZ = lerp(this.targetZ, this.goalZ, k);
@@ -250,7 +396,7 @@ export class MapCamera {
     this.eye[2] = this.targetZ + this.distance * cosP * cosY;
 
     const near = Math.max(0.012, Math.min(0.04, this.distance * 0.05));
-    this.proj = mat4Perspective(this.fov, this.width / this.height, near, 14.0);
+    this.proj = mat4Perspective(this.fov, this.width / this.height, near, 18.0);
     this.view = mat4LookAt(this.eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
     this.viewProj = mat4Multiply(this.proj, this.view);
     const inv = mat4Invert(this.viewProj);

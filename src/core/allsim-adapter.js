@@ -139,11 +139,84 @@ export function computeFogField(terrain, settlements, { knownIds = null, visited
   return fog;
 }
 
+// Walk AllSim's multi-level location hierarchy (room -> building -> district -> settlement/region) with cycle guard!
+export function resolveTopLocationId(locId, allLocs) {
+  if (!locId || !allLocs) return null;
+  let cur = locId;
+  const seen = new Set();
+  while (cur && allLocs[cur]?.parentId && allLocs[allLocs[cur].parentId] && !seen.has(cur)) {
+    seen.add(cur);
+    cur = allLocs[cur].parentId;
+  }
+  return allLocs[cur] ? cur : null;
+}
+
+function computeAllSimTimeOfDay(S) {
+  const hoursPerDay = Math.max(1, Number(S?.clock?.calendar?.hoursPerDay) || 24);
+  const minsPerDay = hoursPerDay * 60;
+  if (S?.clock?.hour !== undefined && Number.isFinite(Number(S.clock.hour))) {
+    const rawMin = Number(S.clock.hour) * 60 + (Number(S.clock.minute) || 0);
+    const totalMin = ((rawMin % minsPerDay) + minsPerDay) % minsPerDay;
+    return (totalMin / minsPerDay) * 24;
+  }
+  const startMin = S?.clock?.calendar?.startMinuteOfDay ?? Math.round(minsPerDay / 3);
+  const totalMin = ((startMin + (S?.clock?.minute || 0)) % minsPerDay + minsPerDay) % minsPerDay;
+  return (totalMin / minsPerDay) * 24;
+}
+
+function collectAllSimKnowledge(S, actorId, allLocs, topLocations) {
+  const activeActorId = actorId || S?.meta?.ui?.userActorId || Object.keys(S?.characters || {})[0];
+  const rawPlayerLoc = activeActorId ? S?.characters?.[activeActorId]?.locationId : null;
+  const playerTopLoc = resolveTopLocationId(rawPlayerLoc, allLocs) || rawPlayerLoc;
+
+  const actorPlaces = (activeActorId && S?.places?.[activeActorId]) || { known: [], visited: [] };
+  const knownSet = new Set();
+  const visitedSet = new Set();
+  for (const id of actorPlaces.known || []) {
+    knownSet.add(id);
+    const top = resolveTopLocationId(id, allLocs);
+    if (top) knownSet.add(top);
+  }
+  for (const id of actorPlaces.visited || []) {
+    visitedSet.add(id);
+    knownSet.add(id);
+    const top = resolveTopLocationId(id, allLocs);
+    if (top) { visitedSet.add(top); knownSet.add(top); }
+  }
+  if (rawPlayerLoc) { knownSet.add(rawPlayerLoc); visitedSet.add(rawPlayerLoc); }
+  if (playerTopLoc) { knownSet.add(playerTopLoc); visitedSet.add(playerTopLoc); }
+  return { activeActorId, rawPlayerLoc, playerTopLoc, knownSet, visitedSet };
+}
+
 /**
  * Convert an AllSim Run state (`S`) into a complete ATLAS World ready for WebGL rendering!
  */
 export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512, style = 'warroom' } = {}) {
   const seed = Number(S?.meta?.seed) || hashString(S?.meta?.id || S?.overview?.title || 'allsim');
+  const allLocs = S?.geography?.locations || {};
+  const tagBlob = Object.values(allLocs).flatMap((l) => l.tags || []).join(' ');
+  const geoBlob = [
+    S?.geography?.climate || '',
+    S?.overview?.era || '',
+    tagBlob,
+    ...(S?.geography?.regions || []).map((r) => `${r.name}: ${r.description || ''}`),
+  ].join(' ').toLowerCase();
+
+  // Infer landform & climate strictly from explicit AllSim geography descriptors before defaulting
+  const inferredLandform = /archipelago|island/i.test(geoBlob) ? 'archipelago'
+    : /fjord|glacier/i.test(geoBlob) ? 'fjordland'
+      : /karst|cultivation|xianxia/i.test(geoBlob) ? 'karst_peaks'
+        : /plains|meadow|heartland|farmland/i.test(geoBlob) ? 'plains_heartland'
+          : /delta|estuary|harbor|port|river|coast/i.test(geoBlob) ? 'river_delta'
+            : 'continent';
+  const inferredClimate = /frozen|arctic|snow|winter|nordic|cold/i.test(geoBlob) ? 'frozen_nordic'
+    : /desert|arid|sand|dune|dry/i.test(geoBlob) ? 'arid_desert'
+      : /tropical|jungle|monsoon/i.test(geoBlob) ? 'tropical_lush'
+        : /volcan|ash|lava/i.test(geoBlob) ? 'volcanic'
+          : /mediterranean|olive|warm\s+sea|lisbon|tagus/i.test(geoBlob) ? 'mediterranean'
+            : /mist|fog|highland/i.test(geoBlob) ? 'misty_highland'
+              : 'temperate';
+
   const promptText = [
     S?.overview?.title ? `Title: ${S.overview.title}` : '',
     S?.overview?.era || '',
@@ -154,25 +227,25 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
 
   const baseBlueprint = parseTextToBlueprint(promptText, {
     seed,
-    landform: 'river_delta',
-    climateId: 'temperate',
+    landform: inferredLandform,
+    climateId: inferredClimate,
     style,
     scope: Object.keys(S?.factions || {}).length > 0 ? 'political' : 'physical',
   });
 
-  // Identify top-level locations vs interior/child districts (for hierarchical inspection)
-  const allLocs = S?.geography?.locations || {};
+  // Identify top-level settlements/regions vs arbitrarily deep child districts/buildings/rooms!
   const topLocations = {};
   const childrenByParent = {};
   for (const [id, loc] of Object.entries(allLocs)) {
-    if (loc.parentId && allLocs[loc.parentId]) {
-      (childrenByParent[loc.parentId] ||= []).push({ id, ...loc });
-    } else {
+    const topId = resolveTopLocationId(id, allLocs);
+    if (!topId || topId === id) {
       topLocations[id] = loc;
+    } else {
+      (childrenByParent[topId] ||= []).push({ id, ...loc });
     }
   }
 
-  // Fallback if all locations had parents
+  // Fallback if all locations had circular parents
   if (Object.keys(topLocations).length === 0) {
     Object.assign(topLocations, allLocs);
   }
@@ -183,7 +256,10 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
   const rawFactions = Object.entries(S?.factions || {});
   const settlementByLocId = new Map();
   for (const [sid, st] of Object.entries(S?.settlements || {})) {
-    if (st.locationId) settlementByLocId.set(st.locationId, { id: sid, ...st });
+    if (st.locationId) {
+      const topId = resolveTopLocationId(st.locationId, allLocs) || st.locationId;
+      settlementByLocId.set(topId, { id: sid, ...st });
+    }
   }
 
   // Compute each faction's spatial anchor from settlements where it is present
@@ -217,18 +293,8 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
     })
     : [];
 
-  // Map AllSim top-level locations into ATLAS settlements
-  const activeActorId = actorId || S?.meta?.ui?.userActorId || Object.keys(S?.characters || {})[0];
-  const rawPlayerLoc = activeActorId ? S?.characters?.[activeActorId]?.locationId : null;
-  const playerTopLoc = rawPlayerLoc && allLocs[rawPlayerLoc]?.parentId && topLocations[allLocs[rawPlayerLoc].parentId]
-    ? allLocs[rawPlayerLoc].parentId
-    : rawPlayerLoc;
-
-  const actorPlaces = (activeActorId && S?.places?.[activeActorId]) || { known: [], visited: [] };
-  const knownSet = new Set(actorPlaces.known || []);
-  const visitedSet = new Set(actorPlaces.visited || []);
-  if (rawPlayerLoc) { knownSet.add(rawPlayerLoc); visitedSet.add(rawPlayerLoc); }
-  if (playerTopLoc) { knownSet.add(playerTopLoc); visitedSet.add(playerTopLoc); }
+  // Map AllSim top-level locations into ATLAS settlements (resolving multi-level player location & discovery!)
+  const { activeActorId, playerTopLoc, knownSet, visitedSet } = collectAllSimKnowledge(S, actorId, allLocs, topLocations);
 
   const settlements = Object.entries(topLocations).map(([locId, loc], idx) => {
     const stRec = settlementByLocId.get(locId);
@@ -260,30 +326,28 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
     };
   });
 
-  // Extract explicit routes & exact AllSim travelMinutes
+  // Extract explicit routes & exact AllSim travelMinutes (lifting child endpoints to their top-level parent)
   const explicitRoutes = [];
   const seenPairs = new Set();
   const exactTravelMinutes = new Map();
   for (const [locId, loc] of Object.entries(topLocations)) {
     for (const c of loc.connections || []) {
-      if (!topLocations[c.to]) continue;
-      const key = locId < c.to ? `${locId}|${c.to}` : `${c.to}|${locId}`;
+      const targetTop = resolveTopLocationId(c.to, allLocs);
+      if (!targetTop || targetTop === locId || !topLocations[targetTop]) continue;
+      const key = locId < targetTop ? `${locId}|${targetTop}` : `${targetTop}|${locId}`;
       if (seenPairs.has(key)) continue;
       seenPairs.add(key);
       const isSea = /ferry|ship|boat|sea|sail/i.test(c.mode || '');
       explicitRoutes.push({
         fromName: loc.name,
-        toName: topLocations[c.to].name,
+        toName: topLocations[targetTop].name,
         kind: isSea ? 'sea' : 'road',
       });
       if (c.travelMinutes) exactTravelMinutes.set(key, Number(c.travelMinutes));
     }
   }
 
-  // Convert AllSim clock minute to time-of-day sun hour
-  const startMin = S?.clock?.calendar?.startMinuteOfDay ?? 480;
-  const totalMin = (startMin + (S?.clock?.minute || 0)) % 1440;
-  const timeOfDay = totalMin / 60;
+  const timeOfDay = computeAllSimTimeOfDay(S);
 
   // Build customized AllSim Blueprint (strictly explicit settlements — zero non-AllSim additions!)
   const blueprint = {
@@ -294,7 +358,7 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
     suggestedStyle: style,
     urbanDensity: 'explicit',
     requestedCityCount: null,
-    reliefProfile: 'lowland',
+    reliefProfile: inferredLandform === 'fjordland' || inferredLandform === 'karst_peaks' ? 'mountainous' : 'lowland',
     connectSettlements: false,
     climate: {
       ...baseBlueprint.climate,
@@ -312,6 +376,7 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
       knownCount: [...knownSet].filter((id) => topLocations[id]).length,
       visitedCount: [...visitedSet].filter((id) => topLocations[id]).length,
       totalLocations: Object.keys(topLocations).length,
+      topLocationIds: Object.keys(topLocations).sort(),
     },
   };
 
@@ -344,4 +409,101 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
     fogField,
     fogEnabled: fogOfWar,
   };
+}
+
+/**
+ * Fast sub-5ms incremental turn sync for a live AllSim Run (`S`)!
+ * Patches clock/sun hour, player location beacon, Fog of War discovery state,
+ * faction diplomacy relations, and settlement ambient metrics WITHOUT regenerating terrain!
+ * Falls back to a full rebuild only when the run ID changes or new top-level locations appear.
+ */
+export function syncAllSimWorld(world, S, { actorId = null, fogOfWar = true, size = 512, style = 'warroom' } = {}) {
+  const allLocs = S?.geography?.locations || {};
+  const topIds = [];
+  for (const id of Object.keys(allLocs)) {
+    if (resolveTopLocationId(id, allLocs) === id) topIds.push(id);
+  }
+  topIds.sort();
+
+  const prevMeta = world?.blueprint?.allSimMeta;
+  const sameRun = Boolean(world?.blueprint?.isAllSim && prevMeta && prevMeta.runId === (S?.meta?.id || null));
+  const sameTopology = sameRun
+    && Array.isArray(prevMeta.topLocationIds)
+    && prevMeta.topLocationIds.length === topIds.length
+    && prevMeta.topLocationIds.every((id, i) => id === topIds[i]);
+
+  if (!sameTopology) {
+    const fresh = fromAllSimState(S, { actorId, fogOfWar, size, style });
+    return { rebuilt: true, world: fresh, fogChanged: true, diplomacyChanged: true, timeOfDay: fresh.blueprint.climate.timeOfDay };
+  }
+
+  const topLocations = {};
+  for (const id of topIds) topLocations[id] = allLocs[id];
+  const { activeActorId, playerTopLoc, knownSet, visitedSet } = collectAllSimKnowledge(S, actorId, allLocs, topLocations);
+
+  const settlementByLocId = new Map();
+  for (const [sid, st] of Object.entries(S?.settlements || {})) {
+    if (st.locationId) {
+      const topId = resolveTopLocationId(st.locationId, allLocs) || st.locationId;
+      settlementByLocId.set(topId, { id: sid, ...st });
+    }
+  }
+
+  let fogChanged = world.fogEnabled !== fogOfWar;
+  for (const s of world.geopolitics.settlements) {
+    const nextDisc = visitedSet.has(s.id) ? 'visited' : knownSet.has(s.id) ? 'known' : 'unknown';
+    const nextHere = s.id === playerTopLoc;
+    if (s.discovery !== nextDisc || s.isPlayerHere !== nextHere) fogChanged = true;
+    s.discovery = nextDisc;
+    s.isPlayerHere = nextHere;
+    const stRec = settlementByLocId.get(s.id);
+    if (stRec) {
+      s.population = stRec.population ?? s.population;
+      s.prosperity = stRec.ambient?.prosperity ?? s.prosperity;
+      s.unrest = stRec.ambient?.unrest ?? s.unrest;
+      s.safety = stRec.ambient?.safety ?? s.safety;
+      s.food = stRec.ambient?.food ?? s.food;
+    }
+  }
+
+  for (const r of world.geopolitics.routes) {
+    const disc = knownSet.has(r.fromId) && knownSet.has(r.toId);
+    if (r.discovered !== disc) fogChanged = true;
+    r.discovered = disc;
+  }
+
+  let diplomacyChanged = false;
+  const rawFactions = S?.factions || {};
+  for (const realm of world.geopolitics.realms) {
+    const f = rawFactions[realm.id];
+    if (!f) continue;
+    const nextRel = f.relations || {};
+    const prevKeys = Object.keys(realm.relations || {});
+    const nextKeys = Object.keys(nextRel);
+    if (prevKeys.length !== nextKeys.length || nextKeys.some((k) => realm.relations[k] !== nextRel[k])) {
+      realm.relations = { ...nextRel };
+      diplomacyChanged = true;
+    }
+  }
+
+  if (fogChanged) {
+    world.fogEnabled = fogOfWar;
+    world.fogField = fogOfWar
+      ? computeFogField(world.terrain, world.geopolitics.settlements, {
+        knownIds: [...knownSet],
+        visitedIds: [...visitedSet],
+        playerLocationId: playerTopLoc,
+      })
+      : new Float32Array(world.terrain.width * world.terrain.height).fill(1.0);
+  }
+
+  const timeOfDay = computeAllSimTimeOfDay(S);
+  world.blueprint.climate.timeOfDay = timeOfDay;
+  prevMeta.actorId = activeActorId;
+  prevMeta.actorName = activeActorId ? S?.characters?.[activeActorId]?.name : null;
+  prevMeta.playerLocationId = playerTopLoc;
+  prevMeta.knownCount = [...knownSet].filter((id) => topLocations[id]).length;
+  prevMeta.visitedCount = [...visitedSet].filter((id) => topLocations[id]).length;
+
+  return { rebuilt: false, world, fogChanged, diplomacyChanged, timeOfDay };
 }

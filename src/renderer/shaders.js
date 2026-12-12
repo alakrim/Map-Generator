@@ -1,10 +1,11 @@
-// Ultra-Sharp Multi-Scale GLSL ES 3.00 Cartographic Shader Suite:
-// - Raymarched cast mountain relief shadows (crisp dark valley shadows from orbital & close-up!)
-// - Mipmapped uDetailTex rock crags, cliff strata, individual tree-crown forest canopies & eroded grit
-// - Screen-space derivative fwidth() razor-sharp Age-of-Civilizations borders (zero blurry glow!)
-// - Authentic Chinese Cultivation Scroll (Qinglü Shanshui 青绿山水: malachite jade, azurite peaks,
-//   ochre bases, sumi-e cunfa cliff strokes, taidian ink dots, curling sea waves & auspicious cloud-sea!)
-// - Sculpted high-contrast drifting Skyrim clouds with crystal-clear air between cloud banks!
+// AAA Multi-Scale GLSL ES 3.00 Cartographic Shader Suite (Hydrogen Polish):
+// - Camera-focused non-uniform vertex grid warp (3.1x local resolution around zoomed peaks & cities!)
+// - Seamless infinite horizon ocean/vellum/silk skirt (zero floating trapezoid map edges!)
+// - Depth-tested 3D terrain-hugging Catmull-Rom spline roads, passes & sea lanes (100% mountain-occluded!)
+// - Analytical Voronoi multi-orientation parish strip farmlands + slope/forest attenuation
+// - Organic multi-lobe cities with quantized suburban cottages, varied-angle streets & world-space shaded curtain walls
+// - Natural deep-teal flowing rivers with fertile banks + fwidth() anti-aliased shorelines
+// - Separated land-frontier borders, noise-feathered organic Fog of War, aerial perspective & Mie sun-rim
 
 export const SKY_VS = `#version 300 es
 precision highp float;
@@ -50,8 +51,8 @@ void main() {
   }
 
   if (uPaperGrain > 0.3) {
-    float g = (hash21(floor(vUv * 420.0)) - 0.5) * 0.028 * uPaperGrain;
-    float vig = 1.0 - dot(vUv - 0.5, vUv - 0.5) * 0.34;
+    float g = (hash21(floor(vUv * 420.0)) - 0.5) * 0.024 * uPaperGrain;
+    float vig = 1.0 - dot(vUv - 0.5, vUv - 0.5) * 0.24;
     col = col * vig + g;
   }
 
@@ -59,6 +60,92 @@ void main() {
 }
 `;
 
+// ======================== INFINITE HORIZON OCEAN / PARCHMENT / SILK SKIRT ========================
+export const SKIRT_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aPos;
+uniform mat4 uViewProj;
+out vec3 vWorldPos;
+void main() {
+  vec3 wp = vec3(aPos.x, 0.0, aPos.y);
+  vWorldPos = wp;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const SKIRT_FS = `#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+
+uniform sampler2D uNoiseTex;
+uniform sampler2D uDetailTex;
+uniform vec3 uCameraPos;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uAmbientColor;
+uniform vec3 uWaterTint;
+uniform vec3 uFogColor;
+uniform vec3 uSkyHorizon;
+uniform float uTime;
+uniform float uNightFactor;
+uniform float uPaperGrain;
+uniform int uStyleMode;
+
+out vec4 fragColor;
+
+void main() {
+  vec2 uv = vWorldPos.xz * 0.5 + 0.5;
+  vec4 nSample = texture(uNoiseTex, uv * 4.5);
+  vec4 det = texture(uDetailTex, uv * 9.5);
+  vec3 col = uWaterTint;
+
+  float wrapFlat = clamp((normalize(uSunDir).y + 0.30) / 1.30, 0.0, 1.0);
+  if (uStyleMode == 1) {
+    // Antique verdigris-vellum open sea + delicate compass rhumb grid
+    col += (nSample.b - 0.5) * 0.055 + (det.a - 0.5) * 0.025;
+    vec2 grid = abs(fract(uv * 10.0) - 0.5);
+    float graticule = 1.0 - smoothstep(0.0, 0.006, min(grid.x, grid.y));
+    col = mix(col, vec3(0.40, 0.36, 0.28), graticule * 0.13);
+    col *= mix(0.90, 1.05, wrapFlat);
+  } else if (uStyleMode == 4) {
+    // Aged Imperial Silk Scroll open sea
+    col += (det.a - 0.5) * 0.035 + (nSample.b - 0.5) * 0.05;
+    col *= mix(0.92, 1.05, wrapFlat);
+  } else if (uStyleMode == 3) {
+    // War Room dark obsidian tactical grid
+    vec2 grid = abs(fract(uv * 12.0) - 0.5);
+    float graticule = 1.0 - smoothstep(0.0, 0.006, min(grid.x, grid.y));
+    col += vec3(0.18, 0.26, 0.36) * graticule * 0.16;
+  } else {
+    // Living open ocean swells matching TERRAIN_FS seamlessly!
+    vec2 w1 = texture(uNoiseTex, uv * 7.5 + vec2(uTime * 0.022, -uTime * 0.016)).ba - 0.5;
+    vec2 w2 = texture(uNoiseTex, uv * 13.0 + vec2(-uTime * 0.018, uTime * 0.024)).ba - 0.5;
+    vec3 wN = normalize(vec3((w1.x + w2.x) * 0.18, 1.0, (w1.y - w2.y) * 0.18));
+    vec3 L = normalize(uSunDir);
+    vec3 V = normalize(uCameraPos - vWorldPos);
+    vec3 H = normalize(L + V);
+    float spec = pow(max(0.0, dot(wN, H)), 56.0);
+    float fresnel = pow(1.0 - max(0.0, dot(wN, V)), 3.2);
+    if (uStyleMode == 2 || uStyleMode == 5) {
+      vec2 grid = abs(fract(uv * 12.0) - 0.5);
+      float graticule = 1.0 - smoothstep(0.0, 0.006, min(grid.x, grid.y));
+      col += (uStyleMode == 5 ? vec3(0.10, 0.34, 0.42) : vec3(0.24, 0.35, 0.48)) * graticule * 0.16;
+    }
+    col = col * (uAmbientColor + uSunColor * (0.45 + 0.55 * max(0.0, dot(wN, L)))) + uSunColor * spec * 0.58;
+    col = mix(col, uFogColor * 1.10, fresnel * 0.22);
+  }
+
+  float camDist = length(uCameraPos - vWorldPos);
+  float haze = smoothstep(1.85, 4.4, camDist) * 0.44;
+  vec3 hazeCol = mix(uFogColor, uSkyHorizon, 0.45);
+  col = mix(col, hazeCol, haze);
+  float farFade = smoothstep(1.45, 5.6, max(abs(vWorldPos.x), abs(vWorldPos.z)));
+  col = mix(col, mix(uFogColor, uSkyHorizon, 0.78), farFade * 0.95);
+  fragColor = vec4(col, 1.0);
+}
+`;
+
+// ======================== CAMERA-FOCUSED NON-UNIFORM TERRAIN VERTEX SHADER ========================
 export const TERRAIN_VS = `#version 300 es
 precision highp float;
 layout(location = 0) in vec2 aUv;
@@ -67,18 +154,34 @@ uniform mat4 uViewProj;
 uniform sampler2D uTerrainTex;
 uniform float uSeaLevel;
 uniform float uReliefScale;
+uniform vec2 uFocusUv;
+uniform float uZoom;
 
 out vec2 vUv;
 out vec3 vWorldPos;
 out float vElevation;
 
+// Smooth strictly-monotonic 1D warp: pins [0, 1] edges while concentrating vertex density ~3.1x around zoomed peaks/cities!
+float warpAxis(float t, float focus, float strength) {
+  float f = clamp(focus, 0.08, 0.92);
+  float p = 1.0 + strength * 1.45;
+  float warped = (t <= f)
+    ? f * (1.0 - pow(max(0.0, 1.0 - t / f), p))
+    : f + (1.0 - f) * pow(max(0.0, (t - f) / (1.0 - f)), p);
+  return mix(t, warped, strength * 0.68);
+}
+
 void main() {
-  vUv = aUv;
-  float elev = texture(uTerrainTex, aUv).r;
+  float wStr = smoothstep(0.18, 0.85, uZoom);
+  vec2 uv = wStr > 0.001
+    ? vec2(warpAxis(aUv.x, uFocusUv.x, wStr), warpAxis(aUv.y, uFocusUv.y, wStr))
+    : aUv;
+  vUv = uv;
+  float elev = texture(uTerrainTex, uv).r;
   vElevation = elev;
   float alt = max(0.0, (elev - uSeaLevel) / max(0.001, 1.0 - uSeaLevel));
   float wy = alt > 0.0 ? pow(alt, 1.22) * uReliefScale : 0.0;
-  vec3 worldPos = vec3(aUv.x * 2.0 - 1.0, wy, aUv.y * 2.0 - 1.0);
+  vec3 worldPos = vec3(uv.x * 2.0 - 1.0, wy, uv.y * 2.0 - 1.0);
   vWorldPos = worldPos;
   gl_Position = uViewProj * vec4(worldPos, 1.0);
 }
@@ -117,6 +220,7 @@ uniform int uMapMode;         // 0=hybrid, 1=terrain, 2=political, 3=diplomacy, 
 uniform vec3 uWaterTint;
 uniform vec3 uShallowTint;
 uniform vec3 uFogColor;
+uniform vec3 uSkyHorizon;
 uniform float uBorderOpacity;
 uniform float uFillOpacityHybrid;
 uniform float uFillOpacityPolitical;
@@ -141,6 +245,34 @@ float hash21(vec2 p) {
   p = fract(p * vec2(127.1, 311.7));
   p += dot(p, p + 34.23);
   return fract(p.x * p.y);
+}
+
+vec2 hash22(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// Fast analytical 2x2 centered Voronoi cell ID for organic multi-orientation parish farmlands (2.25x faster on mobile/SW)!
+vec2 voronoiParish(vec2 p) {
+  vec2 q = p - 0.5;
+  vec2 n = floor(q);
+  vec2 f = fract(q);
+  float md = 8.0;
+  vec2 bestId = n;
+  for (int j = 0; j <= 1; j++) {
+    for (int i = 0; i <= 1; i++) {
+      vec2 g = vec2(float(i), float(j));
+      vec2 o = hash22(n + g) * 0.56 + 0.22;
+      vec2 r = g + o - (f + 0.5);
+      float d = dot(r, r);
+      if (d < md) {
+        md = d;
+        bestId = n + g;
+      }
+    }
+  }
+  return bestId;
 }
 
 float sampleCloudShadow(vec2 uv) {
@@ -180,17 +312,15 @@ float computeTerrainShadow(vec2 uv, float h0, vec3 sunDir) {
 
 // High-Detail Natural Biome Coloration with Faceted Rock Crags & Individual Tree Canopy Stippling!
 vec3 naturalBiomeColor(float alt, float moisture, float temp, float veg, float slope, float crag, float canopy, float grit) {
-  vec3 beach = mix(vec3(0.68, 0.61, 0.46), vec3(0.78, 0.72, 0.56), grit);
-  vec3 grass = mix(vec3(0.40, 0.47, 0.25), vec3(0.21, 0.36, 0.19), moisture);
-  grass *= mix(0.84, 1.14, grit); // Visible rough steppe/meadow texture!
+  vec3 beach = mix(vec3(0.66, 0.60, 0.46), vec3(0.76, 0.70, 0.56), grit);
+  vec3 grass = mix(vec3(0.38, 0.46, 0.24), vec3(0.20, 0.35, 0.18), moisture);
+  grass *= mix(0.85, 1.14, grit);
 
-  // Individual textured pine/woodland tree canopies (dark crown crevices vs sunlit green canopy tops!)
-  vec3 forestBase = mix(vec3(0.07, 0.15, 0.09), vec3(0.19, 0.34, 0.20), canopy);
-  vec3 taigaBase  = mix(vec3(0.07, 0.13, 0.12), vec3(0.18, 0.30, 0.24), canopy);
+  vec3 forestBase = mix(vec3(0.07, 0.15, 0.09), vec3(0.18, 0.33, 0.19), canopy);
+  vec3 taigaBase  = mix(vec3(0.07, 0.13, 0.12), vec3(0.17, 0.29, 0.23), canopy);
   vec3 tundra = mix(vec3(0.38, 0.40, 0.35), vec3(0.56, 0.57, 0.52), grit * 0.6 + crag * 0.4);
   vec3 desert = mix(vec3(0.64, 0.48, 0.30), vec3(0.80, 0.66, 0.44), grit * 0.7 + crag * 0.3);
 
-  // Sharp faceted granite & alpine scree with dark fracture crevices!
   vec3 rock = mix(vec3(0.16, 0.17, 0.20), vec3(0.42, 0.40, 0.38), crag);
   vec3 snow = mix(vec3(0.82, 0.88, 0.94), vec3(0.97, 0.99, 1.00), crag * 0.5 + 0.5);
 
@@ -198,19 +328,86 @@ vec3 naturalBiomeColor(float alt, float moisture, float temp, float veg, float s
   float forestMask = smoothstep(0.32, 0.68, veg);
   lowCol = mix(lowCol, forestBase, forestMask);
   lowCol = mix(lowCol, desert, smoothstep(0.55, 0.76, temp) * (1.0 - smoothstep(0.16, 0.42, moisture)));
-  lowCol = mix(lowCol, taigaBase, (1.0 - smoothstep(0.24, 0.48, temp)) * smoothstep(0.28, 0.58, moisture));
-  lowCol = mix(lowCol, tundra, 1.0 - smoothstep(0.14, 0.32, temp));
+  lowCol = mix(lowCol, taigaBase, (1.0 - smoothstep(0.22, 0.44, temp)) * smoothstep(0.28, 0.58, moisture));
+  lowCol = mix(lowCol, tundra, 1.0 - smoothstep(0.14, 0.30, temp));
   lowCol = mix(beach, lowCol, smoothstep(0.0, 0.015, alt));
 
-  // Exposed craggy cliffs on steep slopes & high altitudes (reveals rugged mountain ribs!)
   float rockMask = clamp(smoothstep(0.26, 0.48, alt) + smoothstep(0.20, 0.46, slope) * 0.82, 0.0, 1.0);
   vec3 col = mix(lowCol, rock, rockMask);
 
-  // Wind-scoured snow ridges: clings to ledges & peaks while exposing dark vertical granite cliffs!
   float snowLine = mix(0.30, 0.64, clamp(temp, 0.0, 1.0));
   float snowMask = smoothstep(snowLine, snowLine + 0.14, alt + (crag - 0.45) * 0.12) * (1.0 - smoothstep(0.36, 0.68, slope) * 0.62);
   col = mix(col, snow, clamp(snowMask, 0.0, 1.0));
   return col;
+}
+
+vec3 shadeOcean(float coastDist, float temp, float crag, float grit, float hatch, vec4 nSample, vec3 L, vec3 V, float wrapLight, float totalShadow, float cloudShadow) {
+  float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
+  float edgeFade = smoothstep(0.0, 0.085, edgeDist);
+  float shoreProx = smoothstep(0.02, 0.50, coastDist) * edgeFade;
+  vec3 waterCol = mix(uWaterTint, uShallowTint, pow(shoreProx, 1.65));
+
+  float effPaperShadow = mix(1.0, totalShadow, edgeFade);
+  if (uStyleMode == 1) {
+    // PARCHMENT: Antique verdigris-vellum sea + tight coastal copperplate ink rings + rhumb grid!
+    waterCol += (nSample.b - 0.5) * 0.055 + (hatch - 0.5) * 0.025;
+    float rippleBand = smoothstep(0.34, 0.50, coastDist) * edgeFade;
+    float ripples = smoothstep(0.84, 0.97, sin(coastDist * 260.0 - uTime * 0.35));
+    waterCol = mix(waterCol, vec3(0.34, 0.28, 0.20), ripples * rippleBand * 0.38);
+    vec2 grid = abs(fract(vUv * 10.0) - 0.5);
+    float graticule = 1.0 - smoothstep(0.0, 0.006, min(grid.x, grid.y));
+    waterCol = mix(waterCol, vec3(0.40, 0.36, 0.28), graticule * 0.13);
+    return waterCol * mix(0.90, 1.05, wrapLight * effPaperShadow);
+  }
+  if (uStyleMode == 4) {
+    // CHINESE CULTIVATION SCROLL (青绿山水): Aged Imperial Silk Sea + Curling Wave Scroll (水纹)!
+    waterCol += (hatch - 0.5) * 0.035 + (nSample.b - 0.5) * 0.05;
+    float waveBand = smoothstep(0.18, 0.50, coastDist) * edgeFade;
+    float curl = sin(vUv.x * 160.0 + sin(vUv.y * 120.0) * 1.4) * 0.25;
+    float waveLines = smoothstep(0.82, 0.96, sin(coastDist * 230.0 + curl - uTime * 0.45));
+    float innerWash = smoothstep(0.36, 0.50, coastDist) * edgeFade;
+    waterCol = mix(waterCol, vec3(0.60, 0.72, 0.68), innerWash * 0.42);
+    waterCol = mix(waterCol, vec3(0.22, 0.42, 0.44), waveLines * waveBand * 0.34);
+    return waterCol * mix(0.92, 1.05, wrapLight * effPaperShadow);
+  }
+  if (uStyleMode == 3) {
+    // WAR ROOM: Crisp bathymetric contour rings + dark obsidian grid
+    float bathy = 1.0 - smoothstep(0.0, 0.055, abs(fract(coastDist * 20.0) - 0.5));
+    waterCol += vec3(0.08, 0.16, 0.26) * bathy * shoreProx * 0.86;
+    vec2 grid = abs(fract(vUv * 12.0) - 0.5);
+    float graticule = 1.0 - smoothstep(0.0, 0.006, min(grid.x, grid.y));
+    waterCol += vec3(0.18, 0.26, 0.36) * graticule * 0.16;
+    return waterCol * mix(1.0, mix(0.80, 1.10, totalShadow), edgeFade);
+  }
+
+  // SKYRIM / POLITICAL / ORBITAL: Living animated ocean waves, shoal bathymetry & gentle coastal surf
+  vec2 w1 = texture(uNoiseTex, vUv * 7.5 + vec2(uTime * 0.022, -uTime * 0.016)).ba - 0.5;
+  vec2 w2 = texture(uNoiseTex, vUv * 13.0 + vec2(-uTime * 0.018, uTime * 0.024)).ba - 0.5;
+  vec3 wN = normalize(vec3((w1.x + w2.x) * 0.18, 1.0, (w1.y - w2.y) * 0.18));
+  vec3 H = normalize(L + V);
+  float spec = pow(max(0.0, dot(wN, H)), 56.0) * (1.0 - cloudShadow * 0.8);
+  float fresnel = pow(1.0 - max(0.0, dot(wN, V)), 3.2);
+
+  waterCol = mix(waterCol, waterCol * 1.22, smoothstep(0.35, 0.50, coastDist) * grit * 0.36 * edgeFade);
+
+  float polarIce = (1.0 - smoothstep(0.06, 0.16, temp)) * smoothstep(0.36, 0.49, coastDist) * smoothstep(0.35, 0.68, crag) * edgeFade;
+  waterCol = mix(waterCol, vec3(0.80, 0.90, 0.96), polarIce * 0.72);
+
+  float surfWave = 0.5 + 0.5 * sin(coastDist * 195.0 - uTime * 2.2 + grit * 4.5);
+  float foam = smoothstep(0.462, 0.50, coastDist) * (0.40 + 0.60 * surfWave) * edgeFade;
+  waterCol = mix(waterCol, vec3(0.88, 0.95, 0.99), foam * 0.50);
+
+  if (uStyleMode == 2 || uStyleMode == 5) {
+    vec2 grid = abs(fract(vUv * 12.0) - 0.5);
+    float graticule = 1.0 - smoothstep(0.0, 0.006, min(grid.x, grid.y));
+    waterCol += (uStyleMode == 5 ? vec3(0.10, 0.34, 0.42) : vec3(0.24, 0.35, 0.48)) * graticule * 0.16;
+  }
+
+  float effOceanShadow = mix(1.0, totalShadow, edgeFade);
+  vec3 lit = waterCol * (uAmbientColor + uSunColor * (0.45 + 0.55 * max(0.0, dot(wN, L))) * effOceanShadow);
+  lit += uSunColor * spec * 0.58;
+  lit = mix(lit, uFogColor * 1.10, fresnel * 0.22);
+  return lit;
 }
 
 void main() {
@@ -219,7 +416,6 @@ void main() {
   vec4 bData = texture(uBorderTex, vUv);
   vec4 idData = texture(uIdTex, vUv);
 
-  // Multi-scale crisp detail atlas samples (mipmapped -> razor sharp from orbital AND close-up!)
   vec4 detCoarse = texture(uDetailTex, vUv * 9.5);
   vec4 detFine   = texture(uDetailTex, vUv * 24.0);
   vec4 nSample   = texture(uNoiseTex, vUv * 4.5);
@@ -250,15 +446,18 @@ void main() {
   vec4 uData = texture(uUrbanTex, vUv);
   float urbanCore = uData.r;
 
-  // Sub-texel organic coastline curve strictly along the shore edge (never punching water holes into flat inland plains or coastal cities!)
-  float shoreBand = exp(-pow((coastDist - 0.50) * 32.0, 2.0)) * (1.0 - smoothstep(0.08, 0.25, urbanCore));
-  float shorePerturb = ((detCoarse.r - 0.5) * 0.0038 + (detFine.b - 0.5) * 0.0018) * shoreBand;
+  // Sub-texel organic coastline curve strictly along shore edge + fwidth() anti-aliased shoreline blend!
+  float shoreBand = exp(-pow((coastDist - 0.50) * 30.0, 2.0)) * (1.0 - smoothstep(0.08, 0.24, urbanCore));
+  float shorePerturb = ((detCoarse.r - 0.5) * 0.0034 + (detFine.b - 0.5) * 0.0014) * shoreBand;
   float effElev = elev + shorePerturb;
-  bool isLand = effElev > uSeaLevel;
-  float alt = max(0.0, (effElev - uSeaLevel) / max(0.001, 1.0 - uSeaLevel));
+  float shoreDelta = effElev - uSeaLevel;
+  float shoreAA = max(0.0014, fwidth(shoreDelta) * 1.15);
+  float landMix = smoothstep(-shoreAA, shoreAA, shoreDelta);
+
+  float alt = max(0.0, shoreDelta / max(0.001, 1.0 - uSeaLevel));
   float hCenter = alt > 0.0 ? pow(alt, 1.22) * uReliefScale : 0.0;
 
-  // High-resolution 512x512 terrain normal + sharp micro-relief normal perturbation!
+  // High-resolution terrain normal + micro-relief normal perturbation!
   float eps = uTexelSize * 1.1;
   float hL = sampleHeight(vUv - vec2(eps, 0.0));
   float hR = sampleHeight(vUv + vec2(eps, 0.0));
@@ -268,8 +467,7 @@ void main() {
   vec3 N = normalize(vec3(hL - hR, worldStep, hD - hU));
   float macroSlope = clamp(1.0 - N.y, 0.0, 1.0);
 
-  if (isLand) {
-    // Reuse detFine + 2 offset taps for razor-crisp rock crag & tree canopy micro-normals!
+  if (landMix > 0.01) {
     float dStep = 0.036;
     vec4 dRx = texture(uDetailTex, vUv * 24.0 + vec2(dStep, 0.0));
     vec4 dRy = texture(uDetailTex, vUv * 24.0 + vec2(0.0, dStep));
@@ -281,7 +479,7 @@ void main() {
     float mx = dRx.r * rockW * 1.35 + dRx.g * forestW * 0.95 + dRx.b * 0.45;
     float my = dRy.r * rockW * 1.35 + dRy.g * forestW * 0.95 + dRy.b * 0.45;
 
-    float bumpStrength = (uStyleMode == 1) ? 0.34 : (uStyleMode == 4 ? 0.42 : 0.62);
+    float bumpStrength = (uStyleMode == 1) ? 0.32 : (uStyleMode == 4 ? 0.40 : 0.60);
     N = normalize(N + vec3((m0 - mx) * bumpStrength, 0.0, (m0 - my) * bumpStrength));
   }
 
@@ -292,141 +490,75 @@ void main() {
   float ndl = max(0.0, dot(N, L));
   float wrapLight = clamp((dot(N, L) + 0.30) / 1.30, 0.0, 1.0);
 
-  // Cast terrain self-shadows + moving cloud shadows!
-  float terrainShadow = isLand ? computeTerrainShadow(vUv, hCenter, L) : 1.0;
+  float terrainShadow = landMix > 0.01 ? computeTerrainShadow(vUv, hCenter, L) : 1.0;
   vec2 shadowUv = vUv - L.xz * (0.045 / max(0.28, L.y));
   float cloudShadow = uCloudDensity > 0.01 ? sampleCloudShadow(shadowUv) * clamp(uCloudDensity * 1.15, 0.0, 0.92) : 0.0;
   float totalShadow = terrainShadow * mix(1.0, 0.42, cloudShadow * (1.0 - uNightFactor * 0.65));
 
-  vec3 baseCol = vec3(0.0);
+  vec3 oceanCol = (landMix < 0.99)
+    ? shadeOcean(coastDist, temp, crag, grit, hatch, nSample, L, V, wrapLight, totalShadow, cloudShadow)
+    : vec3(0.0);
 
-  // ======================== OCEAN / WATER SHADING ========================
-  if (!isLand) {
-    float shoreProx = smoothstep(0.02, 0.50, coastDist);
-    vec3 waterCol = mix(uWaterTint, uShallowTint, pow(shoreProx, 1.65));
+  vec3 landCol = vec3(0.0);
 
-    if (uStyleMode == 1) {
-      // PARCHMENT: Aged vellum + sharp copperplate coastal wave rings + compass rhumb grid
-      waterCol += (nSample.b - 0.5) * 0.07 + (hatch - 0.5) * 0.03;
-      float rippleBand = smoothstep(0.14, 0.50, coastDist);
-      float ripples = smoothstep(0.80, 0.96, sin(coastDist * 220.0 - uTime * 0.4));
-      waterCol = mix(waterCol, vec3(0.42, 0.33, 0.21), ripples * rippleBand * 0.42);
-      vec2 grid = abs(fract(vUv * 10.0) - 0.5);
-      float graticule = 1.0 - smoothstep(0.0, 0.006, min(grid.x, grid.y));
-      waterCol = mix(waterCol, vec3(0.48, 0.38, 0.26), graticule * 0.14);
-      baseCol = waterCol * mix(0.88, 1.06, wrapLight * totalShadow);
-    } else if (uStyleMode == 4) {
-      // CHINESE CULTIVATION SCROLL (青绿山水): Aged Imperial Silk Sea + Traditional Concentric Curling Wave Scroll (水纹)!
-      float silkWeave = (hatch - 0.5) * 0.04 + (nSample.b - 0.5) * 0.06;
-      waterCol += silkWeave;
-      float waveBand = smoothstep(0.12, 0.50, coastDist);
-      // Curling scalloped Chinese water wave scroll lines!
-      float curl = sin(vUv.x * 160.0 + sin(vUv.y * 120.0) * 1.4) * 0.25;
-      float waveLines = smoothstep(0.80, 0.96, sin(coastDist * 230.0 + curl - uTime * 0.45));
-      float innerWash = smoothstep(0.36, 0.50, coastDist);
-      waterCol = mix(waterCol, vec3(0.60, 0.72, 0.68), innerWash * 0.45);
-      waterCol = mix(waterCol, vec3(0.22, 0.42, 0.44), waveLines * waveBand * 0.38);
-      baseCol = waterCol * mix(0.90, 1.05, wrapLight * totalShadow);
-    } else if (uStyleMode == 3) {
-      // WAR ROOM: Crisp bathymetric contour rings + dark obsidian grid
-      float bathy = 1.0 - smoothstep(0.0, 0.055, abs(fract(coastDist * 20.0) - 0.5));
-      waterCol += vec3(0.08, 0.16, 0.26) * bathy * shoreProx * 0.90;
-      vec2 grid = abs(fract(vUv * 12.0) - 0.5);
-      float graticule = 1.0 - smoothstep(0.0, 0.006, min(grid.x, grid.y));
-      waterCol += vec3(0.18, 0.26, 0.36) * graticule * 0.18;
-      baseCol = waterCol * mix(0.78, 1.12, totalShadow);
-    } else {
-      // SKYRIM / POLITICAL / ORBITAL: Crisp animated ocean waves, shoal bathymetry & whitewater coastal surf!
-      vec2 w1 = texture(uNoiseTex, vUv * 7.5 + vec2(uTime * 0.022, -uTime * 0.016)).ba - 0.5;
-      vec2 w2 = texture(uNoiseTex, vUv * 13.0 + vec2(-uTime * 0.018, uTime * 0.024)).ba - 0.5;
-      vec3 wN = normalize(vec3((w1.x + w2.x) * 0.20, 1.0, (w1.y - w2.y) * 0.20));
-      vec3 H = normalize(L + V);
-      float spec = pow(max(0.0, dot(wN, H)), 56.0) * (1.0 - cloudShadow * 0.8);
-      float fresnel = pow(1.0 - max(0.0, dot(wN, V)), 3.2);
-
-      // Subtle underwater rocky shelf detail near shores
-      waterCol = mix(waterCol, waterCol * 1.25, smoothstep(0.34, 0.50, coastDist) * grit * 0.4);
-
-      float polarIce = (1.0 - smoothstep(0.06, 0.17, temp)) * smoothstep(0.36, 0.49, coastDist) * smoothstep(0.35, 0.68, crag);
-      waterCol = mix(waterCol, vec3(0.80, 0.90, 0.96), polarIce * 0.72);
-
-      float surfWave = 0.5 + 0.5 * sin(coastDist * 190.0 - uTime * 2.4 + grit * 5.0);
-      float foam = smoothstep(0.455, 0.50, coastDist) * (0.45 + 0.55 * surfWave);
-      waterCol = mix(waterCol, vec3(0.90, 0.96, 1.00), foam * 0.55);
-
-      if (uStyleMode == 2 || uStyleMode == 5) {
-        vec2 grid = abs(fract(vUv * 12.0) - 0.5);
-        float graticule = 1.0 - smoothstep(0.0, 0.006, min(grid.x, grid.y));
-        waterCol += (uStyleMode == 5 ? vec3(0.10, 0.34, 0.42) : vec3(0.24, 0.35, 0.48)) * graticule * 0.20;
-      }
-
-      vec3 lit = waterCol * (uAmbientColor + uSunColor * (0.45 + 0.55 * max(0.0, dot(wN, L))) * totalShadow);
-      lit += uSunColor * spec * 0.62;
-      lit = mix(lit, uFogColor * 1.12, fresnel * 0.20);
-      baseCol = lit;
-    }
-  }
   // ======================== LAND / HIGH-DETAIL RELIEF SHADING ========================
-  else {
+  if (landMix > 0.01) {
     vec3 surf = naturalBiomeColor(alt, moisture, temp, veg, slope, crag, canopy, grit);
-    float riverMask = smoothstep(0.06, 0.38, river);
-    vec3 riverCol = uStyleMode == 1 ? vec3(0.34, 0.46, 0.46)
-      : uStyleMode == 4 ? vec3(0.18, 0.54, 0.58)
-      : uStyleMode == 3 ? vec3(0.16, 0.42, 0.64)
-      : mix(uShallowTint * 1.25, vec3(0.34, 0.68, 0.86), 0.62);
+
+    // Natural deep-teal continuous rivers with darkened fertile riverbanks & subtle downstream shimmer (no neon cyan!)
+    float riverMask = smoothstep(0.10, 0.48, river);
+    float riverBank = smoothstep(0.02, 0.16, river) * (1.0 - riverMask);
+    float riverFlow = 0.5 + 0.5 * sin(vUv.x * 180.0 + vUv.y * 160.0 - uTime * 2.6 + grit * 4.0);
+    vec3 riverCol = uStyleMode == 1 ? vec3(0.42, 0.52, 0.49)
+      : uStyleMode == 4 ? vec3(0.19, 0.50, 0.53)
+      : uStyleMode == 3 ? vec3(0.12, 0.34, 0.52)
+      : mix(uWaterTint * 1.15, uShallowTint * 1.30, 0.62 + 0.14 * riverFlow);
+
+    // Subtle darkened moist riverbank soil & riparian grass
+    surf *= mix(1.0, 0.78, riverBank * 0.72);
 
     if (uStyleMode == 1) {
-      // PARCHMENT: Aged vellum + crisp watercolor biomes + engraved copperplate mountain hatching + stippled trees!
-      vec3 vellum = vec3(0.88, 0.81, 0.66) + (nSample.b - 0.5) * 0.08 + (grit - 0.5) * 0.04;
-      vec3 wash = mix(vellum, surf * vec3(1.06, 1.00, 0.86), 0.44);
-      // Hand-drawn stippled woodland ink dots
+      // PARCHMENT: Aged vellum + delicate watercolor wash + engraved copperplate hatching + stippled trees!
+      vec3 vellum = vec3(0.89, 0.82, 0.67) + (nSample.b - 0.5) * 0.07 + (grit - 0.5) * 0.035;
+      vec3 wash = mix(vellum, surf * vec3(1.06, 1.00, 0.86), 0.42);
       float treeStipple = smoothstep(0.35, 0.72, veg) * smoothstep(0.45, 0.85, canopy) * (1.0 - smoothstep(0.28, 0.50, alt));
-      wash = mix(wash, vec3(0.24, 0.30, 0.18), treeStipple * 0.45);
-      // Crisp engraved copperplate cross-hatching on shadowed mountain ridges!
+      wash = mix(wash, vec3(0.24, 0.30, 0.18), treeStipple * 0.42);
       float shadowSide = clamp(1.0 - ndl * 1.15, 0.0, 1.0);
       float ridgeHatch = smoothstep(0.16, 0.48, slope) * smoothstep(0.25, 0.80, shadowSide) * smoothstep(0.30, 0.72, hatch);
       float ridgeLine  = smoothstep(0.34, 0.65, slope) * smoothstep(0.45, 0.85, crag);
-      wash = mix(wash, vec3(0.20, 0.13, 0.07), clamp(ridgeHatch * 0.68 + ridgeLine * 0.38, 0.0, 0.85));
-      float shoreInk = 1.0 - smoothstep(0.50, 0.525, coastDist);
-      wash = mix(wash, vec3(0.18, 0.12, 0.07), shoreInk * 0.85);
+      wash = mix(wash, vec3(0.22, 0.15, 0.09), clamp(ridgeHatch * 0.62 + ridgeLine * 0.34, 0.0, 0.80));
+      float shoreInk = 1.0 - smoothstep(0.50, 0.516, coastDist);
+      wash = mix(wash, vec3(0.20, 0.14, 0.08), shoreInk * 0.72);
       wash = mix(wash, riverCol, riverMask * 0.86);
-      baseCol = wash * mix(0.72, 1.08, wrapLight * ao * totalShadow);
+      landCol = wash * mix(0.75, 1.08, wrapLight * ao * totalShadow);
     } else if (uStyleMode == 4) {
       // CHINESE CULTIVATION SCROLL (青绿山水 — Qinglü Shanshui Mineral Landscape!)
-      // Authentic Wang Ximeng "A Thousand Li of Rivers and Mountains" pigment layering:
-      // Warm golden silk -> Ochre foothills (赭石) -> Malachite Jade (石绿) -> Mineral Azurite Peaks (石青) -> Sumi-e Cunfa Ink (皴法)!
-      vec3 silk     = vec3(0.90, 0.85, 0.73) + (hatch - 0.5) * 0.03;
-      vec3 ochre    = mix(vec3(0.76, 0.60, 0.36), vec3(0.84, 0.71, 0.46), grit);
+      vec3 silk      = vec3(0.90, 0.85, 0.73) + (hatch - 0.5) * 0.03;
+      vec3 ochre     = mix(vec3(0.76, 0.60, 0.36), vec3(0.84, 0.71, 0.46), grit);
       vec3 malachite = mix(vec3(0.14, 0.46, 0.38), vec3(0.28, 0.62, 0.49), crag * 0.6 + canopy * 0.4);
       vec3 azurite   = mix(vec3(0.10, 0.28, 0.42), vec3(0.18, 0.44, 0.58), crag);
       vec3 goldCrest = vec3(0.88, 0.74, 0.42);
 
-      // Layer mineral pigments cleanly by elevation & aspect
       vec3 pigment = mix(silk, ochre, smoothstep(0.0, 0.14, alt + (grit - 0.5) * 0.05));
       pigment = mix(pigment, malachite, smoothstep(0.08, 0.34, alt + veg * 0.14));
       pigment = mix(pigment, azurite, smoothstep(0.36, 0.68, alt + (crag - 0.4) * 0.12));
-      // Subtle sunlit gold leaf highlight on immortal summit crests!
       pigment = mix(pigment, goldCrest, smoothstep(0.72, 0.94, alt) * ndl * 0.42);
 
-      // Classic Taidian (苔点) ink-brush pine & bamboo canopy dots across foothills and ridges!
       float taidian = smoothstep(0.32, 0.68, veg) * smoothstep(0.54, 0.90, canopy) * (1.0 - smoothstep(0.42, 0.68, alt));
-      pigment = mix(pigment, vec3(0.07, 0.17, 0.14), taidian * 0.62);
+      pigment = mix(pigment, vec3(0.07, 0.17, 0.14), taidian * 0.60);
 
-      // Authentic Sumi-e Cunfa (皴法) axe-cut cliff brushstrokes & calligraphic ridge contours!
       float cunfa = smoothstep(0.20, 0.52, slope) * smoothstep(0.32, 0.78, crag) * smoothstep(0.15, 0.85, 1.0 - ndl + hatch * 0.38);
-      float shoreInk = 1.0 - smoothstep(0.50, 0.524, coastDist);
-      pigment = mix(pigment, vec3(0.08, 0.10, 0.11), clamp(cunfa * 0.82 + shoreInk * 0.78, 0.0, 0.92));
+      float shoreInk = 1.0 - smoothstep(0.50, 0.518, coastDist);
+      pigment = mix(pigment, vec3(0.08, 0.10, 0.11), clamp(cunfa * 0.80 + shoreInk * 0.68, 0.0, 0.90));
 
-      // Swirling Auspicious Sea-of-Clouds (云海) nestled ONLY in low gorges & valleys — summits pierce razor-sharp above!
       float mistN = texture(uNoiseTex, vUv * 2.2 + uWindOffset * 0.55).r;
       float valleyCloud = (1.0 - smoothstep(0.04, 0.34, alt)) * smoothstep(0.46, 0.80, mistN) * clamp(uCloudDensity * 1.15, 0.0, 1.0);
-      pigment = mix(pigment, vec3(0.97, 0.95, 0.89), valleyCloud * 0.58);
+      pigment = mix(pigment, vec3(0.97, 0.95, 0.89), valleyCloud * 0.56);
 
-      // Jade-turquoise spiritual rivers outlined faintly in ink
       pigment = mix(pigment, riverCol, riverMask * 0.90);
-      baseCol = pigment * mix(0.78, 1.08, wrapLight * ao * mix(0.58, 1.0, totalShadow));
+      landCol = pigment * mix(0.78, 1.08, wrapLight * ao * mix(0.58, 1.0, totalShadow));
     } else if (uStyleMode == 3) {
-      // WAR ROOM: Dark carved slate crags + razor-sharp etched brass topographic contour lines!
+      // WAR ROOM: Dark carved slate crags + etched brass topographic contours!
       vec3 slate = mix(vec3(0.08, 0.13, 0.19), vec3(0.24, 0.32, 0.42), alt * 0.75 + crag * 0.25);
       slate = mix(slate, vec3(0.36, 0.43, 0.52), smoothstep(0.55, 0.86, alt));
       float forestTint = smoothstep(0.35, 0.72, veg) * canopy;
@@ -435,142 +567,162 @@ void main() {
       float cLine = 1.0 - smoothstep(0.0, 0.06, abs(fract(alt * contourFreq) - 0.5));
       float majorContour = 1.0 - smoothstep(0.0, 0.05, abs(fract(alt * contourFreq * 0.25) - 0.5));
       slate += vec3(0.86, 0.67, 0.30) * (cLine * 0.13 + majorContour * 0.28) * uContourStrength;
-      float coastGlow = 1.0 - smoothstep(0.50, 0.53, coastDist);
-      slate += vec3(0.35, 0.62, 0.84) * coastGlow * 0.42;
+      float coastGlow = 1.0 - smoothstep(0.50, 0.524, coastDist);
+      slate += vec3(0.32, 0.56, 0.78) * coastGlow * 0.38;
       slate = mix(slate, riverCol, riverMask * 0.90);
-      baseCol = slate * (0.50 + 0.72 * wrapLight * ao * totalShadow);
+      landCol = slate * (0.50 + 0.72 * wrapLight * ao * totalShadow);
     } else {
-      // SKYRIM (0) / POLITICAL (2) / ORBITAL (5): Ultra-crisp sculpted 3D terrain with cast shadows & canopy detail!
+      // SKYRIM (0) / POLITICAL (2) / ORBITAL (5): Ultra-crisp sculpted 3D terrain + wet shoreline + natural rivers!
       if (uStyleMode == 5) {
         surf = mix(surf, surf * vec3(0.84, 0.97, 1.05), 0.42);
         float cLine = 1.0 - smoothstep(0.0, 0.045, abs(fract(alt * 20.0) - 0.5));
         surf += vec3(0.18, 0.56, 0.68) * cLine * 0.14 * uContourStrength;
       }
-      // Subtle sharp rock shoreline edge
-      float rockyShore = 1.0 - smoothstep(0.50, 0.522, coastDist);
-      surf = mix(surf, surf * 0.72, rockyShore * 0.45);
+      // Wet sand / coastal rock edge darkening right at the water's edge
+      float wetShore = 1.0 - smoothstep(0.50, 0.514, coastDist);
+      surf = mix(surf, surf * 0.74, wetShore * 0.48);
       surf = mix(surf, riverCol, riverMask * 0.92);
 
-      // Dramatic Skyrim sunlit peaks + deep valley shadows + crevice AO!
       vec3 diffuse = uSunColor * ndl * totalShadow * 1.15;
       vec3 skyFill = uAmbientColor * mix(0.52, 1.05, ao) * mix(0.82, 1.0, crag);
       vec3 H = normalize(L + V);
-      float riverSpec = pow(max(0.0, dot(N, H)), 40.0) * riverMask * 0.55 * totalShadow;
+      float riverSpec = pow(max(0.0, dot(N, H)), 44.0) * riverMask * 0.48 * totalShadow;
       float snowSpec  = pow(max(0.0, dot(N, H)), 24.0) * smoothstep(0.55, 0.85, alt) * 0.16 * totalShadow;
-      baseCol = surf * (skyFill + diffuse) + uSunColor * (riverSpec + snowSpec);
+      landCol = surf * (skyFill + diffuse) + uSunColor * (riverSpec + snowSpec);
     }
 
-    // ======================== CULTIVATED FARMLANDS, IMPERIAL ROADS & ARCHITECTURAL CITY GRIDS ========================
-    // Progressive Zoom LOD: subtle warm cultivated basins & towns from orbit,
-    // resolving into crisp pastoral strip fields, hedgerows, stone boulevards, curtain walls & tiny pitched rooftops up close!
-    float farmMask  = uData.g * (1.0 - riverMask * 0.85);
+    // ======================== ORGANIC MULTI-ORIENTATION FARMLANDS, ROADS & WALLED CITIES ========================
+    float farmMask  = uData.g * (1.0 - riverMask * 0.88) * (1.0 - smoothstep(0.10, 0.24, macroSlope));
     float roadSurf  = uData.b * (1.0 - riverMask * 0.75);
     float zoomMid   = smoothstep(0.18, 0.56, uZoom);
     float zoomClose = smoothstep(0.36, 0.80, uZoom);
 
-    // 1. Cultivated Agricultural Patchwork Fields (or contour-hugging emerald terraced paddies in Chinese Scroll!)
+    // 1. Multi-Angle Voronoi Parish Elongated Strip Farmlands (NO global 45-deg chessboard!)
     if (farmMask > 0.08 && uStyleMode != 3 && uStyleMode != 5) {
       float fm = smoothstep(0.08, 0.52, farmMask);
       if (uStyleMode == 4) {
         // Traditional Chinese terraced hillside rice paddies (梯田)
-        float terrace = abs(fract(alt * 64.0 + grit * 0.35) - 0.5);
+        float terrace = abs(fract(alt * 68.0 + grit * 0.35) - 0.5);
         float ridgeLine = 1.0 - smoothstep(0.0, 0.10, terrace);
-        vec3 paddyCol = mix(vec3(0.46, 0.58, 0.34), vec3(0.70, 0.68, 0.38), smoothstep(0.3, 0.8, grit));
+        vec3 paddyCol = mix(vec3(0.45, 0.57, 0.33), vec3(0.68, 0.66, 0.38), smoothstep(0.3, 0.8, grit));
         paddyCol = mix(paddyCol, vec3(0.22, 0.34, 0.22), ridgeLine * (0.30 + 0.42 * zoomClose));
-        baseCol = mix(baseCol, paddyCol * mix(0.84, 1.06, wrapLight * totalShadow), fm * (0.24 + 0.26 * zoomMid));
+        landCol = mix(landCol, paddyCol * mix(0.84, 1.06, wrapLight * totalShadow), fm * (0.24 + 0.26 * zoomMid));
       } else {
-        // Rotated pastoral strip-field patchwork (golden wheat, emerald pasture, tilled loam & dark tree hedgerows!)
-        vec2 fUv = (mat2(0.84, -0.54, 0.54, 0.84) * vUv) * vec2(56.0, 88.0);
-        vec2 cell = floor(fUv);
-        vec2 cf = fract(fUv);
-        float h = hash21(cell);
-        vec3 cropCol = h < 0.34 ? vec3(0.56, 0.50, 0.24) // Sunlit golden wheat
-          : h < 0.70 ? vec3(0.28, 0.44, 0.19)            // Lush grazing pasture
-          : vec3(0.42, 0.36, 0.23);                      // Plowed fertile loam
-        float hedge = 1.0 - smoothstep(0.025, 0.085, min(min(cf.x, 1.0 - cf.x), min(cf.y, 1.0 - cf.y)));
-        float furrow = sin((h > 0.5 ? cf.x : cf.y) * 44.0) * 0.035 * zoomClose;
-        cropCol = mix(cropCol + furrow, vec3(0.11, 0.21, 0.09), hedge * (0.28 + 0.52 * zoomMid));
-        vec3 litCrop = uStyleMode == 1
-          ? mix(vec3(0.84, 0.77, 0.58), cropCol * 1.15, 0.45)
-          : cropCol * (uAmbientColor * ao + uSunColor * ndl * totalShadow * 1.08);
-        baseCol = mix(baseCol, litCrop, fm * (0.28 + 0.34 * zoomMid));
+        // Analytical Voronoi parish cell -> unique per-parish angle, irregular strip proportion & natural woodland copse breaks!
+        vec2 pWarp = (nSample.rg - 0.5) * 0.012;
+        vec2 parishId = voronoiParish((vUv + pWarp) * 14.0);
+        float pAngle = hash21(parishId) * 3.14159;
+        float pAspect = mix(2.2, 4.0, hash21(parishId + vec2(19.3, 7.1)));
+        float ca = cos(pAngle);
+        float sa = sin(pAngle);
+        vec2 localUv = (mat2(ca, -sa, sa, ca) * (vUv + pWarp * 0.45)) * vec2(46.0, 46.0 * pAspect);
+        vec2 cell = floor(localUv);
+        vec2 cf = fract(localUv);
+        float h = hash21(cell + parishId * 13.7);
+
+        // Leave ~16% of parcels as untouched natural meadow/woodland copses so countryside breathes organically!
+        if (h < 0.84) {
+          vec3 cropCol = h < 0.28 ? vec3(0.55, 0.49, 0.24) // Golden wheat
+            : h < 0.58 ? vec3(0.28, 0.42, 0.19)            // Verdant grazing pasture
+            : h < 0.74 ? vec3(0.36, 0.45, 0.22)            // Spring barley / clover
+            : vec3(0.41, 0.35, 0.23);                      // Tilled loam
+          float hedgeX = 1.0 - smoothstep(0.02, 0.075, min(cf.x, 1.0 - cf.x));
+          float hedgeY = 1.0 - smoothstep(0.04, 0.13, min(cf.y, 1.0 - cf.y));
+          float hedge = clamp(max(hedgeX, hedgeY) * (0.7 + 0.4 * canopy), 0.0, 1.0);
+          float furrow = sin(cf.y * 28.0) * 0.028 * zoomClose;
+          cropCol = mix(cropCol + furrow, vec3(0.11, 0.20, 0.09), hedge * (0.30 + 0.50 * zoomMid));
+          vec3 litCrop = uStyleMode == 1
+            ? mix(vec3(0.84, 0.77, 0.58), cropCol * 1.15, 0.42)
+            : cropCol * (uAmbientColor * ao + uSunColor * ndl * totalShadow * 1.06);
+          landCol = mix(landCol, litCrop, fm * (0.28 + 0.36 * zoomMid));
+        }
       }
     }
 
-    // 2. Ground-Carved Packed-Earth / Cobble Highway Ribbons (sharpen as you descend!)
-    if (roadSurf > 0.14) {
-      float rm = smoothstep(0.14, 0.58, roadSurf) * (0.24 + 0.56 * zoomMid);
+    // 2. Subtle Ground-Carved Earth Roadbed beneath the 3D WebGL Spline Roads!
+    if (roadSurf > 0.16) {
+      float rm = smoothstep(0.16, 0.62, roadSurf) * (0.18 + 0.36 * zoomMid);
       vec3 roadCol = uStyleMode == 4 ? vec3(0.68, 0.55, 0.38)
-        : uStyleMode == 1 ? vec3(0.56, 0.44, 0.30)
-        : uStyleMode == 3 ? vec3(0.42, 0.36, 0.22)
-        : vec3(0.54, 0.47, 0.36) * (uAmbientColor + uSunColor * ndl * totalShadow);
-      baseCol = mix(baseCol, roadCol, rm * 0.65);
+        : uStyleMode == 1 ? vec3(0.58, 0.47, 0.34)
+        : uStyleMode == 3 ? vec3(0.32, 0.28, 0.20)
+        : vec3(0.50, 0.44, 0.34) * (uAmbientColor + uSunColor * ndl * totalShadow);
+      landCol = mix(landCol, roadCol, rm * 0.45);
     }
 
-    // 3. Ultra-Fine Organic Architectural Walled Cities (tiny pitched rooftops, boulevards, plazas & stone walls!)
-    if (urbanCore > 0.14) {
-      float uMask = smoothstep(0.14, 0.46, urbanCore);
-      // Organic angled street coordinate warp so medieval quarters feel curved and lived-in, NOT a rigid chessboard!
-      vec2 warpOff = (nSample.rg - 0.5) * 0.0024;
-      vec2 rotUv = mat2(0.92, -0.39, 0.39, 0.92) * (vUv + warpOff);
+    // 3. Organic Multi-Lobe Walled Cities: Quantized Suburban Cottages, Per-Quarter Varied Streets & Shaded Curtain Wall!
+    if (urbanCore > 0.10) {
+      // Per-quarter subtle orientation variation so adjacent districts feel historically grown, not uniform tiles!
+      vec2 qCell = floor(vUv * 42.0);
+      float qAng = hash21(qCell) * 1.5708;
+      float cq = cos(qAng);
+      float sq = sin(qAng);
+      vec2 warpOff = (nSample.rg - 0.5) * 0.0028;
+      vec2 rotUv = mat2(cq, -sq, sq, cq) * (vUv + warpOff);
 
-      // Major stone avenues (coarse) vs dense individual pitched houses (fine 680x)
-      vec2 avUv = fract(rotUv * 220.0);
+      vec2 avUv = fract(rotUv * 240.0);
       float mainAvenue = 1.0 - smoothstep(0.035, 0.085, min(min(avUv.x, 1.0 - avUv.x), min(avUv.y, 1.0 - avUv.y)));
 
-      vec2 hUv = rotUv * vec2(660.0, 560.0);
+      vec2 hUv = rotUv * vec2(680.0, 580.0);
       vec2 bCell = floor(hUv);
       vec2 bf = fract(hUv);
       float bh = hash21(bCell);
       float bh2 = hash21(bCell + vec2(37.2, 91.7));
 
-      // Narrow cobblestone alleys + tiny sunlit courtyard gardens between pitched houses
-      float alley = 1.0 - smoothstep(0.08, 0.17, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y)));
-      float isPlaza = smoothstep(0.76, 0.90, urbanCore) * (1.0 - smoothstep(0.18, 0.42, length(avUv - 0.5)));
+      // Quantized per-house presence in suburban outskirts (crisp cottages on grass instead of semi-transparent blurry fade!)
+      float isInnerWalled = smoothstep(0.46, 0.52, urbanCore);
+      float suburbHouse = smoothstep(0.14, 0.20, urbanCore + (bh - 0.48) * 0.26) * (1.0 - mainAvenue * 0.5);
+      float uMask = mix(suburbHouse, 1.0, isInnerWalled);
+
+      float alley = 1.0 - smoothstep(0.08, 0.18, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y)));
+      float isPlaza = smoothstep(0.76, 0.90, urbanCore) * (1.0 - smoothstep(0.16, 0.40, length(avUv - 0.5)));
       float street = clamp(mainAvenue * 0.95 + alley * 0.72 + isPlaza * 0.85, 0.0, 1.0);
 
-      // Crisp 3D pitched roof shading (sunlit roof slope vs shaded roof slope!)
+      // 3D sunlit vs shadowed pitched roof ridge shading
       float pitchCoord = bh2 > 0.5 ? bf.x : bf.y;
-      float roofShade = mix(0.76, 1.18, smoothstep(0.42, 0.58, pitchCoord));
-      float wallRing = smoothstep(0.16, 0.25, urbanCore) * (1.0 - smoothstep(0.28, 0.39, urbanCore));
+      float roofShade = mix(0.72, 1.20, smoothstep(0.40, 0.60, pitchCoord));
+
+      // World-space shaded defensive stone curtain wall & outer ditch along the inner-city contour (urbanCore ~ 0.46..0.54)!
+      float wallBand = exp(-pow((urbanCore - 0.50) * 34.0, 2.0));
+      float wallShadow = exp(-pow((urbanCore - 0.455) * 42.0, 2.0));
 
       vec3 roofCol;
       vec3 streetCol;
       vec3 wallCol;
       if (uStyleMode == 4) {
-        // Chinese Imperial Courtyard Cities: slate-grey curved tile roofs, vermilion central palace halls & grey brick walls!
-        roofCol = (bh > 0.78 && urbanCore > 0.52) ? vec3(0.74, 0.24, 0.18) : mix(vec3(0.24, 0.28, 0.30), vec3(0.40, 0.43, 0.41), bh);
+        roofCol = (bh > 0.78 && urbanCore > 0.56) ? vec3(0.74, 0.24, 0.18) : mix(vec3(0.24, 0.28, 0.30), vec3(0.40, 0.43, 0.41), bh);
         streetCol = vec3(0.76, 0.70, 0.56);
-        wallCol = vec3(0.28, 0.24, 0.20);
+        wallCol = vec3(0.28, 0.25, 0.22);
       } else if (uStyleMode == 1) {
         roofCol = mix(vec3(0.60, 0.34, 0.22), vec3(0.46, 0.33, 0.24), bh);
         streetCol = vec3(0.84, 0.76, 0.60);
-        wallCol = vec3(0.30, 0.22, 0.14);
+        wallCol = vec3(0.32, 0.24, 0.16);
       } else if (uStyleMode == 3 || uStyleMode == 5) {
         roofCol = mix(vec3(0.24, 0.32, 0.42), vec3(0.56, 0.48, 0.30), bh);
         streetCol = vec3(0.10, 0.14, 0.20);
-        wallCol = vec3(0.76, 0.62, 0.34);
+        wallCol = vec3(0.78, 0.64, 0.36);
       } else {
-        // Skyrim / Political: warm terracotta tiles, weathered cedar shingle, limestone & slate roofs!
-        roofCol = bh < 0.48 ? vec3(0.60, 0.33, 0.22)
+        roofCol = bh < 0.46 ? vec3(0.60, 0.33, 0.22)
           : bh < 0.78 ? vec3(0.50, 0.44, 0.35)
-          : vec3(0.34, 0.38, 0.43);
-        streetCol = vec3(0.66, 0.60, 0.49);
-        wallCol = vec3(0.76, 0.72, 0.63);
+          : vec3(0.35, 0.39, 0.44);
+        streetCol = vec3(0.65, 0.59, 0.48);
+        wallCol = vec3(0.78, 0.74, 0.65);
       }
       roofCol *= mix(1.0, roofShade, zoomClose);
 
-      // Hide tiny village blobs at orbital distance; unveil rich dense city roofs & stone streets smoothly on zoom!
-      float tierVis = urbanCore > 0.45 ? mix(0.42, 0.96, zoomMid) : mix(0.0, 0.88, smoothstep(0.26, 0.62, uZoom));
+      // Hide tiny village footprints at distant orbit; unveil full intricate architectural town fabric as you descend!
+      float tierVis = urbanCore > 0.44 ? mix(0.44, 0.98, zoomMid) : mix(0.0, 0.92, smoothstep(0.24, 0.58, uZoom));
       vec3 cityFar = mix(roofCol, streetCol, 0.36);
       vec3 cityNear = mix(roofCol, streetCol, street * 0.86);
-      vec3 cityCol = mix(cityFar, cityNear, smoothstep(0.16, 0.56, uZoom));
-      cityCol = mix(cityCol, wallCol, wallRing * (0.42 + 0.50 * zoomClose));
+      vec3 cityCol = mix(cityFar, cityNear, smoothstep(0.16, 0.54, uZoom));
+
+      // Apply shaded outer curtain-wall rampart & moat shadow
+      cityCol = mix(cityCol, cityCol * 0.52, wallShadow * (0.35 + 0.45 * zoomClose));
+      cityCol = mix(cityCol, wallCol * 1.06, wallBand * (0.48 + 0.48 * zoomClose));
 
       vec3 litCity = (uStyleMode == 1 || uStyleMode == 4)
         ? cityCol * mix(0.82, 1.08, wrapLight * totalShadow)
-        : cityCol * (uAmbientColor * 1.12 + uSunColor * ndl * totalShadow * 1.15);
-      baseCol = mix(baseCol, litCity, uMask * tierVis);
+        : cityCol * (uAmbientColor * 1.12 + uSunColor * ndl * totalShadow * 1.16);
+      landCol = mix(landCol, litCity, uMask * tierVis);
     }
 
     // 4. Zoom-Revealed Fine Topographic Elevation Contours (invisible from orbit, crisp relief reading up close!)
@@ -578,10 +730,10 @@ void main() {
       float cVis = smoothstep(0.46, 0.86, uZoom) * smoothstep(0.08, 0.45, slope);
       float fineC = 1.0 - smoothstep(0.0, 0.06, abs(fract(alt * 34.0) - 0.5));
       vec3 cTint = (uStyleMode == 1 || uStyleMode == 4) ? vec3(0.24, 0.18, 0.12) : vec3(0.06, 0.08, 0.10);
-      baseCol = mix(baseCol, cTint, fineC * cVis * 0.22);
+      landCol = mix(landCol, cTint, fineC * cVis * 0.22);
     }
 
-    // ======================== RAZOR-SHARP SCREEN-SPACE DERIVATIVE BORDERS ========================
+    // ======================== SEPARATED FRONTIER vs COASTAL BORDERS (ZERO SALMON COAST HALO!) ========================
     if (uShowBorders > 0.5 && uMapMode != 1) {
       float lutRow = uMapMode == 3 ? 0.75 : 0.25;
       vec2 tc = vUv / uTexelSize - 0.5;
@@ -610,85 +762,221 @@ void main() {
         if (uMapMode == 2) fillAlpha = uFillOpacityPolitical;
         else if (uMapMode == 3) fillAlpha = smoothLut.a * 0.62;
 
-        // Smooth Euclidean SDF with subtle organic micro-contour warp (silky spline curves even at 4x close-up!)
-        float rDist = max(0.0, realmBorderDist + (detFine.b - 0.5) * 0.016);
+        // Land-vs-land inter-realm frontier SDF (1.0 everywhere on a single-empire coast -> ZERO salmon shoreline glow!)
+        float rDist = max(0.0, realmBorderDist + (detFine.b - 0.5) * 0.015);
         float pDist = max(0.0, provBorderDist + (detFine.b - 0.5) * 0.014);
         float fwR = max(fwidth(rDist), 0.007);
         float fwP = max(fwidth(pDist), 0.010);
 
-        // Tight refined inner border ribbon (keeps craggy terrain, farmlands & cities 100% crisp underneath!)
-        float innerBevel = (1.0 - smoothstep(0.03, 0.30, rDist));
-        float interiorFill = fillAlpha * (uMapMode == 0 ? 0.30 : 0.74);
-        float bevelBoost = uMapMode == 0 ? 0.40 : 0.22;
-        float combinedFill = clamp(interiorFill + innerBevel * bevelBoost, 0.0, 0.78);
-        // Slightly attenuate interior political tint over dense cities/farms when zoomed in close so architecture shines!
-        combinedFill *= mix(1.0, 0.45, smoothstep(0.18, 0.55, urbanCore) * zoomMid);
+        float frontierBevel = (1.0 - smoothstep(0.025, 0.28, rDist));
+        // Subtle sovereign coastal ribbon ONLY in bold Political/Diplomacy modes (never garish on Relief + Borders!)
+        float coastBevel = (1.0 - smoothstep(0.50, 0.545, coastDist)) * (uMapMode == 0 ? 0.14 : 0.34);
 
-        vec3 shadedFill = fillCol * mix(0.48, 1.24, clamp(wrapLight * ao * totalShadow, 0.0, 1.0));
-        baseCol = mix(baseCol, shadedFill, combinedFill * uBorderOpacity);
+        float interiorFill = fillAlpha * (uMapMode == 0 ? 0.22 : 0.72);
+        float bevelBoost = uMapMode == 0 ? 0.42 : 0.24;
+        float combinedFill = clamp(interiorFill + frontierBevel * bevelBoost + coastBevel * 0.32, 0.0, 0.76);
+        // Let zoomed-in cities & farmlands shine naturally without heavy political color wash
+        combinedFill *= mix(1.0, 0.38, smoothstep(0.16, 0.52, urbanCore) * zoomMid);
 
-        // Subtle crisp dashed subdivision lines
-        float provLine = 1.0 - smoothstep(0.02, 0.02 + fwP * 1.4, pDist);
+        vec3 shadedFill = fillCol * mix(0.50, 1.22, clamp(wrapLight * ao * totalShadow, 0.0, 1.0));
+        landCol = mix(landCol, shadedFill, combinedFill * uBorderOpacity);
+
+        // Delicate dashed internal subdivision lines
+        float provLine = 1.0 - smoothstep(0.02, 0.02 + fwP * 1.35, pDist);
         float provDash = smoothstep(0.32, 0.55, fract((vUv.x - vUv.y) * 140.0));
         vec3 provCol = (uStyleMode == 1 || uStyleMode == 4) ? vec3(0.24, 0.18, 0.12) : vec3(0.05, 0.08, 0.12);
-        baseCol = mix(baseCol, provCol, provLine * (0.14 + 0.16 * provDash) * uBorderOpacity);
+        landCol = mix(landCol, provCol, provLine * (0.12 + 0.14 * provDash) * uBorderOpacity);
 
-        // Razor-sharp outer territorial border stroke!
-        float outerLine = 1.0 - smoothstep(0.025, 0.025 + fwR * 2.1, rDist);
+        // Razor-sharp land-vs-land territorial frontier stroke (slimmer hand-inked nib on Parchment!)
+        float lineEdge = uStyleMode == 1 ? 0.018 : 0.024;
+        float outerLine = 1.0 - smoothstep(lineEdge, lineEdge + fwR * (uStyleMode == 1 ? 1.6 : 2.0), rDist);
         vec3 borderInk = uStyleMode == 3 ? mix(fillCol * 1.4, vec3(0.94, 0.78, 0.42), 0.48)
-          : uStyleMode == 4 ? vec3(0.73, 0.19, 0.14) // Traditional Vermilion Cinnabar (朱砂) Scroll Border!
+          : uStyleMode == 4 ? vec3(0.73, 0.19, 0.14)
           : uStyleMode == 5 ? mix(fillCol * 1.4, vec3(0.38, 0.90, 1.00), 0.38)
+          : uStyleMode == 1 ? mix(fillCol * 0.42, vec3(0.22, 0.15, 0.09), 0.55)
           : mix(fillCol * 0.28, vec3(0.06, 0.05, 0.04), 0.66);
-        baseCol = mix(baseCol, borderInk, outerLine * 0.94 * uBorderOpacity);
+        landCol = mix(landCol, borderInk, outerLine * (uStyleMode == 1 ? 0.80 : 0.94) * uBorderOpacity);
 
         // Explicit war frontline highlight ONLY where two realms were explicitly declared at war
         if (warMask > 0.12) {
           float pulse = 0.68 + 0.32 * sin(uTime * 3.4 + (vUv.x + vUv.y) * 32.0);
-          baseCol = mix(baseCol, vec3(0.90, 0.20, 0.16), warMask * outerLine * 0.88 * pulse);
+          landCol = mix(landCol, vec3(0.90, 0.20, 0.16), warMask * outerLine * 0.88 * pulse);
         }
 
         if (uSelectedRealm > 0.001 && abs(realmId - uSelectedRealm) < 0.002) {
-          baseCol += fillCol * innerBevel * 0.18 + vec3(0.22, 0.18, 0.09) * outerLine * 0.5;
+          landCol += fillCol * (frontierBevel * 0.16 + coastBevel * 0.12) + vec3(0.22, 0.18, 0.09) * outerLine * 0.45;
         }
         if (uSelectedProv > 0.001 && abs(provId - uSelectedProv) < 0.002) {
-          baseCol = mix(baseCol, vec3(1.0, 0.93, 0.72), 0.16 + provLine * 0.45);
+          landCol = mix(landCol, vec3(1.0, 0.93, 0.72), 0.16 + provLine * 0.42);
         }
         if (uHoveredProv > 0.001 && abs(provId - uHoveredProv) < 0.002) {
-          baseCol = mix(baseCol, vec3(1.0, 0.96, 0.84), 0.11 + provLine * 0.28);
+          landCol = mix(landCol, vec3(1.0, 0.96, 0.84), 0.11 + provLine * 0.26);
         }
       }
     }
 
-    // ======================== LANTERN-LIT NIGHT CITY CONSTELLATIONS ========================
+    // ======================== TWINKLING LANTERN-LIT NIGHT CITY CONSTELLATIONS ========================
     if (cityHeat > 0.05 && uCityLightBoost > 0.04) {
-      float nightGlow = mix(0.14, 1.45, uNightFactor);
-      float urbanGrid = smoothstep(0.36, 0.84, detFine.g) * 0.65 + 0.35;
-      baseCol += vec3(1.0, 0.74, 0.32) * pow(cityHeat, 1.35) * urbanGrid * nightGlow * uCityLightBoost * 0.78;
+      float nightGlow = mix(0.10, 1.48, uNightFactor);
+      float lanternCluster = smoothstep(0.32, 0.82, detFine.g) * 0.72 + 0.28;
+      float flicker = 0.92 + 0.08 * sin(uTime * 3.5 + vUv.x * 190.0 + vUv.y * 230.0);
+      landCol += vec3(1.0, 0.74, 0.32) * pow(cityHeat, 1.35) * lanternCluster * flicker * nightGlow * uCityLightBoost * 0.82;
     }
   }
 
-  // ======================== FOG OF WAR (ALLSIM DISCOVERY SHROUD) ========================
+  // Smooth anti-aliased ocean-to-land transition (eliminates jagged pixel coastal edges at any zoom!)
+  vec3 baseCol = mix(oceanCol, landCol, landMix);
+
+  // ======================== NOISE-FEATHERED ORGANIC FOG OF WAR (ALLSIM DISCOVERY SHROUD) ========================
   if (uFogEnabled > 0.5) {
-    float shroud = 1.0 - smoothstep(0.12, 0.72, fogVis);
-    float rumored = smoothstep(0.12, 0.55, fogVis) * (1.0 - smoothstep(0.55, 0.88, fogVis));
+    float fogNoise = texture(uNoiseTex, vUv * 2.4 + uWindOffset * 0.45).r;
+    float fogFine  = texture(uNoiseTex, vUv * 6.2 - uWindOffset * 0.25).g;
+    float warpedFog = clamp(fogVis + (fogNoise - 0.5) * 0.22 + (fogFine - 0.5) * 0.10, 0.0, 1.0);
+    float shroud = 1.0 - smoothstep(0.14, 0.66, warpedFog);
+    float rumored = smoothstep(0.14, 0.52, warpedFog) * (1.0 - smoothstep(0.52, 0.86, warpedFog));
     float luma = dot(baseCol, vec3(0.299, 0.587, 0.114));
     vec3 sepiaMuted = vec3(luma) * (uStyleMode == 1 || uStyleMode == 4 ? vec3(0.95, 0.88, 0.74) : vec3(0.55, 0.62, 0.72));
     baseCol = mix(baseCol, sepiaMuted, rumored * 0.58);
-    vec3 terraIncognita = uStyleMode == 1 ? vec3(0.76, 0.69, 0.55)
+    vec3 terraIncognita = uStyleMode == 1 ? vec3(0.75, 0.70, 0.58)
       : uStyleMode == 4 ? vec3(0.86, 0.82, 0.72)
       : vec3(0.04, 0.07, 0.11);
-    float fogNoise = texture(uNoiseTex, vUv * 2.5 + uWindOffset * 0.45).r;
-    baseCol = mix(baseCol, terraIncognita + (fogNoise - 0.5) * 0.08, shroud * 0.92);
+    baseCol = mix(baseCol, terraIncognita + (fogNoise - 0.5) * 0.07 + (fogFine - 0.5) * 0.03, shroud * 0.94);
+  }
+
+  // ======================== AERIAL PERSPECTIVE & DAWN/GOLDEN HOUR MIE SUN-RIM ========================
+  float camDist = length(uCameraPos - vWorldPos);
+  float heightFactor = 1.0 - clamp(vWorldPos.y * 2.4, 0.0, 0.65);
+  float haze = smoothstep(1.85, 4.4, camDist) * 0.44 * heightFactor;
+  vec3 hazeCol = mix(uFogColor, uSkyHorizon, 0.45);
+  // Subtle forward-scattered atmospheric sun glow during Dawn & Golden Hour!
+  float mie = pow(max(0.0, dot(-V, L)), 4.0) * (1.0 - uPaperGrain * 0.75) * (1.0 - uNightFactor * 0.8);
+  hazeCol += uSunColor * mie * 0.18;
+  baseCol = mix(baseCol, hazeCol, clamp(haze, 0.0, 0.72));
+
+  fragColor = vec4(baseCol, 1.0);
+}
+`;
+
+// ======================== DEPTH-TESTED 3D TERRAIN-HUGGING SPLINE ROADS & SEA LANES ========================
+// Physically occluded by foreground mountain peaks via WebGL2 Z-buffer + polygonOffset!
+export const ROAD_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aUv;
+layout(location = 1) in vec2 aNormal; // Perpendicular offset direction in UV space
+layout(location = 2) in vec4 aMeta;   // x=across(-1..1), y=alongUvDist, z=kind(0=road,1=pass,2=lane,3=sea,4=highlight), w=discovered(0/1)
+
+uniform mat4 uViewProj;
+uniform sampler2D uTerrainTex;
+uniform float uSeaLevel;
+uniform float uReliefScale;
+uniform float uRoadScale; // Scales gracefully with camera distance
+
+out vec2 vUv;
+out vec4 vMeta;
+out vec3 vWorldPos;
+
+void main() {
+  float kind = aMeta.z;
+  float widthMult = kind > 3.5 ? 2.15 : kind > 2.5 ? 0.92 : kind > 1.5 ? 0.68 : kind > 0.5 ? 0.92 : 1.15;
+  vec2 uv = clamp(aUv + aNormal * (uRoadScale * widthMult), 0.002, 0.998);
+  vUv = uv;
+  vMeta = aMeta;
+
+  float elev = texture(uTerrainTex, uv).r;
+  float alt = max(0.0, (elev - uSeaLevel) / max(0.001, 1.0 - uSeaLevel));
+  // Sea lanes float gently over water; land roads hug displaced mountain height with minimal lift
+  float wy = (kind > 2.5 && kind < 3.5)
+    ? (alt > 0.0 ? pow(alt, 1.22) * uReliefScale + 0.0012 : 0.0014)
+    : (alt > 0.0 ? pow(alt, 1.22) * uReliefScale + 0.0014 : 0.0012);
+
+  vec3 wp = vec3(uv.x * 2.0 - 1.0, wy, uv.y * 2.0 - 1.0);
+  vWorldPos = wp;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const ROAD_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+in vec4 vMeta;
+in vec3 vWorldPos;
+
+uniform sampler2D uBorderTex;
+uniform float uFogEnabled;
+uniform float uZoom;
+uniform float uTime;
+uniform vec4 uRoadColor;
+uniform vec4 uRoadCasing;
+uniform vec4 uSeaLaneColor;
+uniform vec4 uHighlightColor;
+uniform vec3 uFogColor;
+uniform vec3 uCameraPos;
+
+out vec4 fragColor;
+
+void main() {
+  float across = abs(vMeta.x);
+  float along = vMeta.y;
+  float kind = vMeta.z;
+  float discovered = vMeta.w;
+
+  float fogFade = 1.0;
+  if (uFogEnabled > 0.5) {
+    if (discovered < 0.5) discard;
+    float fVis = texture(uBorderTex, vUv).a;
+    fogFade = smoothstep(0.28, 0.66, fVis);
+    if (fogFade < 0.02) discard;
+  }
+
+  // Tier-2 local country lanes stay hidden at distant orbit and smoothly appear as you zoom closer!
+  float alpha = fogFade;
+  if (kind > 1.5 && kind < 2.5) {
+    alpha *= smoothstep(0.22, 0.42, uZoom) * 0.84;
+    if (alpha < 0.02) discard;
+  }
+
+  // Smooth anti-aliased edge + cartographic dark casing stroke
+  float aa = max(0.08, fwidth(across) * 1.4);
+  float edgeMask = 1.0 - smoothstep(1.0 - aa, 1.0, across);
+  if (edgeMask < 0.02) discard;
+
+  vec3 col;
+  if (kind > 3.5) {
+    // Highlighted planned itinerary route (animated marching gold dashes!)
+    float dash = smoothstep(0.28, 0.38, fract(along * 85.0 - uTime * 0.95));
+    float casing = smoothstep(0.44, 0.62, across);
+    col = mix(uHighlightColor.rgb, vec3(0.05, 0.06, 0.08), casing * 0.92);
+    alpha *= mix(0.35, 1.0, dash) * edgeMask;
+  } else if (kind > 2.5) {
+    // Maritime sea lane (crisp dotted nautical track)
+    float dash = smoothstep(0.42, 0.52, fract(along * 78.0));
+    col = uSeaLaneColor.rgb;
+    alpha *= uSeaLaneColor.a * dash * edgeMask * clamp(0.65 + uZoom * 0.35, 0.65, 1.0);
+  } else if (kind > 1.5) {
+    // Tier-2 secondary country lane (subtle dashed casing + road line)
+    float dash = smoothstep(0.30, 0.42, fract(along * 145.0));
+    float casing = smoothstep(0.46, 0.68, across);
+    col = mix(uRoadColor.rgb, uRoadCasing.rgb, casing * 0.82);
+    alpha *= dash * edgeMask * 0.85;
+  } else if (kind > 0.5) {
+    // Mountain pass trail (dashed imperial highway)
+    float dash = smoothstep(0.24, 0.36, fract(along * 115.0));
+    float casing = smoothstep(0.46, 0.68, across);
+    col = mix(uRoadColor.rgb, uRoadCasing.rgb, casing * 0.86);
+    alpha *= mix(0.25, 1.0, dash) * edgeMask * clamp(0.76 + uZoom * 0.22, 0.76, 0.98);
+  } else {
+    // Tier-1 Imperial Highway (gilded core + dark cartographic casing!)
+    float casing = smoothstep(0.48, 0.70, across);
+    col = mix(uRoadColor.rgb, uRoadCasing.rgb, casing * 0.88);
+    alpha *= edgeMask * clamp(0.78 + uZoom * 0.20, 0.78, 0.98);
   }
 
   float camDist = length(uCameraPos - vWorldPos);
-  float haze = smoothstep(1.85, 4.2, camDist) * 0.38;
-  baseCol = mix(baseCol, uFogColor, haze);
+  float haze = smoothstep(1.9, 4.4, camDist) * 0.42;
+  col = mix(col, uFogColor, haze);
 
-  float edgeFade = smoothstep(0.78, 0.99, max(abs(vWorldPos.x), abs(vWorldPos.z)));
-  baseCol = mix(baseCol, uFogColor, edgeFade);
-
-  fragColor = vec4(baseCol, 1.0);
+  if (alpha < 0.015) discard;
+  fragColor = vec4(col, alpha);
 }
 `;
 
@@ -757,7 +1045,6 @@ void main() {
   float fogBoost = uFogEnabled > 0.5 ? (1.0 - smoothstep(0.10, 0.68, fogVis)) * 0.36 : 0.0;
 
   float effectiveDensity = clamp(uCloudDensity + fogBoost, 0.0, 1.0);
-  // Crisp sculpted cloud banks with clear air between them (never milky blur over the whole terrain!)
   float thresh = mix(0.76, 0.42, effectiveDensity);
   float alpha = smoothstep(thresh, thresh + 0.18, baseN);
 
@@ -765,13 +1052,11 @@ void main() {
   float alt = max(0.0, (elev - uSeaLevel) / max(0.001, 1.0 - uSeaLevel));
   float peakH = alt > 0.0 ? pow(alt, 1.22) * uReliefScale : 0.0;
 
-  // In Chinese Cultivation Scroll (uStyleMode == 4), cloud-sea gracefully parts around mountain summits so peaks pierce clear!
   float peakClear = uStyleMode == 4
     ? smoothstep(uCloudAltitude + 0.01, uCloudAltitude - 0.06, peakH)
     : smoothstep(uCloudAltitude + 0.05, uCloudAltitude - 0.03, peakH);
   alpha *= mix(uStyleMode == 4 ? 0.06 : 0.25, 1.0, peakClear);
 
-  // Skyrim Dive-Through Parting around camera focal point when zooming down into valleys
   float distToFocus = length(vWorldPos.xz - uCameraTargetXZ);
   float partAperture = mix(1.0, smoothstep(0.14, 0.56, distToFocus), uZoomParting * 0.90 * (1.0 - fogBoost * 2.0));
   alpha *= partAperture;
@@ -831,7 +1116,7 @@ out vec4 fragColor;
 
 void main() {
   float d = length(gl_PointCoord - 0.5);
-  float soft = 1.0 - smoothstep(0.12, 0.50, d);
+  float soft = smoothstep(0.5, 0.08, d);
   float a = soft * vAlpha * uParticleOpacity;
   if (a < 0.01) discard;
   fragColor = vec4(uParticleColor, a);

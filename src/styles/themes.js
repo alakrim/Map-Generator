@@ -91,17 +91,17 @@ export const MAP_STYLES = {
     shaderMode: 1,
     swatch: ['#e2d2b0', '#c8b080', '#6e4e2e', '#9c2f24'],
     reliefScale: 0.15,
-    waterTint: [0.76, 0.70, 0.57],
-    shallowTint: [0.83, 0.77, 0.63],
-    fogColor: [0.78, 0.72, 0.58],
-    skyTop: [0.72, 0.65, 0.52],
-    skyHorizon: [0.79, 0.73, 0.59],
+    waterTint: [0.64, 0.69, 0.64],
+    shallowTint: [0.76, 0.78, 0.70],
+    fogColor: [0.73, 0.72, 0.63],
+    skyTop: [0.68, 0.67, 0.58],
+    skyHorizon: [0.74, 0.73, 0.64],
     cloudColor: [0.97, 0.93, 0.84],
     cloudShadowColor: [0.58, 0.49, 0.36],
     cloudOpacity: 0.38,
-    borderOpacity: 0.90,
-    fillOpacityHybrid: 0.18,
-    fillOpacityPolitical: 0.52,
+    borderOpacity: 0.86,
+    fillOpacityHybrid: 0.16,
+    fillOpacityPolitical: 0.48,
     contourStrength: 0.25,
     paperGrain: 0.90,
     coastalRipples: 1.0,
@@ -245,6 +245,30 @@ export const MAP_STYLES = {
 };
 
 export const STYLE_LIST = Object.values(MAP_STYLES);
+
+/**
+ * Register or override a custom cartographic style at runtime (Universal SDK Plugin API).
+ * Extends any existing base style (default 'skyrim') so host projects only specify overrides.
+ */
+export function registerStyle(styleDef) {
+  if (!styleDef || typeof styleDef !== 'object' || !styleDef.id) {
+    throw new Error('registerStyle(styleDef) requires an object with a unique string `id`.');
+  }
+  const base = MAP_STYLES[styleDef.base] || MAP_STYLES.skyrim;
+  const merged = {
+    ...base,
+    ...styleDef,
+    overlay: {
+      ...base.overlay,
+      ...(styleDef.overlay || {}),
+    },
+  };
+  MAP_STYLES[merged.id] = merged;
+  const idx = STYLE_LIST.findIndex((s) => s.id === merged.id);
+  if (idx >= 0) STYLE_LIST[idx] = merged;
+  else STYLE_LIST.push(merged);
+  return merged;
+}
 
 export const MAP_MODES = [
   { id: 'hybrid',    label: 'Relief + Borders', desc: 'Crisp 3D World Relief + Explicit Territory Borders' },

@@ -45,13 +45,14 @@ function stripModuleSyntax(code, filePath) {
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'styles/studio.css'), 'utf8');
 
-const bundledJs = `(() => {\n'use strict';\n${MODULES.map((m) => stripModuleSyntax(fs.readFileSync(path.join(root, m), 'utf8'), m)).join('\n')}\n})();`;
+const bundledJs = `(() => {\n'use strict';\n${MODULES.map((m) => stripModuleSyntax(fs.readFileSync(path.join(root, m), 'utf8'), m)).join('\n')}\n})();`
+  .replace(/<\/script/gi, '<\\/script');
 
 // Replace external stylesheets & module script with inline equivalents
 const standaloneHtml = html
   .replace(/<link\s+rel="stylesheet"\s+href="\.\/styles\/fonts\.css"\s*\/?>/i, '')
   .replace(/<link\s+rel="stylesheet"\s+href="\.\/styles\/studio\.css"\s*\/?>/i, `<style>\n${css}\n</style>`)
-  .replace(/<script\s+type="module"\s+src="\.\/src\/ui\/studio\.js"><\/script>/i, `<script>\n${bundledJs}\n</script>`);
+  .replace(/<script\s+type="module"\s+src="\.\/src\/ui\/studio\.js"><\/script>/i, () => `<script>\n${bundledJs}\n</script>`);
 
 const distDir = path.join(root, 'dist');
 fs.mkdirSync(distDir, { recursive: true });

@@ -643,28 +643,58 @@ engine.on('select', (payload) => {
   renderDossier(payload);
 });
 
-engine.on('hover', (info) => {
-  if (!info || !info.hit) {
-    $('telemetry-place').textContent = 'Open Atlas';
-    return;
-  }
+function updateTelemetryUI(info) {
+  if (!info) return;
   const latStr = `${Math.abs(info.lat).toFixed(1)}°${info.lat >= 0 ? 'N' : 'S'}`;
   const lonStr = `${Math.abs(info.lon).toFixed(1)}°${info.lon >= 0 ? 'E' : 'W'}`;
+  if (info.shrouded) {
+    $('telemetry-coords').textContent = `${latStr} · ${lonStr} · ???`;
+    $('telemetry-place').textContent = 'Terra Incognita';
+    return;
+  }
   const elevStr = `${info.elevationMeters}m`;
   $('telemetry-coords').textContent = `${latStr} · ${lonStr} · ${elevStr}`;
-  if (info.settlement) {
+  if (info.marker?.label) {
+    $('telemetry-place').textContent = info.marker.label;
+  } else if (info.settlement) {
     $('telemetry-place').textContent = `${info.settlement.name} (${info.settlement.kind})`;
   } else if (info.province && info.realm) {
-    $('telemetry-place').textContent = `${info.province.name} · ${info.realm.name}`;
+    const provLabel = /^District\s+\d+$/i.test(info.province.name || '') ? (info.biomeName || info.province.name) : info.province.name;
+    $('telemetry-place').textContent = `${provLabel} · ${info.realm.name}`;
   } else {
-    $('telemetry-place').textContent = info.biomeName;
+    $('telemetry-place').textContent = info.biomeName || 'Open Atlas';
   }
+}
+
+let isCursorOverMap = false;
+let lastCenterTeleMs = 0;
+
+engine.glCanvas.addEventListener('pointerleave', () => {
+  isCursorOverMap = false;
+  updateTelemetryUI(engine.getCenterTelemetry());
+});
+
+engine.on('hover', (info) => {
+  isCursorOverMap = true;
+  if (!info || !info.hit) {
+    updateTelemetryUI(engine.getCenterTelemetry());
+    return;
+  }
+  updateTelemetryUI(info);
 });
 
 let lastLodKey = '';
 engine.on('frame', ({ yaw, zoom = 0, distance = 1.94 }) => {
   const deg = (yaw * 180) / Math.PI;
   $('compass-svg').style.transform = `rotate(${deg.toFixed(1)}deg)`;
+
+  if (!isCursorOverMap) {
+    const now = performance.now();
+    if (now - lastCenterTeleMs > 180) {
+      lastCenterTeleMs = now;
+      updateTelemetryUI(engine.getCenterTelemetry());
+    }
+  }
 
   let tier = 'ORBITAL';
   let desc = 'Continents · Major Cities';
@@ -814,27 +844,37 @@ $('btn-tilt-top').addEventListener('click', () => engine.adjustPitch(0.28));
 $('btn-reset-view').addEventListener('click', () => engine.resetView());
 
 // Export Modal
-const SDK_SNIPPET = `import { createMapEngine } from './Map-Generator/src/index.js';
+const SDK_SNIPPET = `<!-- Option A: 3-Line Universal Shadow-DOM Web Component (Vanilla, React, Vue, Capacitor) -->
+<script type="module" src="./dist/atlas-sdk.js"></script>
+<atlas-map
+  id="world-map"
+  style-id="xianxia"
+  landform="karst_peaks"
+  climate="misty_highland"
+  scope="political"
+  prompt="Title: Cloudrest Peaks. Faction: Azure Cloud Sect in the east."
+  controls
+></atlas-map>
 
-const map = createMapEngine(document.getElementById('map-root'), {
-  style: 'xianxia', // skyrim | xianxia | parchment | political | warroom | orbital
-  mode: 'hybrid',   // hybrid | terrain | political | diplomacy | fog
-});
+<!-- Option B: JavaScript SDK & Sub-5ms Live AllSim Turn Sync -->
+<script type="module">
+  import { createMapEngine } from './dist/atlas-sdk.js'; // or './src/index.js'
 
-// Option A: Strict Spec Text-to-Map (never fabricates factions; returns missing fields if incomplete)
-const res = map.loadFromText("Title: Jade Peaks...", {
-  landform: 'karst_peaks',
-  climateId: 'misty_highland',
-  style: 'xianxia',
-  scope: 'physical', // or 'political' with explicit realms
-});
-if (!res.ok) console.log('Ask user for mandatory fields:', res.missing);
+  const map = createMapEngine(document.getElementById('map-root'), {
+    style: 'warroom', // xianxia | skyrim | parchment | political | warroom | orbital
+    mode: 'fog',
+  });
 
-// Option B: Feed an AllSim Run state directly (zero invention + live Fog of War!)
-map.loadAllSim(allSimRunState, {
-  actorId: allSimRunState.meta.ui.userActorId,
-  fogOfWar: true,
-});`;
+  // Initial load + incremental turn sync (patches clock, Fog of War & diplomacy in <5ms!)
+  map.syncAllSim(allSimRunState, {
+    actorId: allSimRunState.player?.characterId,
+    fogOfWar: true,
+  });
+
+  // Host interactive markers & zero-battery background pause
+  map.setMarkers([{ id: 'fleet', u: 0.48, v: 0.52, label: 'Royal Fleet', glyph: '⚓', pulse: true }]);
+  map.on('markerClick', ({ marker }) => console.log('Clicked marker:', marker.id));
+</script>`;
 
 $('btn-export-open').addEventListener('click', () => {
   $('sdk-snippet').textContent = SDK_SNIPPET;

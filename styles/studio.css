@@ -1153,6 +1153,36 @@ body[data-ui-theme="parchment"] .code-box {
   background: rgba(60, 42, 22, 0.09);
 }
 
+/* Custom Subtle Theme-Aware Scrollbars (eliminates harsh OS white bars in War Room & Obsidian) */
+.dossier-card,
+.drawer-pane,
+.code-box {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.dossier-card::-webkit-scrollbar,
+.drawer-pane::-webkit-scrollbar,
+.code-box::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.dossier-card::-webkit-scrollbar-track,
+.drawer-pane::-webkit-scrollbar-track,
+.code-box::-webkit-scrollbar-track {
+  background: transparent;
+}
+.dossier-card::-webkit-scrollbar-thumb,
+.drawer-pane::-webkit-scrollbar-thumb,
+.code-box::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+.dossier-card::-webkit-scrollbar-thumb:hover,
+.drawer-pane::-webkit-scrollbar-thumb:hover,
+.code-box::-webkit-scrollbar-thumb:hover {
+  background: var(--accent);
+}
+
 .studio-toast {
   position: fixed;
   top: 74px;

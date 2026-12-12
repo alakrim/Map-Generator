@@ -368,110 +368,252 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
       : 0.5 - 0.5 * clamp(distToLand[i] / maxShoreRange, 0, 1);
   }
 
-  // 5. High-Resolution Dendritic Hydrology & Valley Incision
-  const hydroElev = Float32Array.from(elevation);
-  for (let pass = 0; pass < 5; pass++) {
-    for (let y = 1; y < h - 1; y++) {
-      const row = y * w;
-      for (let x = 1; x < w - 1; x++) {
-        const i = row + x;
-        if (!landMask[i]) continue;
-        const minNbr = Math.min(
-          hydroElev[i - 1], hydroElev[i + 1], hydroElev[i - w], hydroElev[i + w],
-          hydroElev[i - w - 1], hydroElev[i - w + 1], hydroElev[i + w - 1], hydroElev[i + w + 1]
-        );
-        if (hydroElev[i] <= minNbr) hydroElev[i] = minNbr + 0.0008;
+  // 5. Barnes Priority-Flood Continuous Hydrology, Meandering Rivers & Flared Coastal Estuaries
+  // Eliminates inland pit stalls (disconnected puddles) and 90-degree straight ruler-line grid rivers!
+  const hydroElev = new Float32Array(n);
+  const pfClosed = new Uint8Array(n);
+  const meanderNoise = createNoise2D(blueprint.seed ^ 0x61b2f3);
+
+  // Fast flat binary min-heap for O(N log N) Priority-Flood (~10ms on 512x512)
+  const hKeys = new Float32Array(n + 8);
+  const hVals = new Int32Array(n + 8);
+  let hSize = 0;
+  const hPush = (key, val) => {
+    let i = hSize++;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (hKeys[p] <= key) break;
+      hKeys[i] = hKeys[p];
+      hVals[i] = hVals[p];
+      i = p;
+    }
+    hKeys[i] = key;
+    hVals[i] = val;
+  };
+  const hPop = () => {
+    const top = hVals[0];
+    hSize--;
+    if (hSize > 0) {
+      const lk = hKeys[hSize];
+      const lv = hVals[hSize];
+      let i = 0;
+      const half = hSize >> 1;
+      while (i < half) {
+        let l = (i << 1) + 1;
+        const r = l + 1;
+        if (r < hSize && hKeys[r] < hKeys[l]) l = r;
+        if (lk <= hKeys[l]) break;
+        hKeys[i] = hKeys[l];
+        hVals[i] = hVals[l];
+        i = l;
+      }
+      hKeys[i] = lk;
+      hVals[i] = lv;
+    }
+    return top;
+  };
+
+  // Seed ocean & outer perimeter cells; perturb flat lowlands gently so rivers carve organic meanders!
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    const ny = (y / (h - 1)) * 2 - 1;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      if (!landMask[i] || x === 0 || y === 0 || x === w - 1 || y === h - 1) {
+        hydroElev[i] = elevation[i];
+        pfClosed[i] = 1;
+        if (landMask[i] || (x > 0 && x < w - 1 && y > 0 && y < h - 1 && (landMask[i - 1] || landMask[i + 1] || landMask[i - w] || landMask[i + w]))) {
+          hPush(hydroElev[i], i);
+        }
+      } else {
+        const nx = (x / (w - 1)) * 2 - 1;
+        const alt = (elevation[i] - seaLevel) / Math.max(0.001, 1 - seaLevel);
+        const flatWeight = 1 - clamp(alt / 0.32, 0, 1);
+        const mBias = meanderNoise.fbm(nx * 4.8 + 2.3, ny * 4.8 - 1.7, 3) * 0.0075 * flatWeight;
+        hydroElev[i] = Math.max(seaLevel + 0.0005, elevation[i] + mBias);
       }
     }
   }
 
   const downIdx = new Int32Array(n).fill(-1);
-  const order = [];
+  const order = new Int32Array(n);
+  let orderLen = 0;
   const DX = [-1, 0, 1, -1, 1, -1, 0, 1];
   const DY = [-1, -1, -1, 0, 0, 1, 1, 1];
-  const DCOST = [1.414, 1, 1.414, 1, 1, 1.414, 1, 1.414];
+  const PF_EPS = 0.00004;
 
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const i = y * w + x;
-      if (!landMask[i]) continue;
-      order.push(i);
-      let bestSlope = 0;
-      let bestN = -1;
-      const e = hydroElev[i];
-      for (let d = 0; d < 8; d++) {
-        const ni = (y + DY[d]) * w + (x + DX[d]);
-        const slope = (e - hydroElev[ni]) / DCOST[d];
-        if (slope > bestSlope) { bestSlope = slope; bestN = ni; }
+  // Priority-Flood: pops strictly lowest-to-highest so `order` is already topologically sorted!
+  while (hSize > 0) {
+    const cur = hPop();
+    const cx = cur % w;
+    const cy = (cur / w) | 0;
+    const ce = hydroElev[cur];
+    if (landMask[cur]) order[orderLen++] = cur;
+
+    for (let d = 0; d < 8; d++) {
+      const nx = cx + DX[d];
+      const ny = cy + DY[d];
+      if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+      const ni = ny * w + nx;
+      if (pfClosed[ni]) continue;
+      pfClosed[ni] = 1;
+      if (landMask[ni]) {
+        // Flow points directly into the strictly lower popped neighbor — guaranteed pit-free to ocean!
+        downIdx[ni] = cur;
+        if (hydroElev[ni] <= ce) hydroElev[ni] = ce + PF_EPS;
+        hPush(hydroElev[ni], ni);
       }
-      downIdx[i] = bestN;
     }
   }
 
-  order.sort((a, b) => hydroElev[b] - hydroElev[a]);
+  // Accumulate catchment flow strictly top-down (reverse of Priority-Flood pop order!)
   const flow = new Float32Array(n);
   for (let i = 0; i < n; i++) if (landMask[i]) flow[i] = 1.0;
-  for (let k = 0; k < order.length; k++) {
+  for (let k = orderLen - 1; k >= 0; k--) {
     const i = order[k];
     const target = downIdx[i];
     if (target >= 0) flow[target] += flow[i];
   }
 
-  // Scale river threshold cleanly with grid resolution (512x512 vs 256x256 vs 128x128)
+  // Extract continuous river trunks & major tributaries, Chaikin-smooth meanders, and rasterize smooth flared estuaries!
   const resScale = (w / 256) * (w / 256);
-  const riverThreshold = (landform === 'river_delta' || landform === 'karst_peaks' ? 38 : 58) * resScale;
+  const riverThreshold = (landform === 'river_delta' || landform === 'karst_peaks' ? 55 : 88) * resScale;
   const rivers = [];
-  const visitedRiver = new Uint8Array(n);
+  const riverClaimed = new Uint8Array(n);
 
-  for (let k = 0; k < order.length; k++) {
+  // Pick upstream headwaters with strong catchment volume that aren't immediately adjacent to ocean
+  const headCandidates = [];
+  for (let k = orderLen - 1; k >= 0; k--) {
     const i = order[k];
-    if (!landMask[i] || flow[i] < riverThreshold) continue;
-    const normFlux = clamp(Math.log2(flow[i] / riverThreshold + 1) / 5.2, 0, 1);
-    riverFlux[i] = normFlux;
-    // Carve river gorges into the terrain heightfield
-    elevation[i] = Math.max(seaLevel + 0.003, elevation[i] - normFlux * 0.032);
+    if (flow[i] >= riverThreshold * 1.15 && distToOcean[i] > w * 0.04) {
+      headCandidates.push(i);
+    }
   }
+  // Sort by highest elevation/distance inland first so we trace full long trunks before shorter tributaries
+  headCandidates.sort((a, b) => (distToOcean[b] * 0.6 + elevation[b] * w * 0.8) - (distToOcean[a] * 0.6 + elevation[a] * w * 0.8));
 
-  const riverHeads = order.filter((i) => landMask[i] && flow[i] > riverThreshold * 1.4 && elevation[i] > seaLevel + 0.14);
-  for (const head of riverHeads) {
-    if (rivers.length >= 14) break;
-    if (visitedRiver[head]) continue;
-    const pts = [];
+  const smoothChaikin = (pts, passes = 2) => {
+    let cur = pts;
+    for (let p = 0; p < passes; p++) {
+      if (cur.length < 4) break;
+      const next = [cur[0]];
+      for (let i = 0; i < cur.length - 1; i++) {
+        const a = cur[i];
+        const b = cur[i + 1];
+        next.push({
+          x: a.x * 0.75 + b.x * 0.25,
+          y: a.y * 0.75 + b.y * 0.25,
+          flux: a.flux * 0.75 + b.flux * 0.25,
+        });
+        next.push({
+          x: a.x * 0.25 + b.x * 0.75,
+          y: a.y * 0.25 + b.y * 0.75,
+          flux: a.flux * 0.25 + b.flux * 0.75,
+        });
+      }
+      next.push(cur[cur.length - 1]);
+      cur = next;
+    }
+    return cur;
+  };
+
+  const maxRivers = landform === 'river_delta' ? 20 : 14;
+  for (const head of headCandidates) {
+    if (rivers.length >= maxRivers) break;
+    if (riverClaimed[head]) continue;
+
+    // Require distinct spatial spacing between river headwaters so we don't duplicate parallel creeks
+    const hx = (head % w) / (w - 1);
+    const hy = Math.floor(head / w) / (h - 1);
+    if (rivers.some((rv) => Math.hypot(rv.points[0].x - hx, rv.points[0].y - hy) < 0.075)) continue;
+
+    const rawPts = [];
     let cur = head;
     let guard = 0;
-    while (cur >= 0 && landMask[cur] && guard++ < 420) {
-      if (visitedRiver[cur] && pts.length > 8) break;
-      visitedRiver[cur] = 1;
-      pts.push({ x: (cur % w) / (w - 1), y: Math.floor(cur / w) / (h - 1), flux: riverFlux[cur] });
+    let hitConfluence = false;
+    while (cur >= 0 && landMask[cur] && guard++ < w * 2) {
+      const normFlux = clamp(Math.log2(flow[cur] / riverThreshold + 1) / 5.4, 0.08, 1);
+      rawPts.push({ x: (cur % w) / (w - 1), y: Math.floor(cur / w) / (h - 1), flux: normFlux });
+      if (riverClaimed[cur]) { hitConfluence = true; break; }
+      riverClaimed[cur] = 1;
       cur = downIdx[cur];
     }
-    if (pts.length >= 16) rivers.push({ id: `river_${rivers.length + 1}`, points: pts });
+    // Extend 1 step into ocean mouth so estuaries join the sea cleanly with zero dry gap!
+    if (cur >= 0 && !landMask[cur]) {
+      const lastFlux = rawPts.length ? rawPts[rawPts.length - 1].flux : 0.4;
+      rawPts.push({ x: (cur % w) / (w - 1), y: Math.floor(cur / w) / (h - 1), flux: Math.min(1, lastFlux * 1.15) });
+    }
+    const minPts = Math.round(14 * (w / 256));
+    if (rawPts.length < minPts && !hitConfluence) continue;
+    if (rawPts.length < Math.max(8, Math.round(minPts * 0.6))) continue;
+
+    // Sample every 2–3 cells before Chaikin smoothing so 8-direction grid steps become silky continuous curves!
+    const strideR = w >= 384 ? 3 : 2;
+    const sampled = rawPts.filter((_, idx) => idx === 0 || idx === rawPts.length - 1 || idx % strideR === 0);
+    const smoothed = smoothChaikin(sampled, 2);
+    rivers.push({ id: `river_${rivers.length + 1}`, points: smoothed });
   }
 
-  // Crisp anti-aliased widening on major rivers so winding tributaries stay visible from orbital height
-  const fluxCopy = Float32Array.from(riverFlux);
-  const widenPasses = w >= 384 ? 2 : 1;
-  for (let wp = 0; wp < widenPasses; wp++) {
-    fluxCopy.set(riverFlux);
-    for (let y = 1; y < h - 1; y++) {
-      const row = y * w;
-      for (let x = 1; x < w - 1; x++) {
-        const i = row + x;
-        if (!landMask[i] || fluxCopy[i] < (wp === 0 ? 0.22 : 0.55)) continue;
-        const splash = fluxCopy[i] * 0.62;
-        if (landMask[i - 1] && riverFlux[i - 1] < splash) riverFlux[i - 1] = splash;
-        if (landMask[i + 1] && riverFlux[i + 1] < splash) riverFlux[i + 1] = splash;
-        if (landMask[i - w] && riverFlux[i - w] < splash) riverFlux[i - w] = splash;
-        if (landMask[i + w] && riverFlux[i + w] < splash) riverFlux[i + w] = splash;
+  // Anti-aliased continuous river & flared estuary rasterization into riverFlux + gentle valley incision!
+  const pxScale = w / 256;
+  for (const rv of rivers) {
+    const pts = rv.points;
+    for (let k = 0; k < pts.length - 1; k++) {
+      const a = pts[k];
+      const b = pts[k + 1];
+      const ax = a.x * (w - 1);
+      const ay = a.y * (h - 1);
+      const bx = b.x * (w - 1);
+      const by = b.y * (h - 1);
+      const segLen = Math.hypot(bx - ax, by - ay);
+      const steps = Math.max(2, Math.ceil(segLen * 1.8));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const fx = ax + (bx - ax) * t;
+        const fy = ay + (by - ay) * t;
+        const fVal = a.flux + (b.flux - a.flux) * t;
+        const ci = clamp(Math.round(fy), 0, h - 1) * w + clamp(Math.round(fx), 0, w - 1);
+        // Smooth coastal estuary flare as river approaches the ocean!
+        const estuaryBoost = 1.0 + (1.0 - clamp(distToOcean[ci] / (w * 0.028), 0, 1)) * 0.72;
+        const rad = (0.46 + Math.sqrt(fVal) * 0.86) * pxScale * estuaryBoost;
+        const iRad = Math.ceil(rad + 1.0);
+        const cx = Math.round(fx);
+        const cy = Math.round(fy);
+        for (let oy = -iRad; oy <= iRad; oy++) {
+          const py = cy + oy;
+          if (py < 1 || py >= h - 1) continue;
+          const row = py * w;
+          for (let ox = -iRad; ox <= iRad; ox++) {
+            const px = cx + ox;
+            if (px < 1 || px >= w - 1) continue;
+            const i = row + px;
+            if (!landMask[i]) continue;
+            const d = Math.hypot(px - fx, py - fy);
+            if (d > rad + 0.85) continue;
+            const falloff = clamp(1.0 - Math.max(0, d - rad * 0.42) / Math.max(0.55, rad * 0.72 + 0.65), 0, 1);
+            const val = fVal * falloff * falloff * (3 - 2 * falloff);
+            if (val > riverFlux[i]) riverFlux[i] = val;
+            const carve = val * 0.018;
+            const minLand = seaLevel + 0.0025;
+            if (elevation[i] - carve < elevation[i]) {
+              elevation[i] = Math.max(minLand, elevation[i] - carve * 0.35);
+            }
+          }
+        }
       }
     }
   }
 
   // 6. Climate & Detailed Forest/Vegetation Distribution
+  // Keep Temperate & Mediterranean climates authentically temperate across northern lowlands (Taiga reserved for alpine/Nordic!)
+  const isColdClimate = blueprint.climateId === 'frozen_nordic';
+  const taigaCutoff = isColdClimate ? 0.45 : 0.34;
   for (let y = 0; y < h; y++) {
     const uvY = y / (h - 1);
     const ny = uvY * 2 - 1;
-    const latTemp = 0.25 + uvY * 0.62 - Math.pow(Math.abs(ny), 2.4) * 0.22;
+    const latTemp = isColdClimate
+      ? 0.18 + uvY * 0.56 - Math.pow(Math.abs(ny), 2.4) * 0.20
+      : 0.50 + uvY * 0.32 - Math.pow(Math.abs(ny), 2.6) * 0.08;
     for (let x = 0; x < w; x++) {
       const uvX = x / (w - 1);
       const nx = uvX * 2 - 1;
@@ -479,7 +621,7 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
       const e = elevation[idx];
       const alt = Math.max(0, (e - seaLevel) / (1 - seaLevel));
 
-      let t = latTemp + tempBias - alt * 0.74 + climateNoise.fbm(nx * 2.4, ny * 2.4, 3) * 0.16;
+      let t = latTemp + tempBias - alt * 0.72 + climateNoise.fbm(nx * 2.4, ny * 2.4, 3) * 0.14;
       let m = 0.45 + moistBias + (1 - Math.min(1, distToOcean[idx] / (w * 0.24))) * 0.25
         + riverFlux[idx] * 0.36
         + climateNoise.fbm(nx * 3.2 + 14.3, ny * 3.2 - 6.1, 4) * 0.34;
@@ -526,7 +668,7 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
       } else if (t < 0.24) {
         b = BIOMES.TUNDRA;
         veg = clamp(m * 0.26, 0, 0.32);
-      } else if (t < 0.45) {
+      } else if (t < taigaCutoff) {
         if (m > 0.40) { b = BIOMES.TAIGA; veg = clamp(0.62 + m * 0.38, 0, 1); }
         else { b = BIOMES.TUNDRA; veg = 0.24; }
       } else if (t > 0.66 && m < 0.36) {

@@ -6,12 +6,16 @@ import { parseTextToBlueprint } from '../core/parser.js';
 import { validateMapSpec, MissingMapSpecError } from '../core/spec.js';
 import { generateTerrain, BIOME_NAMES } from '../core/terrain.js';
 import { generateGeopolitics, recomputeBorderFields } from '../core/geopolitics.js';
-import { fromAllSimState, computeFogField } from '../core/allsim-adapter.js';
-import { MAP_STYLES } from '../styles/themes.js';
+import { fromAllSimState, syncAllSimWorld, computeFogField } from '../core/allsim-adapter.js';
+import { MAP_STYLES, registerStyle } from '../styles/themes.js';
 import { MapCamera } from '../renderer/camera.js';
 import { WebGLMapRenderer } from '../renderer/webgl-renderer.js';
 import { CartographicOverlay2D } from '../renderer/overlay-2d.js';
 import { clamp } from '../core/rng.js';
+
+function getZoomTierName(z) {
+  return z < 0.22 ? 'ORBITAL' : z < 0.50 ? 'REGIONAL' : z < 0.78 ? 'LOCAL' : 'DISTRICT';
+}
 
 export function buildWorldFromBlueprint(blueprint, { size = 512, fogOfWar = false } = {}) {
   const terrain = generateTerrain(blueprint, { size });
@@ -57,14 +61,17 @@ export class MapEngine {
     container.appendChild(this.ovCanvas);
 
     this.camera = new MapCamera();
-    this.renderer = new WebGLMapRenderer(this.glCanvas);
+    this.renderer = new WebGLMapRenderer(this.glCanvas, {
+      onContextLost: () => this._emit('contextLost', {}),
+      onContextRestored: () => this._emit('contextRestored', {}),
+    });
     this.overlay = new CartographicOverlay2D(this.ovCanvas);
 
     this.world = null;
 
     this.state = {
-      styleId: options.style || 'xianxia',
-      mapMode: options.mode || 'hybrid',
+      styleId: options.style || options.styleId || 'xianxia',
+      mapMode: options.mode || options.mapMode || 'hybrid',
       timeOfDay: options.timeOfDay ?? 14.8,
       cloudDensity: options.cloudDensity ?? 0.50,
       windSpeed: options.windSpeed ?? 1.0,
@@ -85,22 +92,32 @@ export class MapEngine {
       selectedRealmId: null,
       selectedSettlementId: null,
       plannedRoute: null,
+      // Host SDK custom overlays
+      customMarkers: Array.isArray(options.markers) ? [...options.markers] : [],
+      customPaths: Array.isArray(options.customPaths) ? [...options.customPaths] : [],
+      customZones: Array.isArray(options.customZones) ? [...options.customZones] : [],
+      overlayLayers: [],
     };
 
-    // Pointer / touch / keyboard interaction state
+    // Pointer / touch / keyboard / lifecycle state
     this._keys = new Set();
     this._drag = null;
     this._touches = new Map();
     this._pinchPrev = null;
     this._lastHoverEmit = 0;
+    this._lastHoverMarkerId = null;
     this._rafId = null;
     this._paceTimer = null;
     this._lastTs = 0;
     this._disposed = false;
+    this._paused = !!options.paused;
+    this._autoPauseOnHidden = options.autoPauseOnHidden !== false;
+    this._lastZoomTier = null;
+    this._wasMoving = false;
 
     this._bindEvents();
     this._resize();
-    this._startLoop();
+    if (!this._paused) this._startLoop();
   }
 
   on(event, fn) {
@@ -212,9 +229,59 @@ export class MapEngine {
     this.loadWorld(world, { applySuggestedStyle: options.autoStyle !== false, resetCamera: true });
     const playerLoc = world.geopolitics.settlements.find((s) => s.isPlayerHere);
     if (playerLoc && options.focusPlayer !== false) {
-      this.camera.flyToUV(playerLoc.x, playerLoc.y, { distance: 1.15, pitch: 0.88 });
+      const targetY = this._surfaceHeightAtUV(playerLoc.x, playerLoc.y);
+      this.camera.flyToUV(playerLoc.x, playerLoc.y, { distance: 1.15, pitch: 0.88, targetY });
     }
     return world;
+  }
+
+  // Fast sub-5ms incremental turn sync for live host simulations (e.g. AllSim)!
+  // Patches clock, Fog of War, player beacon, diplomacy & settlement ambient metrics without rebuilding terrain.
+  syncAllSim(allSimRunState, options = {}) {
+    if (!this.world) {
+      const world = this.loadAllSim(allSimRunState, options);
+      return { rebuilt: true, world, fogChanged: true, diplomacyChanged: true, timeOfDay: this.state.timeOfDay };
+    }
+    const res = syncAllSimWorld(this.world, allSimRunState, {
+      actorId: options.actorId ?? null,
+      fogOfWar: options.fogOfWar ?? this.state.fogOfWar,
+      size: options.size || 512,
+      style: options.style || this.state.styleId || 'warroom',
+    });
+    if (res.rebuilt) {
+      this.loadWorld(res.world, {
+        applySuggestedStyle: options.autoStyle !== false,
+        resetCamera: options.resetCamera !== false,
+      });
+      const playerLoc = res.world.geopolitics.settlements.find((s) => s.isPlayerHere);
+      if (playerLoc && options.focusPlayer !== false) {
+        const targetY = this._surfaceHeightAtUV(playerLoc.x, playerLoc.y);
+        this.camera.flyToUV(playerLoc.x, playerLoc.y, { distance: 1.15, pitch: 0.88, targetY });
+      }
+      return res;
+    }
+
+    this.state.timeOfDay = res.timeOfDay;
+    this.state.fogOfWar = !!this.world.fogEnabled;
+    if (res.fogChanged) {
+      this.renderer.refreshPolitical(this.state.selectedRealmId);
+    } else if (res.diplomacyChanged) {
+      this.renderer.refreshDiplomacy(this.state.selectedRealmId);
+    }
+    if (options.focusPlayer) {
+      const playerLoc = this.world.geopolitics.settlements.find((s) => s.isPlayerHere);
+      if (playerLoc) {
+        this.flyTo(playerLoc.x, playerLoc.y, { distance: options.focusDistance ?? 0.95, pitch: 0.84 });
+      }
+    }
+    this._emit('worldUpdated', {
+      world: this.world,
+      state: { ...this.state },
+      incremental: true,
+      fogChanged: res.fogChanged,
+      diplomacyChanged: res.diplomacyChanged,
+    });
+    return res;
   }
 
   // ======================== HOST-AUTHORITATIVE TERRITORY / DIPLOMACY UPDATES ========================
@@ -237,7 +304,11 @@ export class MapEngine {
     this._emit('worldUpdated', { world: this.world, state: { ...this.state } });
   }
 
-  // ======================== LIVE SETTINGS & MODES API ========================
+  // ======================== LIVE SETTINGS, PLUGINS & MODES API ========================
+  registerStyle(styleDef) {
+    return registerStyle(styleDef);
+  }
+
   setStyle(styleId) {
     if (!MAP_STYLES[styleId]) return;
     this.state.styleId = styleId;
@@ -308,6 +379,105 @@ export class MapEngine {
     this._emit('stateChange', { ...this.state });
   }
 
+  // Reactive batch setter for frameworks (React, Vue, Svelte, Web Components)
+  setOptions(patch = {}) {
+    if (!patch || typeof patch !== 'object') return;
+    const styleVal = patch.style ?? patch.styleId;
+    if (styleVal && MAP_STYLES[styleVal]) this.state.styleId = styleVal;
+    const modeVal = patch.mode ?? patch.mapMode;
+    if (modeVal !== undefined && modeVal !== this.state.mapMode) {
+      this.setMode(modeVal);
+    }
+    if (patch.timeOfDay !== undefined && Number.isFinite(Number(patch.timeOfDay))) {
+      this.state.timeOfDay = ((Number(patch.timeOfDay) % 24) + 24) % 24;
+    }
+    if (patch.cloudDensity !== undefined) this.state.cloudDensity = clamp(Number(patch.cloudDensity), 0, 1);
+    if (patch.windSpeed !== undefined) this.state.windSpeed = clamp(Number(patch.windSpeed), 0, 3);
+    if (patch.windAngle !== undefined) this.state.windAngle = Number(patch.windAngle) || 0;
+    if (patch.reliefMultiplier !== undefined) this.state.reliefMultiplier = clamp(Number(patch.reliefMultiplier), 0.25, 2.0);
+    if (patch.weather !== undefined) this.state.weather = patch.weather;
+    if (patch.fogOfWar !== undefined) this.state.fogOfWar = !!patch.fogOfWar;
+    for (const k of ['showClouds', 'showWeather', 'showBorders', 'showLabels', 'showRoutes']) {
+      if (patch[k] !== undefined) this.state[k] = !!patch[k];
+    }
+    if (patch.markers !== undefined) this.setMarkers(patch.markers);
+    if (patch.customPaths !== undefined) this.setCustomPaths(patch.customPaths);
+    if (patch.customZones !== undefined) this.setCustomZones(patch.customZones);
+    if (patch.paused !== undefined) {
+      if (patch.paused) this.pause();
+      else this.resume();
+    }
+    this._emit('stateChange', { ...this.state });
+  }
+
+  // ======================== HOST CUSTOM MARKERS, PATHS, ZONES & LAYER PLUGINS ========================
+  setMarkers(markers = []) {
+    this.state.customMarkers = Array.isArray(markers) ? markers.map((m) => ({ ...m })) : [];
+    return this.state.customMarkers;
+  }
+
+  addMarker(marker) {
+    if (!marker) return null;
+    const id = marker.id ?? `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const entry = { ...marker, id };
+    const idx = this.state.customMarkers.findIndex((m) => m.id === id);
+    if (idx >= 0) this.state.customMarkers[idx] = entry;
+    else this.state.customMarkers.push(entry);
+    return entry;
+  }
+
+  removeMarker(id) {
+    this.state.customMarkers = this.state.customMarkers.filter((m) => m.id !== id);
+  }
+
+  clearMarkers() {
+    this.state.customMarkers = [];
+  }
+
+  setCustomPaths(paths = []) {
+    this.state.customPaths = Array.isArray(paths) ? [...paths] : [];
+    return this.state.customPaths;
+  }
+
+  setCustomZones(zones = []) {
+    this.state.customZones = Array.isArray(zones) ? [...zones] : [];
+    return this.state.customZones;
+  }
+
+  addOverlayLayer(id, renderFn, { order = 0 } = {}) {
+    if (!id || typeof renderFn !== 'function') return () => {};
+    this.removeOverlayLayer(id);
+    this.state.overlayLayers.push({ id, render: renderFn, order });
+    this.state.overlayLayers.sort((a, b) => (a.order || 0) - (b.order || 0));
+    return () => this.removeOverlayLayer(id);
+  }
+
+  removeOverlayLayer(id) {
+    this.state.overlayLayers = this.state.overlayLayers.filter((l) => l.id !== id);
+  }
+
+  // ======================== LIFECYCLE / BATTERY CONTROLS ========================
+  get isPaused() {
+    return this._paused;
+  }
+
+  pause() {
+    if (this._paused) return;
+    this._paused = true;
+    this._stopLoop();
+    this._emit('paused', { paused: true });
+  }
+
+  resume() {
+    if (!this._paused || this._disposed) return;
+    this._paused = false;
+    this._lastTs = 0;
+    if (!(this._autoPauseOnHidden && typeof document !== 'undefined' && document.hidden)) {
+      this._startLoop();
+    }
+    this._emit('paused', { paused: false });
+  }
+
   // ======================== CAMERA & NAVIGATION API ========================
   _surfaceHeightAtUV(u, v) {
     if (!this.world) return 0.03;
@@ -317,6 +487,62 @@ export class MapEngine {
     const e = terrain.sampleElevation(clamp(u, 0, 1), clamp(v, 0, 1));
     const alt = Math.max(0, (e - terrain.seaLevel) / Math.max(0.001, 1 - terrain.seaLevel));
     return (alt > 0 ? Math.pow(alt, 1.22) * reliefScale : 0) + 0.015;
+  }
+
+  flyTo(u, v, { distance = 0.56, pitch = 0.72, yaw = null } = {}) {
+    const cu = clamp(u, 0.02, 0.98);
+    const cv = clamp(v, 0.02, 0.98);
+    const targetY = this._surfaceHeightAtUV(cu, cv);
+    this.camera.flyToUV(cu, cv, { distance, pitch, yaw, targetY });
+  }
+
+  getCameraState() {
+    return this.camera.getState();
+  }
+
+  setCameraState(cam = {}, opts = {}) {
+    this.camera.setState(cam, opts);
+  }
+
+  getCenterTelemetry() {
+    if (!this.world) return null;
+    const { terrain, geopolitics } = this.world;
+    const u = clamp((this.camera.targetX + 1) * 0.5, 0, 1);
+    const v = clamp((this.camera.targetZ + 1) * 0.5, 0, 1);
+    const px = clamp(Math.round(u * (terrain.width - 1)), 0, terrain.width - 1);
+    const py = clamp(Math.round(v * (terrain.height - 1)), 0, terrain.height - 1);
+    const idx = py * terrain.width + px;
+    const lat = (0.5 - v) * 110;
+    const lon = (u - 0.5) * 160;
+
+    const fogActive = this.state.mapMode === 'fog' || !!this.state.fogOfWar;
+    if (fogActive && this.world.fogField && this.world.fogField[idx] < 0.25) {
+      return {
+        u, v, lat, lon,
+        elevationMeters: 0,
+        biomeName: 'Terra Incognita',
+        shrouded: true,
+        province: null,
+        realm: null,
+      };
+    }
+
+    const elev = terrain.elevation[idx];
+    const altM = elev > terrain.seaLevel
+      ? Math.round(((elev - terrain.seaLevel) / Math.max(0.001, 1 - terrain.seaLevel)) * 4800)
+      : Math.round(((elev - terrain.seaLevel) / Math.max(0.001, terrain.seaLevel)) * 1800);
+    const provIdx = geopolitics.provinceMap[idx];
+    const province = provIdx > 0 ? geopolitics.provinces[provIdx - 1] : null;
+    const realm = province ? geopolitics.realms.find((r) => r.id === province.realmId) : null;
+
+    return {
+      u, v, lat, lon,
+      elevationMeters: altM,
+      biomeName: BIOME_NAMES[terrain.biome[idx]] || 'Open Sea',
+      shrouded: false,
+      province,
+      realm,
+    };
   }
 
   flyToSettlement(settlementId, distance = null) {
@@ -398,6 +624,7 @@ export class MapEngine {
     this.state.selectedProvinceIndex = 0;
     this.state.selectedSettlementId = null;
     this.state.plannedRoute = null;
+    this.renderer.refreshRoutes(null);
     this._emit('select', { kind: 'none', settlement: null, province: null, realm: null });
   }
 
@@ -405,17 +632,20 @@ export class MapEngine {
     if (!this.world) return null;
     if (!fromSettlementId || !toSettlementId || fromSettlementId === toSettlementId) {
       this.state.plannedRoute = null;
+      this.renderer.refreshRoutes(null);
       this._emit('routePlanned', null);
       return null;
     }
     const res = this.world.geopolitics.findShortestSettlementPath(fromSettlementId, toSettlementId);
     this.state.plannedRoute = res;
+    this.renderer.refreshRoutes(res?.routes || null);
     this._emit('routePlanned', res);
     return res;
   }
 
   clearRoute() {
     this.state.plannedRoute = null;
+    this.renderer.refreshRoutes(null);
     this._emit('routePlanned', null);
   }
 
@@ -485,30 +715,53 @@ export class MapEngine {
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
 
+    const marker = this.overlay.hitTestMarker(sx, sy, 20);
     const settlement = this.overlay.hitTestSettlement(sx, sy, 20);
 
     const style = MAP_STYLES[this.state.styleId] || MAP_STYLES.skyrim;
     const reliefScale = style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
     const hit = this.camera.screenToTerrain(sx, sy, this.world.terrain, reliefScale);
-    if (!hit) return { settlement, hit: null, province: null, realm: null };
+    if (!hit) return { sx, sy, marker, settlement, hit: null, province: null, realm: null, shrouded: false };
 
     const { terrain, geopolitics } = this.world;
     const px = clamp(Math.round(hit.u * (terrain.width - 1)), 0, terrain.width - 1);
     const py = clamp(Math.round(hit.v * (terrain.height - 1)), 0, terrain.height - 1);
     const idx = py * terrain.width + px;
+    const lat = (0.5 - hit.v) * 110;
+    const lon = (hit.u - 0.5) * 160;
+
+    // Sacred Information Firewall (e.g. AllSim): NEVER leak undiscovered territories, biomes, or settlements under Fog of War!
+    const fogActive = this.state.mapMode === 'fog' || !!this.state.fogOfWar;
+    if (fogActive && this.world.fogField && this.world.fogField[idx] < 0.25) {
+      return {
+        sx, sy,
+        marker,
+        settlement: null,
+        hit,
+        province: null,
+        realm: null,
+        elevationMeters: 0,
+        biomeName: 'Terra Incognita',
+        shrouded: true,
+        lat,
+        lon,
+      };
+    }
+
     const provIdx = geopolitics.provinceMap[idx];
     const province = provIdx > 0 ? geopolitics.provinces[provIdx - 1] : null;
     const realm = province ? geopolitics.realms.find((r) => r.id === province.realmId) : null;
     const altM = hit.elevation > terrain.seaLevel
-      ? Math.round(((hit.elevation - terrain.seaLevel) / (1 - terrain.seaLevel)) * 4800)
-      : Math.round(((hit.elevation - terrain.seaLevel) / terrain.seaLevel) * 1800);
+      ? Math.round(((hit.elevation - terrain.seaLevel) / Math.max(0.001, 1 - terrain.seaLevel)) * 4800)
+      : Math.round(((hit.elevation - terrain.seaLevel) / Math.max(0.001, terrain.seaLevel)) * 1800);
 
     return {
-      sx, sy, settlement, hit, province, realm,
+      sx, sy, marker, settlement, hit, province, realm,
       elevationMeters: altM,
       biomeName: BIOME_NAMES[terrain.biome[idx]] || 'Open Sea',
-      lat: (0.5 - hit.v) * 110,
-      lon: (hit.u - 0.5) * 160,
+      shrouded: false,
+      lat,
+      lon,
     };
   }
 
@@ -523,6 +776,7 @@ export class MapEngine {
 
     this._onPointerDown = (e) => {
       el.setPointerCapture(e.pointerId);
+      this.camera.stopMomentum();
       this._touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if (this._touches.size === 1) {
@@ -534,6 +788,9 @@ export class MapEngine {
           startY: e.clientY,
           lastX: e.clientX,
           lastY: e.clientY,
+          lastTime: performance.now(),
+          vx: 0,
+          vy: 0,
           moved: false,
         };
       } else if (this._touches.size === 2) {
@@ -572,8 +829,10 @@ export class MapEngine {
       }
 
       if (this._drag && this._drag.pointerId === e.pointerId) {
+        const now = performance.now();
         const dx = e.clientX - this._drag.lastX;
         const dy = e.clientY - this._drag.lastY;
+        const dtSec = Math.max(0.004, (now - this._drag.lastTime) / 1000);
         if (Math.hypot(e.clientX - this._drag.startX, e.clientY - this._drag.startY) > 4) {
           this._drag.moved = true;
         }
@@ -581,9 +840,13 @@ export class MapEngine {
           this.camera.orbitByScreenDelta(dx, dy);
         } else {
           this.camera.panByScreenDelta(dx, dy);
+          // Smooth instantaneous drag velocity for tactile AAA flick inertia
+          this._drag.vx = this._drag.vx * 0.52 + (dx / dtSec) * 0.48;
+          this._drag.vy = this._drag.vy * 0.52 + (dy / dtSec) * 0.48;
         }
         this._drag.lastX = e.clientX;
         this._drag.lastY = e.clientY;
+        this._drag.lastTime = now;
         return;
       }
 
@@ -593,7 +856,13 @@ export class MapEngine {
         const info = this._pickAt(e.clientX, e.clientY);
         this.state.hoveredProvinceIndex = info?.province?.index || 0;
         this.state.hoveredSettlementId = info?.settlement?.id || null;
-        el.style.cursor = info?.settlement ? 'pointer' : info?.province ? 'grab' : 'default';
+        el.style.cursor = (info?.marker || info?.settlement) ? 'pointer' : info?.province ? 'grab' : 'default';
+
+        const nextMarkerId = info?.marker?.id ?? null;
+        if (nextMarkerId !== this._lastHoverMarkerId) {
+          this._lastHoverMarkerId = nextMarkerId;
+          this._emit('markerHover', { marker: info?.marker || null, info });
+        }
         this._emit('hover', info);
       }
     };
@@ -603,13 +872,25 @@ export class MapEngine {
       if (this._touches.size < 2) this._pinchPrev = null;
 
       if (this._drag && this._drag.pointerId === e.pointerId) {
-        const wasClick = !this._drag.moved && e.button === 0;
+        const drag = this._drag;
         this._drag = null;
+        const wasClick = !drag.moved && e.button === 0;
         if (wasClick) {
           const info = this._pickAt(e.clientX, e.clientY);
-          if (info?.settlement) this.selectSettlement(info.settlement.id);
-          else if (info?.province) this.selectProvince(info.province.index);
-          else this.clearSelection();
+          if (info?.marker) {
+            this._emit('markerClick', { marker: info.marker, info });
+          } else if (info?.settlement) {
+            this.selectSettlement(info.settlement.id);
+          } else if (info?.province) {
+            this.selectProvince(info.province.index);
+          } else {
+            this.clearSelection();
+          }
+        } else if (drag.moved && drag.mode === 'pan') {
+          const ageMs = performance.now() - drag.lastTime;
+          if (ageMs < 90 && Math.hypot(drag.vx, drag.vy) > 45) {
+            this.camera.addPanMomentum(drag.vx, drag.vy);
+          }
         }
       }
     };
@@ -642,6 +923,16 @@ export class MapEngine {
     };
     this._onKeyUp = (e) => this._keys.delete(e.key.toLowerCase());
 
+    this._onVisibilityChange = () => {
+      if (!this._autoPauseOnHidden || this._disposed) return;
+      if (document.hidden) {
+        this._stopLoop();
+      } else if (!this._paused) {
+        this._lastTs = 0;
+        this._startLoop();
+      }
+    };
+
     el.addEventListener('pointerdown', this._onPointerDown);
     el.addEventListener('pointermove', this._onPointerMove);
     el.addEventListener('pointerup', this._onPointerUp);
@@ -650,14 +941,24 @@ export class MapEngine {
     el.addEventListener('wheel', this._onWheel, { passive: false });
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
+  }
+
+  _stopLoop() {
+    if (this._paceTimer) { clearTimeout(this._paceTimer); this._paceTimer = null; }
+    if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = null; }
   }
 
   _startLoop() {
+    if (this._disposed || this._paused || this._rafId || this._paceTimer) return;
+
     const scheduleNext = (delayMs) => {
-      if (this._disposed) return;
+      if (this._disposed || this._paused) return;
+      if (this._autoPauseOnHidden && typeof document !== 'undefined' && document.hidden) return;
       if (delayMs > 0) {
         this._paceTimer = setTimeout(() => {
-          if (!this._disposed) this._rafId = requestAnimationFrame(tick);
+          this._paceTimer = null;
+          if (!this._disposed && !this._paused) this._rafId = requestAnimationFrame(tick);
         }, delayMs);
       } else {
         this._rafId = requestAnimationFrame(tick);
@@ -665,9 +966,13 @@ export class MapEngine {
     };
 
     const tick = (ts) => {
-      if (this._disposed) return;
+      this._rafId = null;
+      if (this._disposed || this._paused) return;
+      if (this._autoPauseOnHidden && typeof document !== 'undefined' && document.hidden) return;
+
       const t0 = performance.now();
-      const dt = this._lastTs ? Math.min(0.08, (ts - this._lastTs) / 1000) : 0.016;
+      const maxDt = this.renderer.isSoftware ? 0.28 : 0.08;
+      const dt = this._lastTs ? Math.min(maxDt, (ts - this._lastTs) / 1000) : 0.016;
       this._lastTs = ts;
       this.state.elapsedSec += dt;
 
@@ -690,6 +995,19 @@ export class MapEngine {
 
       this.camera.step(dt);
 
+      const zoom = this.camera.zoomNormalized;
+      const tier = getZoomTierName(zoom);
+      if (tier !== this._lastZoomTier) {
+        this._lastZoomTier = tier;
+        this._emit('zoomTierChange', { tier, zoom, distance: this.camera.distance });
+      }
+
+      const movingNow = this.camera.isMoving;
+      if (this._wasMoving && !movingNow) {
+        this._emit('cameraIdle', this.camera.getState());
+      }
+      this._wasMoving = movingNow;
+
       if (this.world) {
         this.renderer.render(this.camera, this.state);
         this.overlay.render(this.camera, this.world, this.state);
@@ -697,7 +1015,8 @@ export class MapEngine {
           yaw: this.camera.yaw,
           pitch: this.camera.pitch,
           distance: this.camera.distance,
-          zoom: this.camera.zoomNormalized,
+          zoom,
+          tier,
         });
       }
 
@@ -710,8 +1029,7 @@ export class MapEngine {
 
   dispose() {
     this._disposed = true;
-    if (this._paceTimer) clearTimeout(this._paceTimer);
-    if (this._rafId) cancelAnimationFrame(this._rafId);
+    this._stopLoop();
     this._ro?.disconnect();
     const el = this.glCanvas;
     el.removeEventListener('contextmenu', this._onContextMenu);
@@ -723,6 +1041,7 @@ export class MapEngine {
     el.removeEventListener('wheel', this._onWheel);
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
     this.renderer.dispose();
     this.glCanvas.remove();
     this.ovCanvas.remove();

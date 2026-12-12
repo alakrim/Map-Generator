@@ -4,15 +4,32 @@
   "type": "module",
   "description": "ATLAS: Real-time 3D/2.5D text-to-map cartographic engine blending Skyrim living relief and atmospheric clouds with Age of Civilizations geopolitics, borders, and multiple artistic styles.",
   "main": "src/index.js",
+  "types": "./types/index.d.ts",
   "exports": {
-    ".": "./src/index.js",
-    "./allsim": "./src/core/allsim-adapter.js"
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./sdk": {
+      "types": "./types/index.d.ts",
+      "import": "./dist/atlas-sdk.js"
+    },
+    "./element": {
+      "types": "./types/index.d.ts",
+      "import": "./src/sdk/atlas-element.js"
+    },
+    "./allsim": {
+      "types": "./types/index.d.ts",
+      "import": "./src/core/allsim-adapter.js"
+    }
   },
   "scripts": {
     "test": "node tests/run-all.mjs",
     "serve": "python3 -m http.server 8787",
     "dev": "python3 -m http.server 8787",
-    "build:standalone": "node tools/build-standalone.mjs"
+    "build:sdk": "node tools/build-sdk.mjs",
+    "build:standalone": "node tools/build-standalone.mjs",
+    "build": "npm run build:sdk && npm run build:standalone"
   },
   "keywords": [
     "map-generator",

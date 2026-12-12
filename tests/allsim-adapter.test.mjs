@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createSampleAllSimRun } from '../src/core/presets.js';
-import { fromAllSimState } from '../src/core/allsim-adapter.js';
+import { fromAllSimState, syncAllSimWorld, resolveTopLocationId } from '../src/core/allsim-adapter.js';
+import { BIOMES } from '../src/core/terrain.js';
 
 const run = createSampleAllSimRun();
 const world = fromAllSimState(run, { actorId: 'actor_player', fogOfWar: true, size: 128 });
@@ -46,10 +47,57 @@ const ferryRoute = world.geopolitics.routes.find(
 assert.ok(ferryRoute, 'Direct ferry route between Alfama and Almada must exist');
 assert.equal(ferryRoute.travelMinutes, 45, 'Exact AllSim travelMinutes (45) preserved');
 
+// Temperate/Mediterranean Lisbon Tagus must NOT classify Alfama as Boreal Taiga!
+const alfamaBiome = world.terrain.biome[alfama.py * w + alfama.px];
+assert.notEqual(alfamaBiome, BIOMES.TAIGA, 'Mediterranean/Temperate Tagus harbor must not be Boreal Taiga');
+
+// Multi-level room -> building -> district -> settlement hierarchy + cycle guard!
+const nestedLocs = {
+  city_a: { name: 'Lisbon', parentId: null },
+  dist_1: { name: 'Baixa', parentId: 'city_a' },
+  bldg_1: { name: 'Counting House', parentId: 'dist_1' },
+  room_1: { name: 'Vault Room', parentId: 'bldg_1' },
+  loop_a: { name: 'Loop A', parentId: 'loop_b' },
+  loop_b: { name: 'Loop B', parentId: 'loop_a' },
+};
+assert.equal(resolveTopLocationId('room_1', nestedLocs), 'city_a', 'Must traverse 4-level room->building->district->city hierarchy');
+assert.ok(resolveTopLocationId('loop_a', nestedLocs) !== null, 'Cycle guard must terminate safely on circular parentId');
+
+// Custom non-24h fantasy calendar clock support
+const runTurn2 = structuredClone(run);
+runTurn2.clock = { day: 3, hour: 15, minute: 0, calendar: { hoursPerDay: 30 } }; // half-day = 12.0h sun!
+runTurn2.places.actor_player.visited.push('loc_belem');
+runTurn2.places.actor_player.known.push('loc_mafra');
+runTurn2.characters.actor_player.locationId = 'loc_belem';
+runTurn2.factions.fac_crown.relations.fac_ferrymen = 'allied';
+
+const prevElevRef = world.terrain.elevation;
+const t0 = performance.now();
+const syncRes = syncAllSimWorld(world, runTurn2, { actorId: 'actor_player', fogOfWar: true, size: 128 });
+const syncMs = performance.now() - t0;
+
+assert.equal(syncRes.rebuilt, false, 'Incremental turn sync must NOT rebuild terrain');
+assert.equal(syncRes.world.terrain.elevation, prevElevRef, 'Terrain Float32Array reference must stay untouched');
+assert.equal(syncRes.fogChanged, true, 'Fog of War update detected when player visits Belem & learns of Mafra');
+assert.equal(syncRes.diplomacyChanged, true, 'Diplomacy change detected when Crown allies Ferrymen');
+assert.ok(Math.abs(syncRes.timeOfDay - 12.0) < 0.05, `Expected 15/30h custom day -> 12.0h solar cycle, got ${syncRes.timeOfDay}`);
+assert.equal(world.geopolitics.settlements.find((s) => s.id === 'loc_belem').isPlayerHere, true, 'Player beacon moved to Belem');
+assert.equal(world.geopolitics.settlements.find((s) => s.id === 'loc_mafra').discovery, 'known', 'Mafra updated to known');
+assert.equal(world.geopolitics.realms.find((r) => r.id === 'fac_crown').relations.fac_ferrymen, 'allied');
+assert.ok(syncMs < 80, `Incremental sync should be blazingly fast, took ${syncMs.toFixed(1)}ms`);
+
+// Adding a brand-new top-level location triggers automatic full rebuild fallback
+const runNewLoc = structuredClone(runTurn2);
+runNewLoc.geography.locations.loc_evora = { name: 'Evora Plains', parentId: null, tags: ['inland'], connections: [] };
+const rebuildRes = syncAllSimWorld(world, runNewLoc, { actorId: 'actor_player', fogOfWar: true, size: 96 });
+assert.equal(rebuildRes.rebuilt, true, 'New top-level location must trigger clean rebuild');
+assert.ok(rebuildRes.world.geopolitics.settlements.some((s) => s.id === 'loc_evora'));
+
 // Strict Zero-Invention: AllSim run with 0 factions produces 0 realms and 0 borders!
 const noFactionRun = { ...createSampleAllSimRun(), factions: {} };
 const physicalAllSim = fromAllSimState(noFactionRun, { actorId: 'actor_player', fogOfWar: false, size: 96 });
 assert.equal(physicalAllSim.geopolitics.realms.length, 0, 'Empty AllSim factions must NOT fabricate any realms');
 assert.equal(physicalAllSim.geopolitics.provinces.length, 0, 'Empty AllSim factions must NOT fabricate provinces');
 
-console.log('PASS allsim-adapter.test.mjs');
+console.log(`PASS allsim-adapter.test.mjs (incremental sync: ${syncMs.toFixed(2)}ms)`);
+

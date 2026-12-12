@@ -194,12 +194,51 @@ const DIPLO_COLORS = {
   neutral: [96, 108, 126, 95],
 };
 
-export function packWorldTextures(gl, world, selectedRealmId = null) {
-  const { terrain, geopolitics } = world;
-  const w = terrain.width;
-  const h = terrain.height;
-  const n = w * h;
+// Fast IEEE-754 float32 [0..1] -> float16 (uint16) encoder for core WebGL2 RGBA16F heightfields!
+// Gives ~8x finer elevation precision than 8-bit RGBA8 (eliminating mountain micro-terracing!) with linear filtering core in ES 3.0.
+const _f32 = new Float32Array(1);
+const _u32 = new Uint32Array(_f32.buffer);
+function floatToHalf(val) {
+  _f32[0] = val;
+  const x = _u32[0];
+  const sign = (x >> 16) & 0x8000;
+  let exp = ((x >> 23) & 0xff) - 127 + 15;
+  let mant = x & 0x7fffff;
+  if (exp <= 0) {
+    if (exp < -10) return sign;
+    mant = (mant | 0x800000) >> (1 - exp);
+    return sign | ((mant + 0x1000) >> 13);
+  }
+  if (exp >= 31) return sign | 0x7c00;
+  return sign | (exp << 10) | ((mant + 0x1000) >> 13);
+}
 
+function createHalfFloatTerrainTex(gl, width, height, terrain) {
+  const n = width * height;
+  if (gl.RGBA16F && gl.HALF_FLOAT) {
+    try {
+      const halfData = new Uint16Array(n * 4);
+      for (let i = 0; i < n; i++) {
+        const o = i * 4;
+        halfData[o] = floatToHalf(clamp(terrain.elevation[i], 0, 1));
+        halfData[o + 1] = floatToHalf(clamp(terrain.moisture[i], 0, 1));
+        halfData[o + 2] = floatToHalf(clamp(terrain.temperature[i], 0, 1));
+        halfData[o + 3] = floatToHalf(clamp(terrain.riverFlux[i], 0, 1));
+      }
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, halfData);
+      if (gl.getError() === gl.NO_ERROR) return tex;
+      gl.deleteTexture(tex);
+    } catch {
+      // Fallback cleanly to RGBA8 below
+    }
+  }
   const terrainBytes = new Uint8Array(n * 4);
   for (let i = 0; i < n; i++) {
     const o = i * 4;
@@ -208,6 +247,14 @@ export function packWorldTextures(gl, world, selectedRealmId = null) {
     terrainBytes[o + 2] = clamp(Math.round(terrain.temperature[i] * 255), 0, 255);
     terrainBytes[o + 3] = clamp(Math.round(terrain.riverFlux[i] * 255), 0, 255);
   }
+  return createTex2D(gl, width, height, terrainBytes, gl.LINEAR);
+}
+
+export function packWorldTextures(gl, world, selectedRealmId = null, { preferHalfFloat = true } = {}) {
+  const { terrain, geopolitics } = world;
+  const w = terrain.width;
+  const h = terrain.height;
+  const n = w * h;
 
   const reliefBytes = new Uint8Array(n * 4);
   for (let i = 0; i < n; i++) {
@@ -231,10 +278,25 @@ export function packWorldTextures(gl, world, selectedRealmId = null) {
   const idBytes = buildIdBytes(world);
   const lutBytes = buildRealmLutBytes(geopolitics, selectedRealmId);
 
+  let terrainTex;
+  if (preferHalfFloat) {
+    terrainTex = createHalfFloatTerrainTex(gl, w, h, terrain);
+  } else {
+    const tBytes = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const o = i * 4;
+      tBytes[o] = clamp(Math.round(terrain.elevation[i] * 255), 0, 255);
+      tBytes[o + 1] = clamp(Math.round(terrain.moisture[i] * 255), 0, 255);
+      tBytes[o + 2] = clamp(Math.round(terrain.temperature[i] * 255), 0, 255);
+      tBytes[o + 3] = clamp(Math.round(terrain.riverFlux[i] * 255), 0, 255);
+    }
+    terrainTex = createTex2D(gl, w, h, tBytes, gl.LINEAR);
+  }
+
   return {
     width: w,
     height: h,
-    terrainTex: createTex2D(gl, w, h, terrainBytes, gl.LINEAR),
+    terrainTex,
     reliefTex: createTex2D(gl, w, h, reliefBytes, gl.LINEAR),
     borderTex: createTex2D(gl, w, h, borderBytes, gl.LINEAR),
     idTex: createTex2D(gl, w, h, idBytes, gl.NEAREST),

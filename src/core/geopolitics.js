@@ -170,7 +170,7 @@ export function recomputeBorderFields(geopolitics, terrain) {
     const row = y * w;
     for (let x = 1; x < w - 1; x++) {
       const i = row + x;
-      if (!landMask[i]) { realmBorderDist[i] = 0; provBorderDist[i] = 0; continue; }
+      if (!landMask[i]) continue;
       const rm = realmMap[i];
       const pm = provinceMap[i];
       if (!rm) continue;
@@ -180,12 +180,14 @@ export function recomputeBorderFields(geopolitics, terrain) {
       const nbrs = [i - 1, i + 1, i - w, i + w];
       for (let k = 0; k < 4; k++) {
         const ni = nbrs[k];
+        // Strictly land-vs-land frontiers! Coastlines are shaded independently so peaceful coasts never glow salmon/red!
+        if (!landMask[ni]) continue;
         const nrm = realmMap[ni];
-        if (nrm !== rm) {
+        if (nrm > 0 && nrm !== rm) {
           isRBorder = true;
-          if (nrm > 0 && atWar[rm * numR + nrm]) isWarBorder = true;
+          if (atWar[rm * numR + nrm]) isWarBorder = true;
         }
-        if (provinceMap[ni] !== pm) isPBorder = true;
+        if (provinceMap[ni] > 0 && provinceMap[ni] !== pm) isPBorder = true;
       }
       if (isRBorder) realmBorderDist[i] = 0;
       if (isPBorder) provBorderDist[i] = 0;
@@ -193,38 +195,42 @@ export function recomputeBorderFields(geopolitics, terrain) {
     }
   }
 
-  // True 2-pass Euclidean Chamfer Distance Transform (eliminates Manhattan diamond staircases!)
+  // True 2-pass Euclidean Chamfer Distance Transform across land pixels (eliminates Manhattan staircases!)
   const chamferPass = (dist) => {
     const D1 = 1.0;
     const D2 = 1.41421356;
     for (let y = 0; y < h; y++) {
       const row = y * w;
       for (let x = 0; x < w; x++) {
-        let d = dist[row + x];
+        const idx = row + x;
+        if (!landMask[idx]) continue;
+        let d = dist[idx];
         if (d === 0) continue;
-        if (x > 0) d = Math.min(d, dist[row + x - 1] + D1);
+        if (x > 0 && landMask[idx - 1]) d = Math.min(d, dist[idx - 1] + D1);
         if (y > 0) {
           const prev = (y - 1) * w;
-          d = Math.min(d, dist[prev + x] + D1);
-          if (x > 0) d = Math.min(d, dist[prev + x - 1] + D2);
-          if (x < w - 1) d = Math.min(d, dist[prev + x + 1] + D2);
+          if (landMask[prev + x]) d = Math.min(d, dist[prev + x] + D1);
+          if (x > 0 && landMask[prev + x - 1]) d = Math.min(d, dist[prev + x - 1] + D2);
+          if (x < w - 1 && landMask[prev + x + 1]) d = Math.min(d, dist[prev + x + 1] + D2);
         }
-        dist[row + x] = d;
+        dist[idx] = d;
       }
     }
     for (let y = h - 1; y >= 0; y--) {
       const row = y * w;
       for (let x = w - 1; x >= 0; x--) {
-        let d = dist[row + x];
+        const idx = row + x;
+        if (!landMask[idx]) continue;
+        let d = dist[idx];
         if (d === 0) continue;
-        if (x < w - 1) d = Math.min(d, dist[row + x + 1] + D1);
+        if (x < w - 1 && landMask[idx + 1]) d = Math.min(d, dist[idx + 1] + D1);
         if (y < h - 1) {
           const next = (y + 1) * w;
-          d = Math.min(d, dist[next + x] + D1);
-          if (x > 0) d = Math.min(d, dist[next + x - 1] + D2);
-          if (x < w - 1) d = Math.min(d, dist[next + x + 1] + D2);
+          if (landMask[next + x]) d = Math.min(d, dist[next + x] + D1);
+          if (x > 0 && landMask[next + x - 1]) d = Math.min(d, dist[next + x - 1] + D2);
+          if (x < w - 1 && landMask[next + x + 1]) d = Math.min(d, dist[next + x + 1] + D2);
         }
-        dist[row + x] = d;
+        dist[idx] = d;
       }
     }
   };
@@ -238,16 +244,17 @@ export function recomputeBorderFields(geopolitics, terrain) {
   const maxP = 8 * scaleFactor;
   const maxW = 7 * scaleFactor;
 
-  const realmBorderNorm = new Float32Array(n);
-  const provBorderNorm = new Float32Array(n);
+  const realmBorderNorm = new Float32Array(n).fill(1.0);
+  const provBorderNorm = new Float32Array(n).fill(1.0);
   const warMaskNorm = new Float32Array(n);
   for (let i = 0; i < n; i++) {
+    if (!landMask[i]) continue;
     realmBorderNorm[i] = clamp(realmBorderDist[i] / maxR, 0, 1);
     provBorderNorm[i] = clamp(provBorderDist[i] / maxP, 0, 1);
     warMaskNorm[i] = warBorderDist[i] <= maxW ? 1 - warBorderDist[i] / (maxW + 1) : 0;
   }
 
-  // 2-pass 3x3 Gaussian blur on border SDFs so zoomed-in borders curve like smooth vector splines!
+  // 2-pass land-masked 3x3 Gaussian blur on border SDFs so zoomed-in land frontiers curve like smooth vector splines!
   const blurTmp = new Float32Array(n);
   const smoothField = (field) => {
     for (let pass = 0; pass < 2; pass++) {
@@ -257,11 +264,18 @@ export function recomputeBorderFields(geopolitics, terrain) {
         for (let x = 1; x < w - 1; x++) {
           const i = row + x;
           if (!landMask[i]) continue;
-          field[i] = (
-            blurTmp[i - w - 1] + blurTmp[i - w] * 2 + blurTmp[i - w + 1] +
-            blurTmp[i - 1] * 2 + blurTmp[i] * 4 + blurTmp[i + 1] * 2 +
-            blurTmp[i + w - 1] + blurTmp[i + w] * 2 + blurTmp[i + w + 1]
-          ) * 0.0625;
+          let sum = blurTmp[i] * 4;
+          let wSum = 4;
+          const taps = [
+            [i - w - 1, 1], [i - w, 2], [i - w + 1, 1],
+            [i - 1, 2],                 [i + 1, 2],
+            [i + w - 1, 1], [i + w, 2], [i + w + 1, 1],
+          ];
+          for (let k = 0; k < 8; k++) {
+            const ti = taps[k][0];
+            if (landMask[ti]) { sum += blurTmp[ti] * taps[k][1]; wSum += taps[k][1]; }
+          }
+          field[i] = sum / wSum;
         }
       }
     }
@@ -269,7 +283,7 @@ export function recomputeBorderFields(geopolitics, terrain) {
   smoothField(realmBorderNorm);
   smoothField(provBorderNorm);
 
-  // Recompute per-realm curved label placement along principal axis
+  // Recompute per-realm curved label placement along principal axis, nudged clear of Tier-1 capitals
   const realmStats = realms.map((r) => ({ realm: r, area: 0, sumX: 0, sumY: 0, sumXX: 0, sumYY: 0, sumXY: 0, provinces: [] }));
   for (const p of provinces) {
     if (!p.realmId) continue;
@@ -291,6 +305,8 @@ export function recomputeBorderFields(geopolitics, terrain) {
     }
   }
 
+  const majorHubs = (geopolitics.settlements || []).filter((s) => s.tier !== 2);
+
   for (const st of realmStats) {
     const r = st.realm;
     r.provinceCount = st.provinces.length;
@@ -303,7 +319,7 @@ export function recomputeBorderFields(geopolitics, terrain) {
       let angle = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
       if (angle > Math.PI * 0.42) angle -= Math.PI;
       if (angle < -Math.PI * 0.42) angle += Math.PI;
-      angle = clamp(angle, -0.50, 0.50);
+      angle = clamp(angle, -0.46, 0.46);
 
       const trace = cxx + cyy;
       const det = Math.sqrt(Math.max(0, (cxx - cyy) ** 2 + 4 * cxy * cxy));
@@ -311,12 +327,29 @@ export function recomputeBorderFields(geopolitics, terrain) {
 
       let lx = cx;
       let ly = cy;
+      const rNum = realmById.get(r.id);
       const ci = Math.round(ly * (h - 1)) * w + Math.round(lx * (w - 1));
-      if (realmMap[ci] !== realmById.get(r.id) && st.provinces.length) {
+      if (realmMap[ci] !== rNum && st.provinces.length) {
         const bestP = st.provinces.map((pid) => provinces[pid - 1]).sort((a, b) => b.area - a.area)[0];
         if (bestP) { lx = bestP.cx; ly = bestP.cy; }
       }
-      r.label = { x: lx, y: ly, angle, span: clamp(majorStd * 2.7, 0.08, 0.34), area: st.area };
+
+      // Gently nudge label centroid away from any major settlement emblem so curved title doesn't stamp over cities!
+      for (const hub of majorHubs) {
+        const dx = lx - hub.x;
+        const dy = ly - hub.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 0.055) {
+          const nx = d > 0.002 ? dx / d : 0;
+          const ny = d > 0.002 ? dy / d : -1;
+          const candX = clamp(lx + nx * 0.045, 0.08, 0.92);
+          const candY = clamp(ly + ny * 0.045, 0.08, 0.92);
+          const cIdx = Math.round(candY * (h - 1)) * w + Math.round(candX * (w - 1));
+          if (realmMap[cIdx] === rNum) { lx = candX; ly = candY; }
+        }
+      }
+
+      r.label = { x: lx, y: ly, angle, span: clamp(majorStd * 2.55, 0.08, 0.32), area: st.area };
     } else {
       r.label = null;
     }
@@ -382,7 +415,9 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
       if (nLand) {
         const slope = Math.abs(elevation[nFull] - cElev);
         const alt = Math.max(0, (elevation[nFull] - seaLevel) / (1 - seaLevel));
-        moveCost *= (preferSea ? 4.5 : 1.0) + slope * 28 + (alt > 0.45 ? (alt - 0.45) * 9.0 : 0) + riverFlux[nFull] * 1.4;
+        const meanderBias = 0.18 * (0.5 + 0.5 * Math.sin(nx * 0.34 + ny * 0.27))
+          + 0.14 * (0.5 + 0.5 * Math.cos(nx * 0.21 - ny * 0.39));
+        moveCost *= (preferSea ? 4.5 : 1.0) + meanderBias + slope * 30 + (alt > 0.45 ? (alt - 0.45) * 9.0 : 0) + riverFlux[nFull] * 1.6;
       } else {
         if (!allowSea && ni !== goal) continue;
         const openPenalty = distToLand[nFull] > w * 0.08 ? 0.35 : 0;
@@ -420,16 +455,9 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
   }
   rawPts.reverse();
 
-  const smooth = [rawPts[0]];
-  for (let i = 1; i < rawPts.length - 1; i++) {
-    smooth.push({
-      x: rawPts[i - 1].x * 0.2 + rawPts[i].x * 0.6 + rawPts[i + 1].x * 0.2,
-      y: rawPts[i - 1].y * 0.2 + rawPts[i].y * 0.6 + rawPts[i + 1].y * 0.2,
-      isWater: rawPts[i].isWater,
-    });
-  }
-  smooth.push(rawPts[rawPts.length - 1]);
-  const decimated = smooth.filter((_, i) => i === 0 || i === smooth.length - 1 || i % 2 === 0);
+  // Smooth & resample with Catmull-Rom spline (~0.0045 UV spacing) so 3D roads hug mountains with zero kinks!
+  const sparse = rawPts.filter((_, i) => i === 0 || i === rawPts.length - 1 || i % 3 === 0);
+  const points = resampleCatmullRom(sparse, terrain, 0.0045);
 
   const waterRatio = waterCount / Math.max(1, rawPts.length);
   const kind = waterRatio > 0.35 ? 'sea' : maxAlt > 0.42 ? 'pass' : 'road';
@@ -437,7 +465,35 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
   const speedKmh = kind === 'sea' ? 14 : kind === 'pass' ? 4.2 : 6.5;
   const travelMinutes = Math.max(15, Math.round((distanceKm / speedKmh) * 60));
 
-  return { fromId: from.id, toId: to.id, kind, distanceKm, travelMinutes, points: decimated };
+  return { fromId: from.id, toId: to.id, kind, distanceKm, travelMinutes, points };
+}
+
+function resampleCatmullRom(ctrl, terrain, stepUv = 0.0045) {
+  if (!ctrl || ctrl.length < 2) return ctrl || [];
+  const { width: w, height: h, landMask } = terrain;
+  const out = [];
+  const n = ctrl.length;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = ctrl[Math.max(0, i - 1)];
+    const p1 = ctrl[i];
+    const p2 = ctrl[i + 1];
+    const p3 = ctrl[Math.min(n - 1, i + 2)];
+    const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const sub = Math.max(1, Math.min(10, Math.ceil(segLen / stepUv)));
+    for (let s = 0; s < sub; s++) {
+      const t = s / sub;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const x = clamp(0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3), 0.005, 0.995);
+      const y = clamp(0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3), 0.005, 0.995);
+      const idx = Math.round(y * (h - 1)) * w + Math.round(x * (w - 1));
+      out.push({ x, y, isWater: !landMask[idx] });
+    }
+  }
+  const last = ctrl[n - 1];
+  const li = Math.round(last.y * (h - 1)) * w + Math.round(last.x * (w - 1));
+  out.push({ x: last.x, y: last.y, isWater: !landMask[li] });
+  return out;
 }
 
 const WESTERN_MAJOR = [
@@ -511,11 +567,11 @@ function buildCityQuarters(s, isChinese, terrain) {
 function buildLocalLane(terrain, a, b) {
   const { width: w, height: h, landMask } = terrain;
   const pts = [];
-  const steps = 8;
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const len = Math.hypot(dx, dy) || 1;
-  const bend = (((a.px * 31 + b.py * 17) % 11) - 5) * 0.0028;
+  const steps = Math.max(12, Math.min(36, Math.ceil(len / 0.005)));
+  const bend = (((a.px * 31 + b.py * 17) % 11) - 5) * 0.0032;
   const nx = -dy / len;
   const ny = dx / len;
   let waterCount = 0;
@@ -530,7 +586,7 @@ function buildLocalLane(terrain, a, b) {
     pts.push({ x, y, isWater });
   }
   const distanceKm = Math.max(8, Math.round(len * 480));
-  const kind = waterCount > 2 ? 'sea' : 'lane';
+  const kind = waterCount > Math.max(2, steps * 0.25) ? 'sea' : 'lane';
   const travelMinutes = Math.max(15, Math.round((distanceKm / (kind === 'sea' ? 12 : 5.5)) * 60));
   return { fromId: a.id, toId: b.id, kind, tier: 2, distanceKm, travelMinutes, points: pts };
 }
@@ -1107,77 +1163,28 @@ export function generateGeopolitics(blueprint, terrain) {
     }
   }
 
-  // 5. GPU Urban Architecture, Cultivated Farmland Patchwork & Highway Surface Fields!
+  // 5. GPU Urban Architecture (Organic Multi-Lobe Cities + Road-Corridor Sprawl!), Cultivated Farmlands & Roads!
   const settlementHeat = new Float32Array(n);
   const urbanCore = new Float32Array(n);
   const farmField = new Float32Array(n);
   const roadMask = new Float32Array(n);
   const scaleR = w / 256;
   const farmNoise = createNoise2D(blueprint.seed ^ 0x52c4a1);
+  const urbanNoise = createNoise2D(blueprint.seed ^ 0x9e3779);
 
-  for (const s of settlements) {
-    const isMajor = s.tier === 1;
-    const strength = s.kind === 'capital' ? 1.0 : s.kind === 'city' ? 0.88 : s.kind === 'port' ? 0.82 : isMajor ? 0.68 : 0.36;
-    const coreRad = Math.round((s.kind === 'capital' ? 7.6 : s.kind === 'city' || s.kind === 'port' ? 5.6 : isMajor ? 4.4 : 2.3) * scaleR);
-    const glowRad = Math.round(coreRad * 1.55);
-    const farmRad = s.kind === 'watchtower' || s.kind === 'mine' || s.kind === 'ruin' ? 0
-      : Math.round((s.kind === 'capital' ? 34 : s.kind === 'city' || s.kind === 'port' ? 26 : s.kind === 'town' ? 20 : 14) * scaleR);
-
-    for (let dy = -glowRad; dy <= glowRad; dy++) {
-      const sy = s.py + dy;
-      if (sy < 0 || sy >= h) continue;
-      const row = sy * w;
-      for (let dx = -glowRad; dx <= glowRad; dx++) {
-        const sx = s.px + dx;
-        if (sx < 0 || sx >= w) continue;
-        const i = row + sx;
-        if (!landMask[i]) continue;
-        const d2 = dx * dx + dy * dy;
-        const glow = Math.exp(-d2 / (glowRad * glowRad * 0.24)) * strength;
-        if (glow > settlementHeat[i]) settlementHeat[i] = glow;
-        if (d2 <= coreRad * coreRad) {
-          const core = Math.pow(1 - Math.sqrt(d2) / Math.max(1, coreRad), 0.55) * strength;
-          if (core > urbanCore[i]) urbanCore[i] = core;
-        }
-      }
-    }
-
-    if (farmRad > 0) {
-      for (let dy = -farmRad; dy <= farmRad; dy++) {
-        const sy = s.py + dy;
-        if (sy < 0 || sy >= h) continue;
-        const row = sy * w;
-        for (let dx = -farmRad; dx <= farmRad; dx++) {
-          const sx = s.px + dx;
-          if (sx < 0 || sx >= w) continue;
-          const i = row + sx;
-          if (!landMask[i]) continue;
-          const alt = (elevation[i] - seaLevel) / (1 - seaLevel);
-          if (alt > 0.36) continue;
-          const b = biome[i];
-          if (b === BIOMES.DESERT || b === BIOMES.SNOW_PEAK || b === BIOMES.ALPINE_ROCK || b === BIOMES.VOLCANIC_ASH) continue;
-          const d = Math.hypot(dx, dy) / farmRad;
-          if (d >= 1.0) continue;
-          const patch = clamp(0.65 + farmNoise.noise(sx * 0.045, sy * 0.045) * 0.65, 0, 1);
-          const fVal = (1 - d * d) * patch * (1 - clamp((alt - 0.16) / 0.20, 0, 1)) * (isMajor ? 0.96 : 0.78);
-          if (fVal > farmField[i]) farmField[i] = fVal;
-        }
-      }
-    }
-  }
-
+  // Stamp roadMask FIRST so organic suburban ribbon sprawl naturally stretches along incoming highways!
   for (const r of routes) {
     if (r.kind === 'sea') continue;
     const pts = r.points;
-    const rStrength = r.tier === 1 ? 0.95 : 0.55;
+    const rStrength = r.tier === 1 ? 0.96 : 0.56;
     for (let k = 0; k < pts.length - 1; k++) {
       const ax = pts[k].x * (w - 1);
       const ay = pts[k].y * (h - 1);
       const bx = pts[k + 1].x * (w - 1);
       const by = pts[k + 1].y * (h - 1);
-      const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay)));
-      for (let s = 0; s <= steps; s++) {
-        const t = s / steps;
+      const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay) * 1.4));
+      for (let st = 0; st <= steps; st++) {
+        const t = st / steps;
         const px = Math.round(ax + (bx - ax) * t);
         const py = Math.round(ay + (by - ay) * t);
         for (let oy = -1; oy <= 1; oy++) {
@@ -1187,9 +1194,112 @@ export function generateGeopolitics(blueprint, terrain) {
             if (x < 0 || x >= w || y < 0 || y >= h) continue;
             const i = y * w + x;
             if (!landMask[i]) continue;
-            const wgt = (ox === 0 && oy === 0) ? rStrength : rStrength * 0.45;
+            const wgt = (ox === 0 && oy === 0) ? rStrength : rStrength * 0.48;
             if (wgt > roadMask[i]) roadMask[i] = wgt;
           }
+        }
+      }
+    }
+  }
+
+  // Helper: local elevation gradient magnitude (keeps houses & farms off sheer cliffs!)
+  const slopeAt = (x, y) => {
+    const x0 = Math.max(0, x - 1), x1 = Math.min(w - 1, x + 1);
+    const y0 = Math.max(0, y - 1), y1 = Math.min(h - 1, y + 1);
+    return Math.hypot(elevation[y * w + x1] - elevation[y * w + x0], elevation[y1 * w + x] - elevation[y0 * w + x]) * scaleR;
+  };
+
+  for (let si = 0; si < settlements.length; si++) {
+    const s = settlements[si];
+    const isMajor = s.tier === 1;
+    const strength = s.kind === 'capital' ? 1.0 : s.kind === 'city' ? 0.88 : s.kind === 'port' ? 0.84 : isMajor ? 0.70 : 0.36;
+    const baseCorePx = (s.kind === 'capital' ? 7.8 : s.kind === 'city' || s.kind === 'port' ? 5.6 : isMajor ? 4.4 : 2.3) * scaleR;
+    // Store exact world UV radius so 2D fortifications & piers scale 1:1 with the GPU city walls!
+    s.cityRadiusUv = (baseCorePx * 0.62) / w;
+    const sprawlRad = Math.ceil(baseCorePx * 1.85);
+    const glowRad = Math.ceil(baseCorePx * 1.9);
+    const farmRad = s.kind === 'watchtower' || s.kind === 'mine' || s.kind === 'ruin' ? 0
+      : Math.round((s.kind === 'capital' ? 35 : s.kind === 'city' || s.kind === 'port' ? 27 : s.kind === 'town' ? 20 : 14) * scaleR);
+
+    // Per-city unique organic angular harmonic phases (breaks all circular symmetry!)
+    const p1 = (si * 1.73 + s.px * 0.19) % 6.283;
+    const p2 = (si * 2.91 + s.py * 0.31) % 6.283;
+    const p3 = (si * 4.17 + (s.px + s.py) * 0.11) % 6.283;
+    const stretchAng = (si * 1.29 + s.px * 0.07) % 3.1416;
+    const cosS = Math.cos(stretchAng);
+    const sinS = Math.sin(stretchAng);
+    const aspect = s.kind === 'port' ? 1.26 : 1.15;
+
+    for (let dy = -glowRad; dy <= glowRad; dy++) {
+      const sy = s.py + dy;
+      if (sy < 1 || sy >= h - 1) continue;
+      const row = sy * w;
+      for (let dx = -glowRad; dx <= glowRad; dx++) {
+        const sx = s.px + dx;
+        if (sx < 1 || sx >= w - 1) continue;
+        const i = row + sx;
+        if (!landMask[i]) continue;
+
+        const rPx = Math.hypot(dx, dy);
+        const glow = Math.exp(-(rPx * rPx) / (glowRad * glowRad * 0.22)) * strength;
+        if (glow > settlementHeat[i]) settlementHeat[i] = glow;
+
+        if (rPx <= sprawlRad) {
+          // Elliptical & multi-lobe harmonic city outline + noise distortion (medieval walled star / organic quarter sprawl!)
+          const lx = dx * cosS + dy * sinS;
+          const ly = (-dx * sinS + dy * cosS) * aspect;
+          const ang = Math.atan2(ly, lx);
+          const lobe = 1.0
+            + Math.sin(ang * 2.0 + p1) * 0.17
+            + Math.sin(ang * 3.0 + p2) * 0.14
+            + Math.cos(ang * 5.0 + p3) * 0.09
+            + urbanNoise.noise(sx * 0.11, sy * 0.11) * 0.22;
+          const effRad = Math.max(1.5, baseCorePx * clamp(lobe, 0.58, 1.48));
+          const ellipD = Math.hypot(lx, ly);
+
+          // Organic suburban ribbon sprawl stretching out along incoming roads & riverbanks!
+          const roadPull = (roadMask[i] > 0.15 && rPx < sprawlRad * 0.92)
+            ? roadMask[i] * (1 - rPx / sprawlRad) * 0.46
+            : 0;
+          const riverPull = (riverFlux[i] > 0.06 && riverFlux[i] < 0.42 && rPx < baseCorePx * 1.25)
+            ? 0.12 * (1 - rPx / (baseCorePx * 1.25))
+            : 0;
+
+          // Steep cliff clipping so houses hug terraces instead of plastering vertical mountain walls
+          const sl = slopeAt(sx, sy);
+          const slopeKeep = 1.0 - clamp((sl - 0.024) / 0.042, 0, 1);
+
+          const baseNorm = clamp(1.0 - ellipD / effRad, 0, 1);
+          const shaped = (baseNorm > 0 ? Math.pow(baseNorm, 0.58) : 0) + roadPull + riverPull;
+          const core = clamp(shaped * strength * (0.28 + 0.72 * slopeKeep), 0, 1);
+          if (core > urbanCore[i]) urbanCore[i] = core;
+        }
+      }
+    }
+
+    if (farmRad > 0) {
+      for (let dy = -farmRad; dy <= farmRad; dy++) {
+        const sy = s.py + dy;
+        if (sy < 1 || sy >= h - 1) continue;
+        const row = sy * w;
+        for (let dx = -farmRad; dx <= farmRad; dx++) {
+          const sx = s.px + dx;
+          if (sx < 1 || sx >= w - 1) continue;
+          const i = row + sx;
+          if (!landMask[i]) continue;
+          const alt = (elevation[i] - seaLevel) / (1 - seaLevel);
+          if (alt > 0.34) continue;
+          const b = biome[i];
+          if (b === BIOMES.DESERT || b === BIOMES.SNOW_PEAK || b === BIOMES.ALPINE_ROCK || b === BIOMES.VOLCANIC_ASH) continue;
+          const sl = slopeAt(sx, sy);
+          if (sl > 0.042) continue;
+          const d = Math.hypot(dx, dy) / farmRad;
+          if (d >= 1.0) continue;
+          // Organic parish patches broken up by natural woodland copses & hillslopes
+          const patch = clamp(0.58 + farmNoise.fbm(sx * 0.036, sy * 0.036, 2) * 0.72, 0, 1);
+          const slopeAtten = 1.0 - clamp((sl - 0.014) / 0.028, 0, 1);
+          const fVal = (1 - d * d) * patch * slopeAtten * (1 - clamp((alt - 0.14) / 0.20, 0, 1)) * (isMajor ? 0.96 : 0.78);
+          if (fVal > farmField[i]) farmField[i] = fVal;
         }
       }
     }

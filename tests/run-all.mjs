@@ -8,6 +8,7 @@ const suites = [
   'terrain.test.mjs',
   'geopolitics.test.mjs',
   'allsim-adapter.test.mjs',
+  'sdk.test.mjs',
 ];
 
 for (const file of suites) {
