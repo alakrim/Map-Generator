@@ -69,84 +69,104 @@ function computeDistanceField(mask, w, h) {
 }
 
 function archetypeHeight(landform, nx, ny, noiseA, noiseB) {
+  // Multi-scale tectonic domain warp breaks circular/elliptical symmetry into realistic peninsulas, capes & bays!
+  const wx = nx + noiseA.fbm(nx * 1.85 + 1.3, ny * 1.85 - 0.9, 3) * 0.28 + noiseB.noise(nx * 4.4 - 2.1, ny * 4.4 + 1.7) * 0.085;
+  const wy = ny + noiseB.fbm(nx * 1.85 - 2.4, ny * 1.85 + 1.6, 3) * 0.26 + noiseA.noise(nx * 4.4 + 3.2, ny * 4.4 - 1.4) * 0.085;
+  // Fine coastal indentation fractures straight shores into natural coves & headlands
+  const coastFracture = (noiseA.fbm(nx * 5.8 + 4.1, ny * 5.8 - 2.7, 3) * 0.085) + (noiseB.noise(nx * 11.5, ny * 11.5) * 0.032);
+
   const r = Math.hypot(nx * 1.04, ny * 1.12);
   const edgeFalloff = 1 - smoothstep(0.56, 0.92, Math.max(Math.abs(nx) * 0.96, Math.abs(ny) * 1.08) * 0.56 + r * 0.50);
 
   switch (landform) {
     case 'karst_peaks': {
-      // Authentic Chinese shanshui / cultivation landmass: sweeping eastern & southern seas,
-      // deep central river basins, and tiered spiritual mountain chains!
-      const core = Math.exp(-(((nx + 0.06) / 0.62) ** 2 + ((ny + 0.04) / 0.54) ** 2)) * 0.98;
-      const seBay = Math.exp(-(((nx - 0.54) / 0.30) ** 2 + ((ny - 0.44) / 0.30) ** 2)) * 0.58;
-      const isle = Math.exp(-(((nx - 0.56) / 0.14) ** 2 + ((ny - 0.48) / 0.15) ** 2)) * 0.64;
+      // Authentic Chinese shanshui / cultivation landmass: fractured coastline, deep coves & tiered mountain chains!
+      const core = Math.exp(-(((wx + 0.06) / 0.60) ** 2 + ((wy + 0.04) / 0.52) ** 2)) * 0.98;
+      const seBay = Math.exp(-(((wx - 0.52) / 0.29) ** 2 + ((wy - 0.42) / 0.29) ** 2)) * 0.60;
+      const nwGulf = Math.exp(-(((wx + 0.58) / 0.22) ** 2 + ((wy + 0.36) / 0.22) ** 2)) * 0.36;
+      const isle = Math.exp(-(((wx - 0.56) / 0.14) ** 2 + ((wy - 0.48) / 0.14) ** 2)) * 0.66;
       const karst = noiseB.ridged(nx * 4.6 + 1.2, ny * 4.6 - 2.1, 5);
       const gorges = Math.max(0, noiseA.ridged(nx * 2.8 - 3.4, ny * 2.8 + 1.5, 3) - 0.58) * 0.36;
-      return (Math.max(core - seBay, isle) + karst * 0.24 - gorges) * edgeFalloff;
+      return (Math.max(core - seBay - nwGulf, isle) + karst * 0.24 - gorges + coastFracture) * edgeFalloff;
     }
     case 'twin_continents': {
-      const left = Math.exp(-(((nx + 0.42) / 0.28) ** 2 + ((ny + 0.03) / 0.48) ** 2));
-      const right = Math.exp(-(((nx - 0.42) / 0.28) ** 2 + ((ny - 0.04) / 0.48) ** 2));
-      const straitCut = Math.exp(-((nx / 0.16) ** 2)) * 0.50;
-      return (Math.max(left, right) * 0.95 - straitCut) * edgeFalloff;
+      const left = Math.exp(-(((wx + 0.43) / 0.27) ** 2 + ((wy + 0.04) / 0.47) ** 2));
+      const right = Math.exp(-(((wx - 0.43) / 0.27) ** 2 + ((wy - 0.05) / 0.47) ** 2));
+      const straitCut = Math.exp(-((wx / 0.16) ** 2)) * 0.54;
+      const midIsle = Math.exp(-(((wx - 0.02) / 0.09) ** 2 + ((wy + 0.26) / 0.09) ** 2)) * 0.54;
+      return (Math.max(Math.max(left, right) * 0.95 - straitCut, midIsle) + coastFracture) * edgeFalloff;
     }
     case 'inland_sea': {
-      // Organic domain-warped Mediterranean basin with dramatic peninsulas, gulfs & islands!
-      const wx = nx + noiseA.noise(nx * 2.1 + 1.4, ny * 2.1 - 0.8) * 0.24 + noiseB.noise(nx * 4.5, ny * 4.5) * 0.08;
-      const wy = ny + noiseB.noise(nx * 2.1 - 2.3, ny * 2.1 + 1.9) * 0.22 + noiseA.noise(nx * 4.5 + 3.1, ny * 4.5) * 0.08;
-      const wr = Math.hypot(wx * 0.92, wy * 1.18);
-      const outerRing = Math.exp(-(((wr - 0.50) / 0.23) ** 2)) * 1.02;
-      const innerCut = Math.exp(-(((wx / 0.34) ** 2) + ((wy / 0.24) ** 2))) * 0.72;
-      const straitOpen = Math.exp(-(((wx + 0.50) / 0.20) ** 2 + ((wy - 0.10) / 0.11) ** 2)) * 0.42;
-      const medIsle = Math.exp(-(((wx - 0.10) / 0.09) ** 2 + ((wy + 0.04) / 0.07) ** 2)) * 0.46;
-      return (Math.max(outerRing - innerCut - straitOpen, medIsle)) * edgeFalloff;
+      // Realistic Mediterranean basin: asymmetric northern & southern continental peninsulas, deep gulfs, central isle & western strait!
+      const northRim = Math.exp(-(((wx + 0.04) / 0.66) ** 2 + ((wy + 0.44) / 0.24) ** 2)) * 0.98;
+      const southRim = Math.exp(-(((wx - 0.06) / 0.62) ** 2 + ((wy - 0.48) / 0.23) ** 2)) * 0.94;
+      const eastRim  = Math.exp(-(((wx - 0.50) / 0.26) ** 2 + ((wy - 0.02) / 0.52) ** 2)) * 0.96;
+      const westRim  = Math.exp(-(((wx + 0.52) / 0.24) ** 2 + ((wy + 0.06) / 0.44) ** 2)) * 0.92;
+      const innerSea = Math.exp(-(((wx + 0.02) / 0.35) ** 2 + ((wy - 0.02) / 0.24) ** 2)) * 0.88;
+      const westStrait = Math.exp(-(((wx + 0.56) / 0.22) ** 2 + ((wy - 0.14) / 0.10) ** 2)) * 0.58;
+      const northGulf = Math.exp(-(((wx - 0.36) / 0.18) ** 2 + ((wy + 0.56) / 0.16) ** 2)) * 0.44;
+      const southGulf = Math.exp(-(((wx + 0.36) / 0.20) ** 2 + ((wy - 0.56) / 0.16) ** 2)) * 0.46;
+      const medIsle = Math.exp(-(((wx - 0.14) / 0.10) ** 2 + ((wy - 0.01) / 0.07) ** 2)) * 0.56;
+      const land = Math.max(northRim, southRim, eastRim, westRim) - innerSea - westStrait - northGulf - southGulf;
+      return (Math.max(land, medIsle) + coastFracture * 1.12) * edgeFalloff;
     }
     case 'archipelago': {
-      const cells = noiseA.worley(nx * 2.6 + 3.1, ny * 2.6 + 1.9);
+      const cells = noiseA.worley(wx * 2.5 + 3.1, wy * 2.5 + 1.9);
       const islands = clamp(1 - cells.f1 * 1.46, 0, 1);
-      const chain = Math.exp(-(((ny - Math.sin(nx * 2.4) * 0.24) / 0.36) ** 2)) * 0.44;
-      return (islands * 0.78 + chain) * edgeFalloff;
+      const chain = Math.exp(-(((wy - Math.sin(wx * 2.4) * 0.24) / 0.36) ** 2)) * 0.44;
+      return (islands * 0.78 + chain + coastFracture * 0.7) * edgeFalloff;
     }
     case 'fjordland': {
-      const mainLand = Math.exp(-(((nx + 0.02) / 0.62) ** 2 + ((ny + 0.08) / 0.50) ** 2)) * 0.96;
-      const southIsle = Math.exp(-(((nx - 0.22) / 0.30) ** 2 + ((ny - 0.46) / 0.20) ** 2)) * 0.68;
+      const mainLand = Math.exp(-(((wx + 0.02) / 0.62) ** 2 + ((wy + 0.08) / 0.50) ** 2)) * 0.96;
+      const southIsle = Math.exp(-(((wx - 0.22) / 0.30) ** 2 + ((wy - 0.46) / 0.20) ** 2)) * 0.68;
       const fjordCarve = Math.max(0, noiseB.ridged(nx * 4.8 + 2.0, ny * 4.0 - 1.5, 4) - 0.38) * 0.68;
-      const seaBay = Math.exp(-(((nx + 0.06) / 0.26) ** 2 + ((ny - 0.36) / 0.24) ** 2)) * 0.46;
-      return (Math.max(mainLand, southIsle) - fjordCarve * smoothstep(0.20, 0.70, r) - seaBay) * edgeFalloff;
+      const seaBay = Math.exp(-(((wx + 0.06) / 0.26) ** 2 + ((wy - 0.36) / 0.24) ** 2)) * 0.46;
+      return (Math.max(mainLand, southIsle) - fjordCarve * smoothstep(0.20, 0.70, r) - seaBay + coastFracture) * edgeFalloff;
     }
     case 'mountain_basin': {
-      const basin = Math.exp(-(((nx / 0.66) ** 2) + ((ny / 0.56) ** 2))) * 0.98;
-      const rimLift = Math.exp(-(((r - 0.48) / 0.16) ** 2)) * 0.30;
-      return (basin + rimLift) * edgeFalloff;
+      const basin = Math.exp(-(((wx / 0.66) ** 2) + ((wy / 0.56) ** 2))) * 0.98;
+      const rimLift = Math.exp(-(((Math.hypot(wx, wy) - 0.48) / 0.16) ** 2)) * 0.30;
+      return (basin + rimLift + coastFracture) * edgeFalloff;
     }
     case 'river_delta': {
-      const westMass = Math.exp(-(((nx + 0.12) / 0.60) ** 2 + ((ny + 0.04) / 0.56) ** 2)) * 0.95;
-      const eastBay = Math.exp(-(((nx - 0.58) / 0.32) ** 2 + ((ny - 0.18) / 0.40) ** 2)) * 0.60;
-      return (westMass - eastBay) * edgeFalloff;
+      const westMass = Math.exp(-(((wx + 0.12) / 0.58) ** 2 + ((wy + 0.04) / 0.54) ** 2)) * 0.95;
+      const eastBay = Math.exp(-(((wx - 0.54) / 0.32) ** 2 + ((wy - 0.16) / 0.38) ** 2)) * 0.62;
+      const deltaBar = Math.exp(-(((wx - 0.44) / 0.11) ** 2 + ((wy - 0.22) / 0.09) ** 2)) * 0.56;
+      return (Math.max(westMass - eastBay, deltaBar) + coastFracture) * edgeFalloff;
     }
     case 'plains_heartland': {
-      // Sweeping fertile continental heartland with broad river plains, southern gulf & scenic northern hills!
-      const core = Math.exp(-(((nx + 0.04) / 0.66) ** 2 + ((ny + 0.02) / 0.56) ** 2)) * 0.94;
-      const eastReach = Math.exp(-(((nx - 0.44) / 0.28) ** 2 + ((ny + 0.14) / 0.32) ** 2)) * 0.78;
-      const southBay = Math.exp(-(((nx - 0.04) / 0.26) ** 2 + ((ny - 0.48) / 0.22) ** 2)) * 0.52;
-      const westEstuary = Math.exp(-(((nx + 0.54) / 0.20) ** 2 + ((ny - 0.12) / 0.18) ** 2)) * 0.34;
-      const northHills = Math.exp(-(((ny + 0.44) / 0.18) ** 2 + ((nx + 0.08) / 0.48) ** 2)) * 0.16;
-      return (Math.max(core, eastReach) - southBay - westEstuary + northHills) * edgeFalloff;
+      // Realistic fractured European/continental landmass: asymmetric peninsulas, deep sheltered gulfs, headlands & offshore isles!
+      const core = Math.exp(-(((wx + 0.08) / 0.56) ** 2 + ((wy + 0.04) / 0.48) ** 2)) * 0.94;
+      const eastPeninsula = Math.exp(-(((wx - 0.44) / 0.24) ** 2 + ((wy + 0.18) / 0.22) ** 2)) * 0.84;
+      const southWestPen = Math.exp(-(((wx + 0.44) / 0.20) ** 2 + ((wy - 0.34) / 0.22) ** 2)) * 0.74;
+      const deepSouthGulf = Math.exp(-(((wx - 0.08) / 0.22) ** 2 + ((wy - 0.40) / 0.22) ** 2)) * 0.64;
+      const westSound = Math.exp(-(((wx + 0.50) / 0.20) ** 2 + ((wy + 0.08) / 0.14) ** 2)) * 0.52;
+      const northFirth = Math.exp(-(((wx - 0.18) / 0.15) ** 2 + ((wy + 0.48) / 0.16) ** 2)) * 0.48;
+      const outerIsle1 = Math.exp(-(((wx - 0.58) / 0.11) ** 2 + ((wy - 0.34) / 0.10) ** 2)) * 0.68;
+      const outerIsle2 = Math.exp(-(((wx + 0.56) / 0.09) ** 2 + ((wy + 0.42) / 0.09) ** 2)) * 0.62;
+      const northHills = Math.exp(-(((wy + 0.42) / 0.18) ** 2 + ((wx + 0.10) / 0.46) ** 2)) * 0.16;
+      const body = Math.max(core, eastPeninsula, southWestPen) - deepSouthGulf - westSound - northFirth + northHills;
+      return (Math.max(body, outerIsle1, outerIsle2) + coastFracture * 1.15) * edgeFalloff;
     }
     case 'peninsula': {
-      const spine = Math.exp(-(((nx - ny * 0.35) / 0.34) ** 2 + ((ny + 0.06) / 0.64) ** 2)) * 0.96;
-      const eastIsle = Math.exp(-(((nx - 0.52) / 0.20) ** 2 + ((ny - 0.22) / 0.22) ** 2)) * 0.68;
-      return Math.max(spine, eastIsle) * edgeFalloff;
+      const spine = Math.exp(-(((wx - wy * 0.35) / 0.32) ** 2 + ((wy + 0.06) / 0.62) ** 2)) * 0.96;
+      const eastIsle = Math.exp(-(((wx - 0.52) / 0.18) ** 2 + ((wy - 0.22) / 0.20) ** 2)) * 0.68;
+      return (Math.max(spine, eastIsle) + coastFracture) * edgeFalloff;
     }
     case 'pangaea': {
-      return Math.exp(-(((nx / 0.66) ** 2) + ((ny / 0.56) ** 2))) * 1.02 * edgeFalloff;
+      const body = Math.exp(-(((wx / 0.64) ** 2) + ((wy / 0.54) ** 2))) * 1.00;
+      const eastGulf = Math.exp(-(((wx - 0.46) / 0.22) ** 2 + ((wy - 0.14) / 0.20) ** 2)) * 0.55;
+      return (body - eastGulf + coastFracture * 1.1) * edgeFalloff;
     }
     case 'continent':
     case 'continental':
     default: {
-      const main = Math.exp(-(((nx + 0.08) / 0.58) ** 2 + ((ny - 0.02) / 0.50) ** 2)) * 0.96;
-      const flank = Math.exp(-(((nx - 0.48) / 0.24) ** 2 + ((ny + 0.22) / 0.26) ** 2)) * 0.74;
-      const gulf = Math.exp(-(((nx - 0.08) / 0.22) ** 2 + ((ny - 0.46) / 0.22) ** 2)) * 0.44;
-      return (Math.max(main, flank) - gulf) * edgeFalloff;
+      const main = Math.exp(-(((wx + 0.10) / 0.54) ** 2 + ((wy - 0.02) / 0.46) ** 2)) * 0.96;
+      const flank = Math.exp(-(((wx - 0.46) / 0.24) ** 2 + ((wy + 0.22) / 0.24) ** 2)) * 0.78;
+      const gulf = Math.exp(-(((wx - 0.08) / 0.22) ** 2 + ((wy - 0.42) / 0.22) ** 2)) * 0.56;
+      const westBay = Math.exp(-(((wx + 0.48) / 0.18) ** 2 + ((wy - 0.26) / 0.16) ** 2)) * 0.42;
+      const isle = Math.exp(-(((wx - 0.52) / 0.10) ** 2 + ((wy - 0.36) / 0.10) ** 2)) * 0.64;
+      return (Math.max(Math.max(main, flank) - gulf - westBay, isle) + coastFracture * 1.1) * edgeFalloff;
     }
   }
 }
@@ -807,6 +827,85 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
     });
   }
 
+  // Extract organic illustrated world assets directly from heightfield & biomes (zero invented lore!)
+  const forestGroves = [];
+  const gStep = Math.max(4, Math.round(w / 32));
+  for (let gy = gStep; gy < h - gStep; gy += gStep) {
+    for (let gx = gStep; gx < w - gStep; gx += gStep) {
+      const jx = clamp(Math.round(gx + (rng.next() - 0.5) * gStep * 0.85), 2, w - 3);
+      const jy = clamp(Math.round(gy + (rng.next() - 0.5) * gStep * 0.85), 2, h - 3);
+      const idx = jy * w + jx;
+      if (!landMask[idx] || riverFlux[idx] > 0.08 || distToOcean[idx] < w * 0.012) continue;
+      const b = biome[idx];
+      if (vegetation[idx] < 0.42) continue;
+      if (b !== BIOMES.TEMPERATE_FOREST && b !== BIOMES.TAIGA && b !== BIOMES.JUNGLE && b !== BIOMES.HIGHLAND) continue;
+      const nx = (jx / (w - 1)) * 2 - 1;
+      const ny = (jy / (h - 1)) * 2 - 1;
+      // Organic woodland clustering — leaves open meadows & clearings between dense groves!
+      if (detailNoise.fbm(nx * 5.2 + 7.1, ny * 5.2 - 3.4, 2) < -0.10) continue;
+      const species = b === BIOMES.TAIGA || b === BIOMES.HIGHLAND ? 'pine'
+        : b === BIOMES.JUNGLE ? 'palm'
+          : (temperature[idx] > 0.54 && moisture[idx] > 0.62 && rng.next() < 0.35 ? 'bamboo' : 'oak');
+      forestGroves.push({
+        x: jx / (w - 1),
+        y: jy / (h - 1),
+        species,
+        scale: 0.72 + rng.next() * 0.52,
+      });
+    }
+  }
+
+  // Waterfalls where flowing rivers plunge down steeper terrain steps
+  const waterfalls = [];
+  const wfStep = Math.max(2, Math.round(w / 128));
+  for (let y = wfStep * 2; y < h - wfStep * 2; y += wfStep) {
+    for (let x = wfStep * 2; x < w - wfStep * 2; x += wfStep) {
+      const i = y * w + x;
+      if (!landMask[i] || riverFlux[i] < 0.14) continue;
+      const drop = Math.max(
+        Math.abs(elevation[i] - elevation[i - wfStep]),
+        Math.abs(elevation[i] - elevation[i + wfStep]),
+        Math.abs(elevation[i] - elevation[i - wfStep * w]),
+        Math.abs(elevation[i] - elevation[i + wfStep * w])
+      );
+      if (drop > 0.042) {
+        const ux = x / (w - 1);
+        const uy = y / (h - 1);
+        if (!waterfalls.some((wf) => Math.hypot(wf.x - ux, wf.y - uy) < 0.09)) {
+          waterfalls.push({ x: ux, y: uy, drop });
+        }
+      }
+    }
+  }
+  waterfalls.sort((a, b) => b.drop - a.drop);
+  waterfalls.splice(8);
+
+  // Wild Standing Stones / Ancient Monoliths scattered sparsely in remote highlands & moors
+  const wildLandmarks = [];
+  for (let attempt = 0; attempt < 180 && wildLandmarks.length < 6; attempt++) {
+    const x = Math.floor(rng.range(w * 0.12, w * 0.88));
+    const y = Math.floor(rng.range(h * 0.12, h * 0.88));
+    const i = y * w + x;
+    if (!landMask[i] || riverFlux[i] > 0.05 || distToOcean[i] < w * 0.03) continue;
+    const alt = (elevation[i] - seaLevel) / (1 - seaLevel);
+    if (alt < 0.14 || alt > 0.44) continue;
+    const ux = x / (w - 1);
+    const uy = y / (h - 1);
+    if (wildLandmarks.some((wl) => Math.hypot(wl.x - ux, wl.y - uy) < 0.16)) continue;
+    wildLandmarks.push({ x: ux, y: uy, kind: 'standing_stones' });
+  }
+
+  // Open-ocean anchor points for antique engraved sea compass / wave ornaments (Parchment & Chinese Scroll)
+  const seaOrnaments = [];
+  for (const [cx, cy] of [[0.14, 0.22], [0.86, 0.24], [0.16, 0.80], [0.84, 0.78]]) {
+    const px = Math.round(cx * (w - 1));
+    const py = Math.round(cy * (h - 1));
+    const idx = py * w + px;
+    if (!landMask[idx] && distToLand[idx] > w * 0.06) {
+      seaOrnaments.push({ x: cx, y: cy });
+    }
+  }
+
   function sampleElevation(uvX, uvY) {
     const fx = clamp(uvX, 0, 1) * (w - 1);
     const fy = clamp(uvY, 0, 1) * (h - 1);
@@ -841,6 +940,10 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
     ao,
     rivers,
     peaks,
+    forestGroves,
+    waterfalls,
+    wildLandmarks,
+    seaOrnaments,
     geographicLabels,
     waterLabels,
     sampleElevation,

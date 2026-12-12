@@ -63,12 +63,32 @@ for (let i = 0; i < geopolitics.realmBorderNorm.length; i++) {
 assert.equal(minFrontier, 1.0, `Single-empire map must have ZERO land-vs-land frontier borders (min=${minFrontier})`);
 assert.ok(coastalPixels > 50, `Terrain coastDist should track shorelines independently, got ${coastalPixels} px`);
 
-// 3. Organic multi-lobe urban footprints & cityRadiusUv
+// 3. Organic multi-lobe urban footprints, countryside asset variety, woodland groves & curving roads!
 const capitals = geopolitics.settlements.filter((s) => s.tier === 1);
 assert.ok(capitals.length >= 4, 'Busy empire should have multiple Tier-1 cities');
 for (const c of capitals) {
   assert.ok(c.cityRadiusUv > 0.01 && c.cityRadiusUv < 0.08, `Expected calibrated cityRadiusUv on ${c.name}, got ${c.cityRadiusUv}`);
 }
+const rural = geopolitics.settlements.filter((s) => s.tier === 2);
+const ruralKinds = new Set(rural.map((s) => s.kind));
+assert.ok(rural.length >= 16, `Busy empire should include rich rural towns/villages/mills, got ${rural.length}`);
+assert.ok(ruralKinds.size >= 4, `Expected >= 4 rural asset kinds (town/village/mill/abbey/inn/etc.), got [${[...ruralKinds].join(', ')}]`);
+assert.ok((terrain.forestGroves?.length || 0) >= 8, `Expected illustrated forestGroves on temperate heartland, got ${terrain.forestGroves?.length || 0}`);
+
+const landRoutes = geopolitics.routes.filter((r) => r.kind !== 'sea' && r.points.length >= 6);
+assert.ok(landRoutes.length >= 6, `Expected land highway & lane network, got ${landRoutes.length}`);
+let ratioSum = 0;
+for (const r of landRoutes) {
+  let pathLen = 0;
+  for (let k = 1; k < r.points.length; k++) {
+    pathLen += Math.hypot(r.points[k].x - r.points[k - 1].x, r.points[k].y - r.points[k - 1].y);
+  }
+  const chord = Math.hypot(r.points[r.points.length - 1].x - r.points[0].x, r.points[r.points.length - 1].y - r.points[0].y);
+  if (chord > 0.02) ratioSum += pathLen / chord;
+}
+const avgSinuosity = ratioSum / landRoutes.length;
+assert.ok(avgSinuosity > 1.04, `Roads should curve organically around terrain (avg sinuosity=${avgSinuosity.toFixed(3)})`);
+
 let urbanCells = 0;
 for (let i = 0; i < geopolitics.urbanCore.length; i++) {
   if (geopolitics.urbanCore[i] > 0.25) urbanCells++;

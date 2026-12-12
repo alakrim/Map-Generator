@@ -59,7 +59,7 @@ export interface RealmSpec {
 export interface SettlementSpec {
   id: string;
   name: string;
-  kind?: 'capital' | 'city' | 'port' | 'fortress' | 'town' | 'village' | 'hamlet' | 'sanctuary';
+  kind?: 'capital' | 'city' | 'port' | 'fortress' | 'citadel' | 'sanctuary' | 'abbey' | 'town' | 'village' | 'hamlet' | 'mill' | 'watchtower' | 'mine' | 'inn' | 'ruin';
   realmId?: string | null;
   anchor?: { x: number; y: number };
   coastal?: boolean;
@@ -131,6 +131,10 @@ export interface TerrainData {
   coastDist: Float32Array;
   slope: Float32Array;
   peaks: Array<{ x: number; y: number; elevation: number; meters: number }>;
+  forestGroves?: Array<{ x: number; y: number; species: 'oak' | 'pine' | 'palm' | 'bamboo'; scale: number }>;
+  waterfalls?: Array<{ x: number; y: number; flux: number }>;
+  wildLandmarks?: Array<{ x: number; y: number; kind: string }>;
+  seaOrnaments?: Array<{ x: number; y: number; kind: string }>;
   sampleElevation(u: number, v: number): number;
   sampleSlope?(u: number, v: number): number;
 }
@@ -140,7 +144,7 @@ export interface GeopoliticsData {
   height: number;
   realms: Array<RealmSpec & { index: number; provinceCount: number; label?: { x: number; y: number; points?: Array<{ x: number; y: number }> } }>;
   provinces: Array<{ index: number; name: string; realmId: string | null; realmIndex: number; area: number; cx: number; cy: number; capitalSettlementId: string | null }>;
-  settlements: Array<SettlementSpec & { x: number; y: number; tier: number; provinceIndex: number; cityRadiusUv?: number; quarters?: Array<{ name: string; x: number; y: number; kind?: string }> }>;
+  settlements: Array<SettlementSpec & { x: number; y: number; tier: number; provinceIndex: number; cityRadiusUv?: number; roadAngles?: number[]; quarters?: Array<{ name: string; x: number; y: number; kind?: string }> }>;
   routes: Array<{ id: string; fromId: string; toId: string; kind: 'road' | 'sea' | 'pass' | 'lane'; tier: number; travelMinutes: number; discovered?: boolean; points: Array<{ x: number; y: number }> }>;
   bridges?: Array<{ x: number; y: number; angle: number; routeKind: string }>;
   provinceMap: Uint16Array;

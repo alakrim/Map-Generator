@@ -1567,84 +1567,104 @@ function computeDistanceField(mask, w, h) {
 }
 
 function archetypeHeight(landform, nx, ny, noiseA, noiseB) {
+  // Multi-scale tectonic domain warp breaks circular/elliptical symmetry into realistic peninsulas, capes & bays!
+  const wx = nx + noiseA.fbm(nx * 1.85 + 1.3, ny * 1.85 - 0.9, 3) * 0.28 + noiseB.noise(nx * 4.4 - 2.1, ny * 4.4 + 1.7) * 0.085;
+  const wy = ny + noiseB.fbm(nx * 1.85 - 2.4, ny * 1.85 + 1.6, 3) * 0.26 + noiseA.noise(nx * 4.4 + 3.2, ny * 4.4 - 1.4) * 0.085;
+  // Fine coastal indentation fractures straight shores into natural coves & headlands
+  const coastFracture = (noiseA.fbm(nx * 5.8 + 4.1, ny * 5.8 - 2.7, 3) * 0.085) + (noiseB.noise(nx * 11.5, ny * 11.5) * 0.032);
+
   const r = Math.hypot(nx * 1.04, ny * 1.12);
   const edgeFalloff = 1 - smoothstep(0.56, 0.92, Math.max(Math.abs(nx) * 0.96, Math.abs(ny) * 1.08) * 0.56 + r * 0.50);
 
   switch (landform) {
     case 'karst_peaks': {
-      // Authentic Chinese shanshui / cultivation landmass: sweeping eastern & southern seas,
-      // deep central river basins, and tiered spiritual mountain chains!
-      const core = Math.exp(-(((nx + 0.06) / 0.62) ** 2 + ((ny + 0.04) / 0.54) ** 2)) * 0.98;
-      const seBay = Math.exp(-(((nx - 0.54) / 0.30) ** 2 + ((ny - 0.44) / 0.30) ** 2)) * 0.58;
-      const isle = Math.exp(-(((nx - 0.56) / 0.14) ** 2 + ((ny - 0.48) / 0.15) ** 2)) * 0.64;
+      // Authentic Chinese shanshui / cultivation landmass: fractured coastline, deep coves & tiered mountain chains!
+      const core = Math.exp(-(((wx + 0.06) / 0.60) ** 2 + ((wy + 0.04) / 0.52) ** 2)) * 0.98;
+      const seBay = Math.exp(-(((wx - 0.52) / 0.29) ** 2 + ((wy - 0.42) / 0.29) ** 2)) * 0.60;
+      const nwGulf = Math.exp(-(((wx + 0.58) / 0.22) ** 2 + ((wy + 0.36) / 0.22) ** 2)) * 0.36;
+      const isle = Math.exp(-(((wx - 0.56) / 0.14) ** 2 + ((wy - 0.48) / 0.14) ** 2)) * 0.66;
       const karst = noiseB.ridged(nx * 4.6 + 1.2, ny * 4.6 - 2.1, 5);
       const gorges = Math.max(0, noiseA.ridged(nx * 2.8 - 3.4, ny * 2.8 + 1.5, 3) - 0.58) * 0.36;
-      return (Math.max(core - seBay, isle) + karst * 0.24 - gorges) * edgeFalloff;
+      return (Math.max(core - seBay - nwGulf, isle) + karst * 0.24 - gorges + coastFracture) * edgeFalloff;
     }
     case 'twin_continents': {
-      const left = Math.exp(-(((nx + 0.42) / 0.28) ** 2 + ((ny + 0.03) / 0.48) ** 2));
-      const right = Math.exp(-(((nx - 0.42) / 0.28) ** 2 + ((ny - 0.04) / 0.48) ** 2));
-      const straitCut = Math.exp(-((nx / 0.16) ** 2)) * 0.50;
-      return (Math.max(left, right) * 0.95 - straitCut) * edgeFalloff;
+      const left = Math.exp(-(((wx + 0.43) / 0.27) ** 2 + ((wy + 0.04) / 0.47) ** 2));
+      const right = Math.exp(-(((wx - 0.43) / 0.27) ** 2 + ((wy - 0.05) / 0.47) ** 2));
+      const straitCut = Math.exp(-((wx / 0.16) ** 2)) * 0.54;
+      const midIsle = Math.exp(-(((wx - 0.02) / 0.09) ** 2 + ((wy + 0.26) / 0.09) ** 2)) * 0.54;
+      return (Math.max(Math.max(left, right) * 0.95 - straitCut, midIsle) + coastFracture) * edgeFalloff;
     }
     case 'inland_sea': {
-      // Organic domain-warped Mediterranean basin with dramatic peninsulas, gulfs & islands!
-      const wx = nx + noiseA.noise(nx * 2.1 + 1.4, ny * 2.1 - 0.8) * 0.24 + noiseB.noise(nx * 4.5, ny * 4.5) * 0.08;
-      const wy = ny + noiseB.noise(nx * 2.1 - 2.3, ny * 2.1 + 1.9) * 0.22 + noiseA.noise(nx * 4.5 + 3.1, ny * 4.5) * 0.08;
-      const wr = Math.hypot(wx * 0.92, wy * 1.18);
-      const outerRing = Math.exp(-(((wr - 0.50) / 0.23) ** 2)) * 1.02;
-      const innerCut = Math.exp(-(((wx / 0.34) ** 2) + ((wy / 0.24) ** 2))) * 0.72;
-      const straitOpen = Math.exp(-(((wx + 0.50) / 0.20) ** 2 + ((wy - 0.10) / 0.11) ** 2)) * 0.42;
-      const medIsle = Math.exp(-(((wx - 0.10) / 0.09) ** 2 + ((wy + 0.04) / 0.07) ** 2)) * 0.46;
-      return (Math.max(outerRing - innerCut - straitOpen, medIsle)) * edgeFalloff;
+      // Realistic Mediterranean basin: asymmetric northern & southern continental peninsulas, deep gulfs, central isle & western strait!
+      const northRim = Math.exp(-(((wx + 0.04) / 0.66) ** 2 + ((wy + 0.44) / 0.24) ** 2)) * 0.98;
+      const southRim = Math.exp(-(((wx - 0.06) / 0.62) ** 2 + ((wy - 0.48) / 0.23) ** 2)) * 0.94;
+      const eastRim  = Math.exp(-(((wx - 0.50) / 0.26) ** 2 + ((wy - 0.02) / 0.52) ** 2)) * 0.96;
+      const westRim  = Math.exp(-(((wx + 0.52) / 0.24) ** 2 + ((wy + 0.06) / 0.44) ** 2)) * 0.92;
+      const innerSea = Math.exp(-(((wx + 0.02) / 0.35) ** 2 + ((wy - 0.02) / 0.24) ** 2)) * 0.88;
+      const westStrait = Math.exp(-(((wx + 0.56) / 0.22) ** 2 + ((wy - 0.14) / 0.10) ** 2)) * 0.58;
+      const northGulf = Math.exp(-(((wx - 0.36) / 0.18) ** 2 + ((wy + 0.56) / 0.16) ** 2)) * 0.44;
+      const southGulf = Math.exp(-(((wx + 0.36) / 0.20) ** 2 + ((wy - 0.56) / 0.16) ** 2)) * 0.46;
+      const medIsle = Math.exp(-(((wx - 0.14) / 0.10) ** 2 + ((wy - 0.01) / 0.07) ** 2)) * 0.56;
+      const land = Math.max(northRim, southRim, eastRim, westRim) - innerSea - westStrait - northGulf - southGulf;
+      return (Math.max(land, medIsle) + coastFracture * 1.12) * edgeFalloff;
     }
     case 'archipelago': {
-      const cells = noiseA.worley(nx * 2.6 + 3.1, ny * 2.6 + 1.9);
+      const cells = noiseA.worley(wx * 2.5 + 3.1, wy * 2.5 + 1.9);
       const islands = clamp(1 - cells.f1 * 1.46, 0, 1);
-      const chain = Math.exp(-(((ny - Math.sin(nx * 2.4) * 0.24) / 0.36) ** 2)) * 0.44;
-      return (islands * 0.78 + chain) * edgeFalloff;
+      const chain = Math.exp(-(((wy - Math.sin(wx * 2.4) * 0.24) / 0.36) ** 2)) * 0.44;
+      return (islands * 0.78 + chain + coastFracture * 0.7) * edgeFalloff;
     }
     case 'fjordland': {
-      const mainLand = Math.exp(-(((nx + 0.02) / 0.62) ** 2 + ((ny + 0.08) / 0.50) ** 2)) * 0.96;
-      const southIsle = Math.exp(-(((nx - 0.22) / 0.30) ** 2 + ((ny - 0.46) / 0.20) ** 2)) * 0.68;
+      const mainLand = Math.exp(-(((wx + 0.02) / 0.62) ** 2 + ((wy + 0.08) / 0.50) ** 2)) * 0.96;
+      const southIsle = Math.exp(-(((wx - 0.22) / 0.30) ** 2 + ((wy - 0.46) / 0.20) ** 2)) * 0.68;
       const fjordCarve = Math.max(0, noiseB.ridged(nx * 4.8 + 2.0, ny * 4.0 - 1.5, 4) - 0.38) * 0.68;
-      const seaBay = Math.exp(-(((nx + 0.06) / 0.26) ** 2 + ((ny - 0.36) / 0.24) ** 2)) * 0.46;
-      return (Math.max(mainLand, southIsle) - fjordCarve * smoothstep(0.20, 0.70, r) - seaBay) * edgeFalloff;
+      const seaBay = Math.exp(-(((wx + 0.06) / 0.26) ** 2 + ((wy - 0.36) / 0.24) ** 2)) * 0.46;
+      return (Math.max(mainLand, southIsle) - fjordCarve * smoothstep(0.20, 0.70, r) - seaBay + coastFracture) * edgeFalloff;
     }
     case 'mountain_basin': {
-      const basin = Math.exp(-(((nx / 0.66) ** 2) + ((ny / 0.56) ** 2))) * 0.98;
-      const rimLift = Math.exp(-(((r - 0.48) / 0.16) ** 2)) * 0.30;
-      return (basin + rimLift) * edgeFalloff;
+      const basin = Math.exp(-(((wx / 0.66) ** 2) + ((wy / 0.56) ** 2))) * 0.98;
+      const rimLift = Math.exp(-(((Math.hypot(wx, wy) - 0.48) / 0.16) ** 2)) * 0.30;
+      return (basin + rimLift + coastFracture) * edgeFalloff;
     }
     case 'river_delta': {
-      const westMass = Math.exp(-(((nx + 0.12) / 0.60) ** 2 + ((ny + 0.04) / 0.56) ** 2)) * 0.95;
-      const eastBay = Math.exp(-(((nx - 0.58) / 0.32) ** 2 + ((ny - 0.18) / 0.40) ** 2)) * 0.60;
-      return (westMass - eastBay) * edgeFalloff;
+      const westMass = Math.exp(-(((wx + 0.12) / 0.58) ** 2 + ((wy + 0.04) / 0.54) ** 2)) * 0.95;
+      const eastBay = Math.exp(-(((wx - 0.54) / 0.32) ** 2 + ((wy - 0.16) / 0.38) ** 2)) * 0.62;
+      const deltaBar = Math.exp(-(((wx - 0.44) / 0.11) ** 2 + ((wy - 0.22) / 0.09) ** 2)) * 0.56;
+      return (Math.max(westMass - eastBay, deltaBar) + coastFracture) * edgeFalloff;
     }
     case 'plains_heartland': {
-      // Sweeping fertile continental heartland with broad river plains, southern gulf & scenic northern hills!
-      const core = Math.exp(-(((nx + 0.04) / 0.66) ** 2 + ((ny + 0.02) / 0.56) ** 2)) * 0.94;
-      const eastReach = Math.exp(-(((nx - 0.44) / 0.28) ** 2 + ((ny + 0.14) / 0.32) ** 2)) * 0.78;
-      const southBay = Math.exp(-(((nx - 0.04) / 0.26) ** 2 + ((ny - 0.48) / 0.22) ** 2)) * 0.52;
-      const westEstuary = Math.exp(-(((nx + 0.54) / 0.20) ** 2 + ((ny - 0.12) / 0.18) ** 2)) * 0.34;
-      const northHills = Math.exp(-(((ny + 0.44) / 0.18) ** 2 + ((nx + 0.08) / 0.48) ** 2)) * 0.16;
-      return (Math.max(core, eastReach) - southBay - westEstuary + northHills) * edgeFalloff;
+      // Realistic fractured European/continental landmass: asymmetric peninsulas, deep sheltered gulfs, headlands & offshore isles!
+      const core = Math.exp(-(((wx + 0.08) / 0.56) ** 2 + ((wy + 0.04) / 0.48) ** 2)) * 0.94;
+      const eastPeninsula = Math.exp(-(((wx - 0.44) / 0.24) ** 2 + ((wy + 0.18) / 0.22) ** 2)) * 0.84;
+      const southWestPen = Math.exp(-(((wx + 0.44) / 0.20) ** 2 + ((wy - 0.34) / 0.22) ** 2)) * 0.74;
+      const deepSouthGulf = Math.exp(-(((wx - 0.08) / 0.22) ** 2 + ((wy - 0.40) / 0.22) ** 2)) * 0.64;
+      const westSound = Math.exp(-(((wx + 0.50) / 0.20) ** 2 + ((wy + 0.08) / 0.14) ** 2)) * 0.52;
+      const northFirth = Math.exp(-(((wx - 0.18) / 0.15) ** 2 + ((wy + 0.48) / 0.16) ** 2)) * 0.48;
+      const outerIsle1 = Math.exp(-(((wx - 0.58) / 0.11) ** 2 + ((wy - 0.34) / 0.10) ** 2)) * 0.68;
+      const outerIsle2 = Math.exp(-(((wx + 0.56) / 0.09) ** 2 + ((wy + 0.42) / 0.09) ** 2)) * 0.62;
+      const northHills = Math.exp(-(((wy + 0.42) / 0.18) ** 2 + ((wx + 0.10) / 0.46) ** 2)) * 0.16;
+      const body = Math.max(core, eastPeninsula, southWestPen) - deepSouthGulf - westSound - northFirth + northHills;
+      return (Math.max(body, outerIsle1, outerIsle2) + coastFracture * 1.15) * edgeFalloff;
     }
     case 'peninsula': {
-      const spine = Math.exp(-(((nx - ny * 0.35) / 0.34) ** 2 + ((ny + 0.06) / 0.64) ** 2)) * 0.96;
-      const eastIsle = Math.exp(-(((nx - 0.52) / 0.20) ** 2 + ((ny - 0.22) / 0.22) ** 2)) * 0.68;
-      return Math.max(spine, eastIsle) * edgeFalloff;
+      const spine = Math.exp(-(((wx - wy * 0.35) / 0.32) ** 2 + ((wy + 0.06) / 0.62) ** 2)) * 0.96;
+      const eastIsle = Math.exp(-(((wx - 0.52) / 0.18) ** 2 + ((wy - 0.22) / 0.20) ** 2)) * 0.68;
+      return (Math.max(spine, eastIsle) + coastFracture) * edgeFalloff;
     }
     case 'pangaea': {
-      return Math.exp(-(((nx / 0.66) ** 2) + ((ny / 0.56) ** 2))) * 1.02 * edgeFalloff;
+      const body = Math.exp(-(((wx / 0.64) ** 2) + ((wy / 0.54) ** 2))) * 1.00;
+      const eastGulf = Math.exp(-(((wx - 0.46) / 0.22) ** 2 + ((wy - 0.14) / 0.20) ** 2)) * 0.55;
+      return (body - eastGulf + coastFracture * 1.1) * edgeFalloff;
     }
     case 'continent':
     case 'continental':
     default: {
-      const main = Math.exp(-(((nx + 0.08) / 0.58) ** 2 + ((ny - 0.02) / 0.50) ** 2)) * 0.96;
-      const flank = Math.exp(-(((nx - 0.48) / 0.24) ** 2 + ((ny + 0.22) / 0.26) ** 2)) * 0.74;
-      const gulf = Math.exp(-(((nx - 0.08) / 0.22) ** 2 + ((ny - 0.46) / 0.22) ** 2)) * 0.44;
-      return (Math.max(main, flank) - gulf) * edgeFalloff;
+      const main = Math.exp(-(((wx + 0.10) / 0.54) ** 2 + ((wy - 0.02) / 0.46) ** 2)) * 0.96;
+      const flank = Math.exp(-(((wx - 0.46) / 0.24) ** 2 + ((wy + 0.22) / 0.24) ** 2)) * 0.78;
+      const gulf = Math.exp(-(((wx - 0.08) / 0.22) ** 2 + ((wy - 0.42) / 0.22) ** 2)) * 0.56;
+      const westBay = Math.exp(-(((wx + 0.48) / 0.18) ** 2 + ((wy - 0.26) / 0.16) ** 2)) * 0.42;
+      const isle = Math.exp(-(((wx - 0.52) / 0.10) ** 2 + ((wy - 0.36) / 0.10) ** 2)) * 0.64;
+      return (Math.max(Math.max(main, flank) - gulf - westBay, isle) + coastFracture * 1.1) * edgeFalloff;
     }
   }
 }
@@ -2305,6 +2325,85 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
     });
   }
 
+  // Extract organic illustrated world assets directly from heightfield & biomes (zero invented lore!)
+  const forestGroves = [];
+  const gStep = Math.max(4, Math.round(w / 32));
+  for (let gy = gStep; gy < h - gStep; gy += gStep) {
+    for (let gx = gStep; gx < w - gStep; gx += gStep) {
+      const jx = clamp(Math.round(gx + (rng.next() - 0.5) * gStep * 0.85), 2, w - 3);
+      const jy = clamp(Math.round(gy + (rng.next() - 0.5) * gStep * 0.85), 2, h - 3);
+      const idx = jy * w + jx;
+      if (!landMask[idx] || riverFlux[idx] > 0.08 || distToOcean[idx] < w * 0.012) continue;
+      const b = biome[idx];
+      if (vegetation[idx] < 0.42) continue;
+      if (b !== BIOMES.TEMPERATE_FOREST && b !== BIOMES.TAIGA && b !== BIOMES.JUNGLE && b !== BIOMES.HIGHLAND) continue;
+      const nx = (jx / (w - 1)) * 2 - 1;
+      const ny = (jy / (h - 1)) * 2 - 1;
+      // Organic woodland clustering — leaves open meadows & clearings between dense groves!
+      if (detailNoise.fbm(nx * 5.2 + 7.1, ny * 5.2 - 3.4, 2) < -0.10) continue;
+      const species = b === BIOMES.TAIGA || b === BIOMES.HIGHLAND ? 'pine'
+        : b === BIOMES.JUNGLE ? 'palm'
+          : (temperature[idx] > 0.54 && moisture[idx] > 0.62 && rng.next() < 0.35 ? 'bamboo' : 'oak');
+      forestGroves.push({
+        x: jx / (w - 1),
+        y: jy / (h - 1),
+        species,
+        scale: 0.72 + rng.next() * 0.52,
+      });
+    }
+  }
+
+  // Waterfalls where flowing rivers plunge down steeper terrain steps
+  const waterfalls = [];
+  const wfStep = Math.max(2, Math.round(w / 128));
+  for (let y = wfStep * 2; y < h - wfStep * 2; y += wfStep) {
+    for (let x = wfStep * 2; x < w - wfStep * 2; x += wfStep) {
+      const i = y * w + x;
+      if (!landMask[i] || riverFlux[i] < 0.14) continue;
+      const drop = Math.max(
+        Math.abs(elevation[i] - elevation[i - wfStep]),
+        Math.abs(elevation[i] - elevation[i + wfStep]),
+        Math.abs(elevation[i] - elevation[i - wfStep * w]),
+        Math.abs(elevation[i] - elevation[i + wfStep * w])
+      );
+      if (drop > 0.042) {
+        const ux = x / (w - 1);
+        const uy = y / (h - 1);
+        if (!waterfalls.some((wf) => Math.hypot(wf.x - ux, wf.y - uy) < 0.09)) {
+          waterfalls.push({ x: ux, y: uy, drop });
+        }
+      }
+    }
+  }
+  waterfalls.sort((a, b) => b.drop - a.drop);
+  waterfalls.splice(8);
+
+  // Wild Standing Stones / Ancient Monoliths scattered sparsely in remote highlands & moors
+  const wildLandmarks = [];
+  for (let attempt = 0; attempt < 180 && wildLandmarks.length < 6; attempt++) {
+    const x = Math.floor(rng.range(w * 0.12, w * 0.88));
+    const y = Math.floor(rng.range(h * 0.12, h * 0.88));
+    const i = y * w + x;
+    if (!landMask[i] || riverFlux[i] > 0.05 || distToOcean[i] < w * 0.03) continue;
+    const alt = (elevation[i] - seaLevel) / (1 - seaLevel);
+    if (alt < 0.14 || alt > 0.44) continue;
+    const ux = x / (w - 1);
+    const uy = y / (h - 1);
+    if (wildLandmarks.some((wl) => Math.hypot(wl.x - ux, wl.y - uy) < 0.16)) continue;
+    wildLandmarks.push({ x: ux, y: uy, kind: 'standing_stones' });
+  }
+
+  // Open-ocean anchor points for antique engraved sea compass / wave ornaments (Parchment & Chinese Scroll)
+  const seaOrnaments = [];
+  for (const [cx, cy] of [[0.14, 0.22], [0.86, 0.24], [0.16, 0.80], [0.84, 0.78]]) {
+    const px = Math.round(cx * (w - 1));
+    const py = Math.round(cy * (h - 1));
+    const idx = py * w + px;
+    if (!landMask[idx] && distToLand[idx] > w * 0.06) {
+      seaOrnaments.push({ x: cx, y: cy });
+    }
+  }
+
   function sampleElevation(uvX, uvY) {
     const fx = clamp(uvX, 0, 1) * (w - 1);
     const fy = clamp(uvY, 0, 1) * (h - 1);
@@ -2339,6 +2438,10 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
     ao,
     rivers,
     peaks,
+    forestGroves,
+    waterfalls,
+    wildLandmarks,
+    seaOrnaments,
     geographicLabels,
     waterLabels,
     sampleElevation,
@@ -2710,12 +2813,52 @@ function recomputeBorderFields(geopolitics, terrain) {
   return geopolitics;
 }
 
-function traceRouteAStar(terrain, from, to, mode = 'auto') {
-  const { width: w, height: h, landMask, elevation, seaLevel, riverFlux, distToLand } = terrain;
+function createRoadCostContext(terrain, seed) {
+  const { width: w, height: h, landMask, elevation, seaLevel, riverFlux, vegetation, distToOcean } = terrain;
   const step = Math.max(2, Math.round(w / 128));
   const gw = Math.ceil(w / step);
   const gh = Math.ceil(h / step);
   const gn = gw * gh;
+  const landCost = new Float32Array(gn);
+  const traveled = new Uint8Array(gn);
+  const meanderNoise = createNoise2D(seed ^ 0x6a09e667);
+
+  for (let cy = 0; cy < gh; cy++) {
+    const py = Math.min(h - 1, cy * step);
+    const ny = (py / (h - 1)) * 2 - 1;
+    for (let cx = 0; cx < gw; cx++) {
+      const px = Math.min(w - 1, cx * step);
+      const nx = (px / (w - 1)) * 2 - 1;
+      const full = py * w + px;
+      if (!landMask[full]) {
+        landCost[cy * gw + cx] = 3.2;
+        continue;
+      }
+      const alt = Math.max(0, (elevation[full] - seaLevel) / Math.max(0.001, 1 - seaLevel));
+      // Strong multi-octave organic roughness field breaks flat-plain straight lines into natural curving historic roads!
+      const fbm = meanderNoise.fbm(nx * 4.8 + 2.3, ny * 4.8 - 1.7, 3);
+      const ridge = meanderNoise.fbm(nx * 10.5 - 5.1, ny * 10.5 + 3.9, 2);
+      const organicVar = clamp(1.32 + fbm * 1.35 + ridge * 0.62, 0.42, 3.25);
+
+      // Roads strongly prefer open fertile river-valley flanks while avoiding dense woods, marshes & deep water crossings
+      const nearRiver = riverFlux[full] > 0.02 && riverFlux[full] < 0.16;
+      const inRiver = riverFlux[full] >= 0.16;
+      const valleyAffinity = nearRiver ? 0.72 : 1.0;
+      const coastAffinity = distToOcean[full] > w * 0.008 && distToOcean[full] < w * 0.042 ? 0.84 : 1.0;
+      const woodPenalty = vegetation[full] * 0.95;
+      const altPenalty = alt > 0.36 ? (alt - 0.36) * 11.5 : alt * 0.85;
+      const fordPenalty = inRiver ? 2.6 + riverFlux[full] * 2.4 : 0;
+
+      landCost[cy * gw + cx] = organicVar * valleyAffinity * coastAffinity + woodPenalty + altPenalty + fordPenalty;
+    }
+  }
+  return { step, gw, gh, gn, landCost, traveled };
+}
+
+function traceRouteAStar(terrain, from, to, mode = 'auto', roadCtx = null) {
+  const { width: w, height: h, landMask, elevation, seaLevel, distToLand } = terrain;
+  const ctx = roadCtx || createRoadCostContext(terrain, (from.px * 73856093) ^ (to.py * 19349663));
+  const { step, gw, gh, gn, landCost, traveled } = ctx;
 
   const sx = clamp(Math.round(from.px / step), 1, gw - 2);
   const sy = clamp(Math.round(from.py / step), 1, gh - 2);
@@ -2729,15 +2872,17 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
   const closed = new Uint8Array(gn);
   const heap = new FastMinHeap(4096);
   gScore[start] = 0;
-  heap.push(Math.hypot(gx - sx, gy - sy), start);
+  heap.push(Math.hypot(gx - sx, gy - sy) * 0.82, start);
 
   const dirs = [[-1, 0, 1], [1, 0, 1], [0, -1, 1], [0, 1, 1], [-1, -1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [1, 1, 1.414]];
   const preferSea = mode === 'sea';
-  const allowSea = mode !== 'road' && mode !== 'pass';
+  const isLane = mode === 'lane';
+  const allowSea = mode !== 'road' && mode !== 'pass' && !isLane;
 
   let found = false;
   let iters = 0;
-  while (heap.size > 0 && iters++ < 10000) {
+  const maxIters = isLane ? 4500 : 12000;
+  while (heap.size > 0 && iters++ < maxIters) {
     const cur = heap.pop();
     if (cur === goal) { found = true; break; }
     if (closed[cur]) continue;
@@ -2762,22 +2907,23 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
 
       if (nLand) {
         const slope = Math.abs(elevation[nFull] - cElev);
-        const alt = Math.max(0, (elevation[nFull] - seaLevel) / (1 - seaLevel));
-        const meanderBias = 0.18 * (0.5 + 0.5 * Math.sin(nx * 0.34 + ny * 0.27))
-          + 0.14 * (0.5 + 0.5 * Math.cos(nx * 0.21 - ny * 0.39));
-        moveCost *= (preferSea ? 4.5 : 1.0) + meanderBias + slope * 30 + (alt > 0.45 ? (alt - 0.45) * 9.0 : 0) + riverFlux[nFull] * 1.6;
+        // Shared Trunk Highway Discount: encourages organic branching crossroads rather than parallel straight chords!
+        const trunkMult = traveled[ni] ? (isLane ? 0.42 : 0.48) : 1.0;
+        const baseC = (preferSea ? 4.8 : landCost[ni]) + slope * 58;
+        moveCost *= baseC * trunkMult;
       } else {
         if (!allowSea && ni !== goal) continue;
         const openPenalty = distToLand[nFull] > w * 0.08 ? 0.35 : 0;
-        moveCost *= (preferSea ? 0.85 : 3.2) + openPenalty;
+        moveCost *= (preferSea ? 0.78 : 3.6) + openPenalty;
       }
-      if (cLand !== nLand) moveCost += preferSea ? 0.8 : 4.5;
+      if (cLand !== nLand) moveCost += preferSea ? 0.8 : 5.2;
 
       const tentative = gScore[cur] + moveCost;
       if (tentative < gScore[ni]) {
         gScore[ni] = tentative;
         cameFrom[ni] = cur;
-        heap.push(tentative + Math.hypot(gx - nx, gy - ny) * (preferSea ? 0.85 : 1.0), ni);
+        // Slightly admissible heuristic (< 0.85) lets organic valleys & shared trunks actually curve the road!
+        heap.push(tentative + Math.hypot(gx - nx, gy - ny) * (preferSea ? 0.75 : 0.76), ni);
       }
     }
   }
@@ -2789,6 +2935,7 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
   let waterCount = 0;
   let maxAlt = 0;
   while (cur >= 0) {
+    if (!isLane) traveled[cur] = 1;
     const cx = cur % gw;
     const cy = (cur / gw) | 0;
     const px = clamp(cx * step, 0, w - 1);
@@ -2803,17 +2950,33 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
   }
   rawPts.reverse();
 
-  // Smooth & resample with Catmull-Rom spline (~0.0045 UV spacing) so 3D roads hug mountains with zero kinks!
-  const sparse = rawPts.filter((_, i) => i === 0 || i === rawPts.length - 1 || i % 3 === 0);
-  const points = resampleCatmullRom(sparse, terrain, 0.0045);
+  // Preserve authentic organic curves (every 2nd A* cell) + gentle natural meander on flat stretches before Catmull-Rom!
+  const sparse = rawPts.filter((_, i) => i === 0 || i === rawPts.length - 1 || i % 2 === 0);
+  const phase = ((from.px * 13 + to.py * 29) % 17) * 0.37;
+  for (let i = 1; i < sparse.length - 1; i++) {
+    const p = sparse[i];
+    if (p.isWater) continue;
+    const prev = sparse[i - 1];
+    const next = sparse[i + 1];
+    const dx = next.x - prev.x;
+    const dy = next.y - prev.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const env = Math.sin((i / (sparse.length - 1)) * Math.PI);
+    const wiggle = (Math.sin(i * 0.85 + phase) * 0.0042 + Math.cos(i * 1.65 - phase * 0.7) * 0.0024) * env;
+    const wx = clamp(p.x + (-dy / len) * wiggle, 0.01, 0.99);
+    const wy = clamp(p.y + (dx / len) * wiggle, 0.01, 0.99);
+    const wi = Math.round(wy * (h - 1)) * w + Math.round(wx * (w - 1));
+    if (landMask[wi]) { p.x = wx; p.y = wy; }
+  }
+  const points = resampleCatmullRom(sparse, terrain, 0.0042);
 
   const waterRatio = waterCount / Math.max(1, rawPts.length);
-  const kind = waterRatio > 0.35 ? 'sea' : maxAlt > 0.42 ? 'pass' : 'road';
-  const distanceKm = Math.round(rawPts.length * 14.5);
-  const speedKmh = kind === 'sea' ? 14 : kind === 'pass' ? 4.2 : 6.5;
+  const kind = isLane ? 'lane' : waterRatio > 0.35 ? 'sea' : maxAlt > 0.42 ? 'pass' : 'road';
+  const distanceKm = Math.max(8, Math.round(rawPts.length * (isLane ? 11.0 : 14.5)));
+  const speedKmh = kind === 'sea' ? 14 : kind === 'pass' ? 4.2 : isLane ? 5.2 : 6.5;
   const travelMinutes = Math.max(15, Math.round((distanceKm / speedKmh) * 60));
 
-  return { fromId: from.id, toId: to.id, kind, distanceKm, travelMinutes, points };
+  return { fromId: from.id, toId: to.id, kind, tier: isLane ? 2 : 1, distanceKm, travelMinutes, points };
 }
 
 function resampleCatmullRom(ctrl, terrain, stepUv = 0.0045) {
@@ -2988,13 +3151,14 @@ function generateGeopolitics(blueprint, terrain) {
   }
 
   // 2b. Fulfill explicit urbanDensity / requestedCityCount ("busy empire with many cities", "20 cities", etc.)
+  // Never fabricates settlements when urbanDensity === 'explicit' (e.g. AllSim or strict physical specs!)
   const requestedCount = blueprint.requestedCityCount || 0;
   const densityPlan = {
     explicit:   { major: 0,  local: 0 },
-    sparse:     { major: 2,  local: 6 },
-    moderate:   { major: 5,  local: 14 },
-    busy:       { major: 12, local: 28 },
-    metropolis: { major: 18, local: 42 },
+    sparse:     { major: 2,  local: 9 },
+    moderate:   { major: 5,  local: 20 },
+    busy:       { major: 11, local: 38 },
+    metropolis: { major: 16, local: 54 },
   }[urbanDensity] || { major: 0, local: 0 };
 
   const targetMajor = urbanDensity === 'explicit'
@@ -3014,6 +3178,9 @@ function generateGeopolitics(blueprint, terrain) {
     return `${fallbackPrefix} ${count}`;
   };
 
+  // Regional human-geography density field: clusters civilization along fertile valleys & harbors while leaving wild forests/moors natural!
+  const popNoise = createNoise2D(blueprint.seed ^ 0x41c64e6d);
+
   const pickHabitableSite = (opts, minSpacingNorm) => {
     const minSpPx = minSpacingNorm * w;
     const step = Math.max(3, Math.round(w / 84));
@@ -3024,7 +3191,7 @@ function generateGeopolitics(blueprint, terrain) {
         const i = y * w + x;
         if (!landMask[i]) continue;
         const alt = (elevation[i] - seaLevel) / (1 - seaLevel);
-        if (opts.kind !== 'watchtower' && opts.kind !== 'mine' && alt > 0.48) continue;
+        if (opts.kind !== 'watchtower' && opts.kind !== 'mine' && opts.kind !== 'ruin' && alt > 0.48) continue;
 
         let tooClose = false;
         let minExisting = 1e9;
@@ -3037,24 +3204,38 @@ function generateGeopolitics(blueprint, terrain) {
 
         const isCoast = distToOcean[i] <= coastThresh * 1.3;
         const b = biome[i];
-        let score = rng.next() * 0.55;
+        const nx = (x / (w - 1)) * 2 - 1;
+        const ny = (y / (h - 1)) * 2 - 1;
+        const popCluster = popNoise.fbm(nx * 2.1 + 1.7, ny * 2.1 - 2.4, 2) * 1.85;
+        let score = rng.next() * 0.72 + popCluster;
+
         if (opts.wantCoastal) {
-          score += isCoast ? 4.4 : -(distToOcean[i] / w) * 24;
-          score -= alt * 3.0;
+          score += isCoast ? 4.8 : -(distToOcean[i] / w) * 26;
+          score += riverFlux[i] * 3.5; // River mouths / estuaries make prime historical ports!
+          score -= alt * 3.2;
         } else if (opts.kind === 'watchtower' || opts.kind === 'mine') {
-          score += alt > 0.20 && alt < 0.56 ? 2.4 : -Math.abs(alt - 0.30) * 4.0;
+          score += alt > 0.18 && alt < 0.56 ? 2.6 : -Math.abs(alt - 0.30) * 4.2;
+        } else if (opts.kind === 'abbey') {
+          score += (alt > 0.12 && alt < 0.36 ? 2.2 : 0) + (b === BIOMES.TEMPERATE_FOREST ? 1.4 : 0);
+        } else if (opts.kind === 'mill') {
+          score += riverFlux[i] * 6.5 + (b === BIOMES.GRASSLAND ? 1.8 : 0) - alt * 3.0;
+        } else if (opts.kind === 'ruin') {
+          score += (alt > 0.14 && alt < 0.44 ? 2.0 : 0) - popCluster * 1.1; // Ruins sit in wilder outskirts!
         } else {
-          // Inland cities prefer fertile river valleys & heartland plains rather than hugging only the coastline!
+          // Fertile river valleys, confluences & heartland basins drive natural human geography!
           const distCenter = Math.hypot(x / w - 0.5, y / h - 0.5);
-          score += riverFlux[i] * 4.2 - (isCoast ? 0.75 : 0) - alt * 3.8 + (opts.wantInland ? (0.42 - distCenter) * 3.2 : 0);
-          if (b === BIOMES.GRASSLAND || b === BIOMES.TEMPERATE_FOREST) score += 1.0;
-          if (b === BIOMES.DESERT || b === BIOMES.SNOW_PEAK || b === BIOMES.VOLCANIC_ASH) score -= 2.4;
+          score += riverFlux[i] * 5.8 - (isCoast ? 0.55 : 0) - alt * 4.0 + (opts.wantInland ? (0.42 - distCenter) * 2.4 : 0);
+          if (b === BIOMES.GRASSLAND) score += 1.4;
+          if (b === BIOMES.TEMPERATE_FOREST) score += 0.55;
+          if (b === BIOMES.DESERT || b === BIOMES.SNOW_PEAK || b === BIOMES.VOLCANIC_ASH) score -= 2.6;
         }
         if (opts.nearSite) {
           const dNear = Math.hypot(x - opts.nearSite.px, y - opts.nearSite.py) / w;
-          score -= Math.abs(dNear - 0.085) * 14.0;
+          const prefR = opts.prefDist ?? 0.068;
+          score -= Math.abs(dNear - prefR) * 16.0;
         } else if (minExisting < 1e8) {
-          score += Math.min(0.24, minExisting / w) * 3.2;
+          // Gentle anti-clumping without forcing an artificial uniform Voronoi dot grid!
+          score += Math.min(0.16, minExisting / w) * 1.65;
         }
 
         if (score > bestScore) { bestScore = score; best = { px: x, py: y }; }
@@ -3072,7 +3253,7 @@ function generateGeopolitics(blueprint, terrain) {
     const wantCoastal = !isFirstCap && (m % 3 === 1);
     const wantInland = isFirstCap || !wantCoastal;
     const kind = isFirstCap ? 'capital' : wantCoastal ? 'port' : (m % 5 === 4 ? 'fortress' : 'city');
-    const site = pickHabitableSite({ wantCoastal, wantInland, kind }, targetMajor >= 14 ? 0.082 : 0.102);
+    const site = pickHabitableSite({ wantCoastal, wantInland, kind }, targetMajor >= 14 ? 0.072 : 0.088);
     if (!site) break;
     takenSites.push(site);
     const idx = site.py * w + site.px;
@@ -3103,18 +3284,26 @@ function generateGeopolitics(blueprint, terrain) {
     });
   }
 
-  // Place Tier-2 local towns, farming villages, watchtowers & mines (revealed progressively as user zooms in!)
+  // Place rich Tier-2 rural hierarchy: market towns, farming villages, hamlets, windmills, abbeys, watchtowers, mines & ruins!
   const majorHubs = settlements.filter((s) => s.tier === 1);
+  const ruralKinds = ['town', 'village', 'village', 'hamlet', 'mill', 'town', 'village', 'abbey', 'hamlet', 'watchtower', 'village', 'mine', 'mill', 'ruin'];
   for (let l = 0; l < targetLocal; l++) {
     const hub = majorHubs.length ? majorHubs[l % majorHubs.length] : null;
-    const kind = l % 7 === 0 ? 'watchtower' : l % 9 === 0 ? 'mine' : l % 3 === 0 ? 'town' : 'village';
-    const wantCoastal = kind === 'village' && l % 4 === 1;
-    const site = pickHabitableSite({ wantCoastal, kind, nearSite: l < majorHubs.length * 2 ? hub : null }, 0.044);
+    const kind = ruralKinds[l % ruralKinds.length];
+    const wantCoastal = (kind === 'village' || kind === 'hamlet') && l % 5 === 2;
+    const prefDist = kind === 'town' ? 0.082 : kind === 'mill' || kind === 'hamlet' ? 0.048 : 0.068;
+    const minSp = kind === 'hamlet' || kind === 'mill' ? 0.032 : 0.038;
+    const site = pickHabitableSite({
+      wantCoastal,
+      kind,
+      prefDist,
+      nearSite: l < majorHubs.length * 3 ? hub : null,
+    }, minSp);
     if (!site) break;
     takenSites.push(site);
     const idx = site.py * w + site.px;
     const isCoast = distToOcean[idx] <= coastThresh * 1.3;
-    const name = pickNextName(localPool, 'Town', l + 1);
+    const name = pickNextName(localPool, kind === 'town' ? 'Town' : 'Hamlet', l + 1);
     settlements.push({
       id: `local_${l + 1}`,
       name,
@@ -3134,9 +3323,17 @@ function generateGeopolitics(blueprint, terrain) {
         ? 'Frontier signal watchtower overlooking surrounding roads and valleys.'
         : kind === 'mine'
           ? 'Hillside quarry and mining settlement supplying stone and ore to nearby cities.'
-          : kind === 'town'
-            ? 'Regional market town connecting farming villages along local roads.'
-            : isCoast ? 'Coastal fishing hamlet nestled along sheltered coves.' : 'Agricultural village surrounded by fields and orchards.',
+          : kind === 'mill'
+            ? 'Grain mill and surrounding farmsteads grinding harvests from valley fields.'
+            : kind === 'abbey'
+              ? 'Quiet hillside abbey and scriptorium overlooking wooded terraces.'
+              : kind === 'ruin'
+                ? 'Weathered ancient stonework standing among wild overgrowth.'
+                : kind === 'town'
+                  ? 'Regional market town connecting farming villages along local roads.'
+                  : kind === 'hamlet'
+                    ? 'Small cluster of rural cottages and orchards tucked off the main road.'
+                    : isCoast ? 'Coastal fishing village nestled along a sheltered cove.' : 'Agricultural village surrounded by fields and pastures.',
     });
   }
 
@@ -3408,7 +3605,8 @@ function generateGeopolitics(blueprint, terrain) {
     }
   }
 
-  // 4. Trace Primary Imperial Highways (Tier 1) + Secondary Local Country Lanes (Tier 2) + River Bridges!
+  // 4. Trace Primary Imperial Highways (Tier 1) + Winding Terrain-Following Country Lanes (Tier 2) + River Bridges!
+  const roadCtx = createRoadCostContext(terrain, blueprint.seed);
   const routes = [];
   const routePairs = new Set();
   const addRoute = (a, b, mode = 'auto', tier = 1) => {
@@ -3417,10 +3615,11 @@ function generateGeopolitics(blueprint, terrain) {
     if (routePairs.has(key)) return;
     routePairs.add(key);
     if (tier === 2) {
-      routes.push(buildLocalLane(terrain, a, b));
+      const tracedLane = traceRouteAStar(terrain, a, b, 'lane', roadCtx);
+      routes.push(tracedLane || buildLocalLane(terrain, a, b));
       return;
     }
-    const traced = traceRouteAStar(terrain, a, b, mode);
+    const traced = traceRouteAStar(terrain, a, b, mode, roadCtx);
     if (traced) {
       traced.tier = 1;
       routes.push(traced);
@@ -3458,14 +3657,14 @@ function generateGeopolitics(blueprint, terrain) {
       addRoute(bestA, bestB, bestA.isCoastal && bestB.isCoastal && bestD > 0.28 ? 'sea' : 'auto', 1);
     }
 
-    // Add bustling imperial trade loops in busy / metropolis worlds
+    // Add organic regional trade loops in busy / metropolis worlds (shared trunks keep branches natural!)
     if (urbanDensity === 'busy' || urbanDensity === 'metropolis') {
-      const extraLinks = urbanDensity === 'metropolis' ? 7 : 5;
+      const extraLinks = urbanDensity === 'metropolis' ? 6 : 4;
       let added = 0;
       for (let i = 0; i < tier1.length && added < extraLinks; i++) {
         const a = tier1[i];
         let bestB = null;
-        let bestD = 0.28;
+        let bestD = 0.26;
         for (let j = i + 1; j < tier1.length; j++) {
           const b = tier1[j];
           const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
@@ -3481,15 +3680,58 @@ function generateGeopolitics(blueprint, terrain) {
     }
   }
 
-  // Secondary Tier-2 local roads connecting every village/town/watchtower to its nearest major hub (revealed on zoom!)
+  // Place Wayside Crossroads Inns along long imperial land highways (ONLY when urbanDensity !== 'explicit')
+  if (urbanDensity !== 'explicit') {
+    const innNames = isChinese
+      ? ['Stone Pavilion Inn', 'Pine Post House', 'Red Lantern Post', 'Willow Rest Inn', 'Cloud Tea House', 'River Bend Inn']
+      : ['King\'s Cross Inn', 'Old Oak Tavern', 'Red Stag Post', 'Wayfarer\'s Rest', 'Stonebridge Inn', 'Green Man Post'];
+    let innIdx = 0;
+    for (const r of routes) {
+      if (innIdx >= 5) break;
+      if (r.tier !== 1 || r.kind === 'sea' || r.distanceKm < 240 || r.points.length < 16) continue;
+      const midPt = r.points[Math.floor(r.points.length * 0.5)];
+      if (midPt.isWater) continue;
+      const px = clamp(Math.round(midPt.x * (w - 1)), 1, w - 2);
+      const py = clamp(Math.round(midPt.y * (h - 1)), 1, h - 2);
+      if (settlements.some((s) => Math.hypot(s.x - midPt.x, s.y - midPt.y) < 0.048)) continue;
+      const idx = py * w + px;
+      const pid = provinceMap[idx];
+      const name = pickNextName(innNames, 'Waystation', innIdx + 1);
+      settlements.push({
+        id: `inn_${innIdx + 1}`,
+        name,
+        kind: 'inn',
+        tier: 2,
+        realmId: realms.length === 1 ? realms[0].id : (pid > 0 ? provinces[pid - 1]?.realmId : null),
+        provinceIndex: pid,
+        provinceId: pid > 0 ? provinces[pid - 1]?.id : null,
+        px,
+        py,
+        x: midPt.x,
+        y: midPt.y,
+        elevation: elevation[idx],
+        isCoastal: false,
+        biome: BIOME_NAMES[biome[idx]] || 'Plains & Steppe',
+        population: null,
+        quarters: [],
+        description: 'Wayside coaching inn and horse-change post serving caravans along the imperial highway.',
+      });
+      innIdx++;
+    }
+  }
+
+  // Secondary Tier-2 winding terrain-following country lanes connecting towns, villages, mills & abbeys into the highway trunk!
   for (const loc of tier2) {
+    if (loc.kind === 'ruin') continue; // Ancient ruins sit off-road in wild terrain!
     let nearest = null;
     let bestD = 1e9;
-    for (const hub of tier1) {
+    // Allow villages to connect to nearby market towns as well as major hubs for authentic rural branching!
+    const targets = loc.kind === 'town' ? tier1 : settlements.filter((x) => x.id !== loc.id && (x.tier === 1 || x.kind === 'town'));
+    for (const hub of targets) {
       const d = Math.hypot(hub.x - loc.x, hub.y - loc.y);
       if (d < bestD) { bestD = d; nearest = hub; }
     }
-    if (nearest) addRoute(loc, nearest, 'auto', 2);
+    if (nearest) addRoute(loc, nearest, 'lane', 2);
   }
 
   // Detect River Bridges wherever traced roads cross rivers (revealed on mid/close zoom!)
@@ -3503,7 +3745,7 @@ function generateGeopolitics(blueprint, terrain) {
       const px = clamp(Math.round(pt.x * (w - 1)), 0, w - 1);
       const py = clamp(Math.round(pt.y * (h - 1)), 0, h - 1);
       if (riverFlux[py * w + px] > 0.14) {
-        if (!bridges.some((br) => Math.hypot(br.x - pt.x, br.y - pt.y) < 0.036)) {
+        if (!bridges.some((br) => Math.hypot(br.x - pt.x, br.y - pt.y) < 0.032)) {
           const angle = Math.atan2(pts[i + 1].y - pts[i - 1].y, pts[i + 1].x - pts[i - 1].x);
           bridges.push({ x: pt.x, y: pt.y, angle, tier: route.tier || 1 });
         }
@@ -3511,7 +3753,7 @@ function generateGeopolitics(blueprint, terrain) {
     }
   }
 
-  // 5. GPU Urban Architecture (Organic Multi-Lobe Cities + Road-Corridor Sprawl!), Cultivated Farmlands & Roads!
+  // 5. GPU Urban Architecture (True Asymmetric Star-Ribbon Multi-Nucleus Cities + Road-Gate Faubourgs!), Farmlands & Roads!
   const settlementHeat = new Float32Array(n);
   const urbanCore = new Float32Array(n);
   const farmField = new Float32Array(n);
@@ -3520,11 +3762,25 @@ function generateGeopolitics(blueprint, terrain) {
   const farmNoise = createNoise2D(blueprint.seed ^ 0x52c4a1);
   const urbanNoise = createNoise2D(blueprint.seed ^ 0x9e3779);
 
+  // Collect actual incoming road tangent angles per settlement so suburban sprawl arms grow along REAL roads!
+  const roadAngles = new Map();
+  const pushRoadAng = (sid, ax, ay, bx, by) => {
+    if (!roadAngles.has(sid)) roadAngles.set(sid, []);
+    const arr = roadAngles.get(sid);
+    if (arr.length < 6) arr.push(Math.atan2(by - ay, bx - ax));
+  };
+
   // Stamp roadMask FIRST so organic suburban ribbon sprawl naturally stretches along incoming highways!
   for (const r of routes) {
     if (r.kind === 'sea') continue;
     const pts = r.points;
-    const rStrength = r.tier === 1 ? 0.96 : 0.56;
+    if (pts.length >= 2) {
+      const iNear = Math.min(pts.length - 1, 3);
+      pushRoadAng(r.fromId, pts[0].x, pts[0].y, pts[iNear].x, pts[iNear].y);
+      const jNear = Math.max(0, pts.length - 4);
+      pushRoadAng(r.toId, pts[pts.length - 1].x, pts[pts.length - 1].y, pts[jNear].x, pts[jNear].y);
+    }
+    const rStrength = r.tier === 1 ? 0.96 : 0.62;
     for (let k = 0; k < pts.length - 1; k++) {
       const ax = pts[k].x * (w - 1);
       const ay = pts[k].y * (h - 1);
@@ -3559,69 +3815,109 @@ function generateGeopolitics(blueprint, terrain) {
 
   for (let si = 0; si < settlements.length; si++) {
     const s = settlements[si];
+    if (s.kind === 'ruin' || s.kind === 'watchtower' || s.kind === 'mine') continue;
+
     const isMajor = s.tier === 1;
-    const strength = s.kind === 'capital' ? 1.0 : s.kind === 'city' ? 0.88 : s.kind === 'port' ? 0.84 : isMajor ? 0.70 : 0.36;
-    const baseCorePx = (s.kind === 'capital' ? 7.8 : s.kind === 'city' || s.kind === 'port' ? 5.6 : isMajor ? 4.4 : 2.3) * scaleR;
-    // Store exact world UV radius so 2D fortifications & piers scale 1:1 with the GPU city walls!
-    s.cityRadiusUv = (baseCorePx * 0.62) / w;
-    const sprawlRad = Math.ceil(baseCorePx * 1.85);
-    const glowRad = Math.ceil(baseCorePx * 1.9);
-    const farmRad = s.kind === 'watchtower' || s.kind === 'mine' || s.kind === 'ruin' ? 0
-      : Math.round((s.kind === 'capital' ? 35 : s.kind === 'city' || s.kind === 'port' ? 27 : s.kind === 'town' ? 20 : 14) * scaleR);
+    const strength = s.kind === 'capital' ? 1.0 : s.kind === 'city' ? 0.90 : s.kind === 'port' ? 0.86 : isMajor ? 0.72 : s.kind === 'town' ? 0.54 : 0.34;
+    const baseCorePx = (s.kind === 'capital' ? 7.2 : s.kind === 'city' || s.kind === 'port' ? 5.2 : isMajor ? 4.4 : s.kind === 'town' ? 3.2 : 1.9) * scaleR;
+    s.cityRadiusUv = (baseCorePx * 0.68) / w;
+    const sprawlRad = Math.ceil(baseCorePx * 2.55);
+    const glowRad = Math.ceil(baseCorePx * 2.2);
+    const farmRad = s.kind === 'abbey' || s.kind === 'inn'
+      ? Math.round(9 * scaleR)
+      : Math.round((s.kind === 'capital' ? 36 : s.kind === 'city' || s.kind === 'port' ? 28 : s.kind === 'town' ? 22 : s.kind === 'mill' ? 19 : 14) * scaleR);
 
-    // Per-city unique organic angular harmonic phases (breaks all circular symmetry!)
-    const p1 = (si * 1.73 + s.px * 0.19) % 6.283;
-    const p2 = (si * 2.91 + s.py * 0.31) % 6.283;
-    const p3 = (si * 4.17 + (s.px + s.py) * 0.11) % 6.283;
-    const stretchAng = (si * 1.29 + s.px * 0.07) % 3.1416;
-    const cosS = Math.cos(stretchAng);
-    const sinS = Math.sin(stretchAng);
-    const aspect = s.kind === 'port' ? 1.26 : 1.15;
+    // Build ASYMMETRIC MULTI-NUCLEUS + ROAD-RIBBON ARM lobes (zero circular cookies!)
+    const incomingAngs = roadAngles.get(s.id) || [];
+    s.roadAngles = incomingAngs;
+    const subNuclei = [
+      // Main walled historic core (slightly elongated & offset, never symmetric disk!)
+      { ox: 0, oy: 0, rx: baseCorePx * 0.92, ry: baseCorePx * (s.kind === 'port' ? 0.56 : 0.72), ang: (si * 1.17 + s.px * 0.05) % Math.PI, wgt: 1.0 },
+    ];
+    // Add elongated road-gate faubourg arms stretching outward along REAL incoming roads!
+    for (let ri = 0; ri < incomingAngs.length; ri++) {
+      const a = incomingAngs[ri];
+      const armReach = baseCorePx * (0.95 + ((si + ri) % 3) * 0.34);
+      subNuclei.push({
+        ox: Math.cos(a) * armReach,
+        oy: Math.sin(a) * armReach,
+        rx: baseCorePx * 0.88,
+        ry: baseCorePx * 0.34,
+        ang: a,
+        wgt: 0.62,
+      });
+    }
+    // Add 1-2 asymmetric satellite market/dock/suburb quarters if few roads attached
+    if (subNuclei.length < 3 && (isMajor || s.kind === 'town')) {
+      for (let k = 0; k < 2; k++) {
+        const a = ((si * 2.13 + k * 2.41) % 6.283);
+        const reach = baseCorePx * (0.78 + k * 0.32);
+        subNuclei.push({
+          ox: Math.cos(a) * reach,
+          oy: Math.sin(a) * reach,
+          rx: baseCorePx * 0.66,
+          ry: baseCorePx * 0.40,
+          ang: a + 0.5,
+          wgt: 0.58,
+        });
+      }
+    }
 
-    for (let dy = -glowRad; dy <= glowRad; dy++) {
+    for (let dy = -sprawlRad; dy <= sprawlRad; dy++) {
       const sy = s.py + dy;
       if (sy < 1 || sy >= h - 1) continue;
       const row = sy * w;
-      for (let dx = -glowRad; dx <= glowRad; dx++) {
+      for (let dx = -sprawlRad; dx <= sprawlRad; dx++) {
         const sx = s.px + dx;
         if (sx < 1 || sx >= w - 1) continue;
         const i = row + sx;
         if (!landMask[i]) continue;
 
         const rPx = Math.hypot(dx, dy);
-        const glow = Math.exp(-(rPx * rPx) / (glowRad * glowRad * 0.22)) * strength;
-        if (glow > settlementHeat[i]) settlementHeat[i] = glow;
-
-        if (rPx <= sprawlRad) {
-          // Elliptical & multi-lobe harmonic city outline + noise distortion (medieval walled star / organic quarter sprawl!)
-          const lx = dx * cosS + dy * sinS;
-          const ly = (-dx * sinS + dy * cosS) * aspect;
-          const ang = Math.atan2(ly, lx);
-          const lobe = 1.0
-            + Math.sin(ang * 2.0 + p1) * 0.17
-            + Math.sin(ang * 3.0 + p2) * 0.14
-            + Math.cos(ang * 5.0 + p3) * 0.09
-            + urbanNoise.noise(sx * 0.11, sy * 0.11) * 0.22;
-          const effRad = Math.max(1.5, baseCorePx * clamp(lobe, 0.58, 1.48));
-          const ellipD = Math.hypot(lx, ly);
-
-          // Organic suburban ribbon sprawl stretching out along incoming roads & riverbanks!
-          const roadPull = (roadMask[i] > 0.15 && rPx < sprawlRad * 0.92)
-            ? roadMask[i] * (1 - rPx / sprawlRad) * 0.46
-            : 0;
-          const riverPull = (riverFlux[i] > 0.06 && riverFlux[i] < 0.42 && rPx < baseCorePx * 1.25)
-            ? 0.12 * (1 - rPx / (baseCorePx * 1.25))
-            : 0;
-
-          // Steep cliff clipping so houses hug terraces instead of plastering vertical mountain walls
-          const sl = slopeAt(sx, sy);
-          const slopeKeep = 1.0 - clamp((sl - 0.024) / 0.042, 0, 1);
-
-          const baseNorm = clamp(1.0 - ellipD / effRad, 0, 1);
-          const shaped = (baseNorm > 0 ? Math.pow(baseNorm, 0.58) : 0) + roadPull + riverPull;
-          const core = clamp(shaped * strength * (0.28 + 0.72 * slopeKeep), 0, 1);
-          if (core > urbanCore[i]) urbanCore[i] = core;
+        if (rPx <= glowRad) {
+          const glow = Math.exp(-(rPx * rPx) / (glowRad * glowRad * 0.20)) * strength;
+          if (glow > settlementHeat[i]) settlementHeat[i] = glow;
         }
+
+        // Evaluate irregular union of asymmetric historic core + elongated road-arm faubourgs
+        let field = 0;
+        for (let k = 0; k < subNuclei.length; k++) {
+          const nb = subNuclei[k];
+          const relX = dx - nb.ox;
+          const relY = dy - nb.oy;
+          const ca = Math.cos(-nb.ang);
+          const sa = Math.sin(-nb.ang);
+          const lx = (relX * ca - relY * sa) / nb.rx;
+          const ly = (relX * sa + relY * ca) / nb.ry;
+          const d2 = lx * lx + ly * ly;
+          if (d2 < 1.35) {
+            const v = Math.max(0, 1.0 - Math.sqrt(d2)) * nb.wgt;
+            if (v > field) field = v;
+          }
+        }
+
+        // Strong ribbon sprawl stretching 2.4x out along actual highways, riverbanks & harbors!
+        const roadSprawl = (roadMask[i] > 0.14 && rPx < sprawlRad * 0.96)
+          ? roadMask[i] * Math.pow(1 - rPx / sprawlRad, 1.1) * 0.58
+          : 0;
+        const shorePull = (s.isCoastal && distToOcean[i] < w * 0.015 && rPx < baseCorePx * 1.85)
+          ? (1 - rPx / (baseCorePx * 1.85)) * 0.42
+          : 0;
+        const riverPull = (riverFlux[i] > 0.04 && riverFlux[i] < 0.36 && rPx < baseCorePx * 1.65)
+          ? (1 - rPx / (baseCorePx * 1.65)) * 0.24
+          : 0;
+
+        let raw = Math.max(field, field * 0.65 + roadSprawl + shorePull + riverPull);
+        if (raw <= 0.04) continue;
+
+        // Organic distortion + carved green meadows/gardens along outer suburbs so edges break into detached cottages!
+        const nWarp = urbanNoise.fbm(sx * 0.14 + si * 3.1, sy * 0.14 - si * 1.9, 2);
+        const outerBreakup = raw < 0.52 ? clamp(0.68 + nWarp * 0.95, 0, 1.15) : (0.92 + nWarp * 0.20);
+        const sl = slopeAt(sx, sy);
+        const slopeKeep = 1.0 - clamp((sl - 0.022) / 0.038, 0, 1);
+
+        const core = clamp(Math.pow(raw, 0.72) * outerBreakup * strength * (0.20 + 0.80 * slopeKeep), 0, 1);
+        if (core > urbanCore[i]) urbanCore[i] = core;
       }
     }
 
@@ -5499,7 +5795,7 @@ vec3 shadeOcean(float coastDist, float temp, float crag, float grit, float hatch
   float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
   float edgeFade = smoothstep(0.0, 0.085, edgeDist);
   float shoreProx = smoothstep(0.02, 0.50, coastDist) * edgeFade;
-  vec3 waterCol = mix(uWaterTint, uShallowTint, pow(shoreProx, 1.65));
+  vec3 waterCol = mix(uWaterTint, uShallowTint, pow(shoreProx, 2.05));
 
   float effPaperShadow = mix(1.0, totalShadow, edgeFade);
   if (uStyleMode == 1) {
@@ -5534,7 +5830,7 @@ vec3 shadeOcean(float coastDist, float temp, float crag, float grit, float hatch
     return waterCol * mix(1.0, mix(0.80, 1.10, totalShadow), edgeFade);
   }
 
-  // SKYRIM / POLITICAL / ORBITAL: Living animated ocean waves, shoal bathymetry & gentle coastal surf
+  // SKYRIM / POLITICAL / ORBITAL: Living animated ocean waves, shoal bathymetry & crisp coastal surf
   vec2 w1 = texture(uNoiseTex, vUv * 7.5 + vec2(uTime * 0.022, -uTime * 0.016)).ba - 0.5;
   vec2 w2 = texture(uNoiseTex, vUv * 13.0 + vec2(-uTime * 0.018, uTime * 0.024)).ba - 0.5;
   vec3 wN = normalize(vec3((w1.x + w2.x) * 0.18, 1.0, (w1.y - w2.y) * 0.18));
@@ -5542,14 +5838,14 @@ vec3 shadeOcean(float coastDist, float temp, float crag, float grit, float hatch
   float spec = pow(max(0.0, dot(wN, H)), 56.0) * (1.0 - cloudShadow * 0.8);
   float fresnel = pow(1.0 - max(0.0, dot(wN, V)), 3.2);
 
-  waterCol = mix(waterCol, waterCol * 1.22, smoothstep(0.35, 0.50, coastDist) * grit * 0.36 * edgeFade);
+  waterCol = mix(waterCol, waterCol * 1.15, smoothstep(0.40, 0.50, coastDist) * grit * 0.26 * edgeFade);
 
   float polarIce = (1.0 - smoothstep(0.06, 0.16, temp)) * smoothstep(0.36, 0.49, coastDist) * smoothstep(0.35, 0.68, crag) * edgeFade;
   waterCol = mix(waterCol, vec3(0.80, 0.90, 0.96), polarIce * 0.72);
 
-  float surfWave = 0.5 + 0.5 * sin(coastDist * 195.0 - uTime * 2.2 + grit * 4.5);
-  float foam = smoothstep(0.462, 0.50, coastDist) * (0.40 + 0.60 * surfWave) * edgeFade;
-  waterCol = mix(waterCol, vec3(0.88, 0.95, 0.99), foam * 0.50);
+  float surfWave = 0.5 + 0.5 * sin(coastDist * 220.0 - uTime * 2.2 + grit * 4.5);
+  float foam = smoothstep(0.478, 0.50, coastDist) * (0.35 + 0.65 * surfWave) * edgeFade;
+  waterCol = mix(waterCol, vec3(0.84, 0.92, 0.96), foam * 0.34);
 
   if (uStyleMode == 2 || uStyleMode == 5) {
     vec2 grid = abs(fract(vUv * 12.0) - 0.5);
@@ -5822,22 +6118,24 @@ void main() {
       float bh = hash21(bCell);
       float bh2 = hash21(bCell + vec2(37.2, 91.7));
 
-      // Quantized per-house presence in suburban outskirts (crisp cottages on grass instead of semi-transparent blurry fade!)
-      float isInnerWalled = smoothstep(0.46, 0.52, urbanCore);
-      float suburbHouse = smoothstep(0.14, 0.20, urbanCore + (bh - 0.48) * 0.26) * (1.0 - mainAvenue * 0.5);
+      // Quantized detached cottages & green gardens in suburban outskirts (zero blurry or circular cookie-cutter blobs!)
+      float isInnerWalled = smoothstep(0.46, 0.54, urbanCore);
+      float padSuburb = mix(0.20, 0.06, isInnerWalled);
+      float houseLot = step(padSuburb, bf.x) * step(padSuburb, 1.0 - bf.x) * step(padSuburb, bf.y) * step(padSuburb, 1.0 - bf.y);
+      float suburbHouse = smoothstep(0.14, 0.21, urbanCore + (bh - 0.50) * 0.34) * houseLot * (1.0 - mainAvenue * 0.65);
       float uMask = mix(suburbHouse, 1.0, isInnerWalled);
 
       float alley = 1.0 - smoothstep(0.08, 0.18, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y)));
       float isPlaza = smoothstep(0.76, 0.90, urbanCore) * (1.0 - smoothstep(0.16, 0.40, length(avUv - 0.5)));
       float street = clamp(mainAvenue * 0.95 + alley * 0.72 + isPlaza * 0.85, 0.0, 1.0);
 
-      // 3D sunlit vs shadowed pitched roof ridge shading
+      // 3D sunlit vs shadowed pitched roof ridge shading + varied building tones
       float pitchCoord = bh2 > 0.5 ? bf.x : bf.y;
-      float roofShade = mix(0.72, 1.20, smoothstep(0.40, 0.60, pitchCoord));
+      float roofShade = mix(0.70, 1.22, smoothstep(0.38, 0.62, pitchCoord));
 
-      // World-space shaded defensive stone curtain wall & outer ditch along the inner-city contour (urbanCore ~ 0.46..0.54)!
-      float wallBand = exp(-pow((urbanCore - 0.50) * 34.0, 2.0));
-      float wallShadow = exp(-pow((urbanCore - 0.455) * 42.0, 2.0));
+      // World-space shaded defensive stone curtain wall & outer ditch strictly around the asymmetric inner core (urbanCore ~ 0.48..0.54)!
+      float wallBand = exp(-pow((urbanCore - 0.51) * 34.0, 2.0));
+      float wallShadow = exp(-pow((urbanCore - 0.465) * 42.0, 2.0));
 
       vec3 roofCol;
       vec3 streetCol;
@@ -5855,18 +6153,18 @@ void main() {
         streetCol = vec3(0.10, 0.14, 0.20);
         wallCol = vec3(0.78, 0.64, 0.36);
       } else {
-        roofCol = bh < 0.46 ? vec3(0.60, 0.33, 0.22)
-          : bh < 0.78 ? vec3(0.50, 0.44, 0.35)
-          : vec3(0.35, 0.39, 0.44);
+        roofCol = bh < 0.44 ? vec3(0.62, 0.33, 0.21)
+          : bh < 0.76 ? vec3(0.51, 0.44, 0.34)
+          : vec3(0.34, 0.39, 0.45);
         streetCol = vec3(0.65, 0.59, 0.48);
         wallCol = vec3(0.78, 0.74, 0.65);
       }
       roofCol *= mix(1.0, roofShade, zoomClose);
 
-      // Hide tiny village footprints at distant orbit; unveil full intricate architectural town fabric as you descend!
-      float tierVis = urbanCore > 0.44 ? mix(0.44, 0.98, zoomMid) : mix(0.0, 0.92, smoothstep(0.24, 0.58, uZoom));
-      vec3 cityFar = mix(roofCol, streetCol, 0.36);
-      vec3 cityNear = mix(roofCol, streetCol, street * 0.86);
+      // Reveal major cities & market towns gently from orbit, sharpening into individual cottages & streets on zoom!
+      float tierVis = urbanCore > 0.46 ? mix(0.50, 0.98, zoomMid) : mix(0.22, 0.94, smoothstep(0.14, 0.52, uZoom));
+      vec3 cityFar = mix(roofCol, streetCol, 0.34);
+      vec3 cityNear = mix(roofCol, streetCol, street * mix(0.30, 0.86, isInnerWalled));
       vec3 cityCol = mix(cityFar, cityNear, smoothstep(0.16, 0.54, uZoom));
 
       // Apply shaded outer curtain-wall rampart & moat shadow
@@ -6082,23 +6380,27 @@ void main() {
     if (fogFade < 0.02) discard;
   }
 
-  // Tier-2 local country lanes stay hidden at distant orbit and smoothly appear as you zoom closer!
+  // Tier-2 local country lanes appear gently as delicate tracks even from orbit so miniature towns & villages connect organically, then sharpen as you zoom closer!
   float alpha = fogFade;
   if (kind > 1.5 && kind < 2.5) {
-    alpha *= smoothstep(0.22, 0.42, uZoom) * 0.84;
+    alpha *= mix(0.32, 0.86, smoothstep(0.08, 0.40, uZoom));
     if (alpha < 0.02) discard;
   }
 
+  // Organic hand-worn width modulation so roads look hand-drawn/medieval rather than machine-uniform bands
+  float wear = (kind > 2.5) ? 1.0 : (0.86 + 0.16 * sin(along * 210.0) * cos(along * 87.0));
+  float acrossWorn = across / wear;
+
   // Smooth anti-aliased edge + cartographic dark casing stroke
-  float aa = max(0.08, fwidth(across) * 1.4);
-  float edgeMask = 1.0 - smoothstep(1.0 - aa, 1.0, across);
+  float aa = max(0.08, fwidth(acrossWorn) * 1.4);
+  float edgeMask = 1.0 - smoothstep(1.0 - aa, 1.0, acrossWorn);
   if (edgeMask < 0.02) discard;
 
   vec3 col;
   if (kind > 3.5) {
     // Highlighted planned itinerary route (animated marching gold dashes!)
     float dash = smoothstep(0.28, 0.38, fract(along * 85.0 - uTime * 0.95));
-    float casing = smoothstep(0.44, 0.62, across);
+    float casing = smoothstep(0.44, 0.62, acrossWorn);
     col = mix(uHighlightColor.rgb, vec3(0.05, 0.06, 0.08), casing * 0.92);
     alpha *= mix(0.35, 1.0, dash) * edgeMask;
   } else if (kind > 2.5) {
@@ -6107,20 +6409,20 @@ void main() {
     col = uSeaLaneColor.rgb;
     alpha *= uSeaLaneColor.a * dash * edgeMask * clamp(0.65 + uZoom * 0.35, 0.65, 1.0);
   } else if (kind > 1.5) {
-    // Tier-2 secondary country lane (subtle dashed casing + road line)
-    float dash = smoothstep(0.30, 0.42, fract(along * 145.0));
-    float casing = smoothstep(0.46, 0.68, across);
+    // Tier-2 secondary country lane (subtle weathered dashed cart track)
+    float dash = smoothstep(0.26, 0.40, fract(along * 155.0));
+    float casing = smoothstep(0.44, 0.68, acrossWorn);
     col = mix(uRoadColor.rgb, uRoadCasing.rgb, casing * 0.82);
-    alpha *= dash * edgeMask * 0.85;
+    alpha *= mix(0.20, 1.0, dash) * edgeMask * 0.86;
   } else if (kind > 0.5) {
     // Mountain pass trail (dashed imperial highway)
     float dash = smoothstep(0.24, 0.36, fract(along * 115.0));
-    float casing = smoothstep(0.46, 0.68, across);
+    float casing = smoothstep(0.46, 0.68, acrossWorn);
     col = mix(uRoadColor.rgb, uRoadCasing.rgb, casing * 0.86);
     alpha *= mix(0.25, 1.0, dash) * edgeMask * clamp(0.76 + uZoom * 0.22, 0.76, 0.98);
   } else {
     // Tier-1 Imperial Highway (gilded core + dark cartographic casing!)
-    float casing = smoothstep(0.48, 0.70, across);
+    float casing = smoothstep(0.48, 0.70, acrossWorn);
     col = mix(uRoadColor.rgb, uRoadCasing.rgb, casing * 0.88);
     alpha *= edgeMask * clamp(0.78 + uZoom * 0.20, 0.78, 0.98);
   }
@@ -7016,26 +7318,78 @@ class WebGLMapRenderer {
 
 
 
-// ======== src/renderer/overlay-2d.js ========
-// High-DPI 2D Cartographic Vector & Typography Overlay synchronized frame-by-frame with 3D Camera!
-// Renders curved Empire names, LOD-culled settlement emblems, 3D terrain-hugging roads & sea lanes,
-// moving trade caravans, diplomatic relation arcs, route planner highlights, and AllSim player beacon.
+// ======== src/renderer/assets.js ========
+// ATLAS Illustrated Cartographic Asset Gallery (26+ Hand-Crafted Architectural, Rural, Maritime & Natural Vector Assets).
+// Replaces sterile geometric circles with authentic medieval, historical, Chinese shanshui, and tactical illustrations!
 
-
-function formatTravelTime(minutes) {
-  if (minutes === null || minutes === undefined) return '—';
-  if (minutes < 60) return `${Math.round(minutes)} min`;
-  const h = minutes / 60;
-  if (h < 24) return `${h >= 10 ? Math.round(h) : h.toFixed(1)} h`;
-  const d = h / 24;
-  return `${d >= 10 ? Math.round(d) : d.toFixed(1)} d`;
+function assetPalette(realmColor, overlay, styleMode, isChinese) {
+  if (isChinese) {
+    return {
+      wall: '#ede2cb',
+      wallShade: '#c6b698',
+      roof: '#2d4547',
+      roofAccent: '#b63426',
+      roofLight: '#4e6f6e',
+      wood: '#5e3d28',
+      ink: '#1a201f',
+      gold: '#d4a243',
+      banner: realmColor || '#b63426',
+      shadow: 'rgba(20, 18, 14, 0.34)',
+      water: '#2b5e63',
+    };
+  }
+  if (styleMode === 1) {
+    // Illuminated Parchment — warm sepia ink & hand-tinted watercolor roofs
+    return {
+      wall: '#efe3c6',
+      wallShade: '#ccb993',
+      roof: '#8f3f2c',
+      roofAccent: '#b04832',
+      roofLight: '#b96548',
+      wood: '#5c3c22',
+      ink: '#24180d',
+      gold: '#b88228',
+      banner: realmColor || '#9e3828',
+      shadow: 'rgba(38, 26, 12, 0.28)',
+      water: '#4f6d69',
+    };
+  }
+  if (styleMode === 3 || styleMode === 5) {
+    // Obsidian War Room / Orbital Recon — crisp etched brass, slate & luminous beacons
+    return {
+      wall: '#263447',
+      wallShade: '#16202e',
+      roof: '#425975',
+      roofAccent: overlay?.accentGold || '#d7a64a',
+      roofLight: '#6883a3',
+      wood: '#3a4c63',
+      ink: '#080e16',
+      gold: '#e7bd68',
+      banner: realmColor || '#d7a64a',
+      shadow: 'rgba(0, 0, 0, 0.56)',
+      water: '#244d6e',
+    };
+  }
+  // Skyrim / Political — realistic medieval stone, terracotta tiles, timber & slate
+  return {
+    wall: '#dcd3be',
+    wallShade: '#a69a82',
+    roof: '#9e4730',
+    roofAccent: '#c45a3b',
+    roofLight: '#c87152',
+    wood: '#6b472b',
+    ink: '#15120f',
+    gold: '#e5bc69',
+    banner: realmColor || '#c9463c',
+    shadow: 'rgba(0, 0, 0, 0.46)',
+    water: '#2a5f75',
+  };
 }
 
 function drawVermilionSealChop(ctx, x, y, size) {
   ctx.save();
   ctx.translate(x, y);
   const hs = size * 0.5;
-  // Carved cinnabar red square chop (朱砂印章)
   ctx.fillStyle = '#b93225';
   ctx.strokeStyle = '#7c1d14';
   ctx.lineWidth = 1.0;
@@ -7044,14 +7398,12 @@ function drawVermilionSealChop(ctx, x, y, size) {
   ctx.fill();
   ctx.stroke();
 
-  // Inner carved ivory border
   const ins = hs * 0.76;
   ctx.strokeStyle = 'rgba(248, 240, 222, 0.88)';
-  ctx.lineWidth = 0.9;
+  ctx.lineWidth = 0.85;
   ctx.strokeRect(-ins, -ins, ins * 2, ins * 2);
 
-  // Stylized geometric seal-script (篆书) stroke motif — crisp vector, zero font dependency
-  const g = ins * 0.62;
+  const g = ins * 0.60;
   ctx.beginPath();
   ctx.moveTo(0, -g);
   ctx.lineTo(0, g);
@@ -7067,48 +7419,1144 @@ function drawVermilionSealChop(ctx, x, y, size) {
   ctx.restore();
 }
 
-function drawChinesePagodaEmblem(ctx, r, isCapital) {
-  // Traditional upturned-eave cultivation pavilion / mountain gate silhouette
-  ctx.fillStyle = isCapital ? '#b93225' : '#1b2726';
-  ctx.strokeStyle = '#f6efe0';
-  ctx.lineWidth = 1.1;
+// ======================== CHINESE SHANSHUI ARCHITECTURAL SILHOUETTES ========================
+function drawChinesePalaceCapital(ctx, r, pal, elapsedSec) {
+  // Imperial Forbidden Gatehouse (皇城) with sweeping double curved eaves & vermilion pillars!
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.86, r * 1.65, r * 0.42, 0, 0, Math.PI * 2);
+  ctx.fill();
 
+  // Stone terraced plinth
+  ctx.fillStyle = pal.wall;
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 1.0;
+  ctx.fillRect(-r * 1.42, r * 0.32, r * 2.84, r * 0.50);
+  ctx.strokeRect(-r * 1.42, r * 0.32, r * 2.84, r * 0.50);
+  // Central arched palace gate
+  ctx.fillStyle = pal.ink;
+  ctx.beginPath();
+  ctx.arc(0, r * 0.82, r * 0.30, Math.PI, 0);
+  ctx.fill();
+
+  // Vermilion hall walls
+  ctx.fillStyle = pal.roofAccent;
+  ctx.fillRect(-r * 1.05, -r * 0.20, r * 2.10, r * 0.54);
+  ctx.strokeRect(-r * 1.05, -r * 0.20, r * 2.10, r * 0.54);
+
+  // Lower sweeping curved eaves
+  ctx.fillStyle = pal.gold;
+  ctx.beginPath();
+  ctx.moveTo(-r * 1.56, -r * 0.14);
+  ctx.quadraticCurveTo(-r * 0.95, -r * 0.34, -r * 0.80, -r * 0.56);
+  ctx.lineTo(r * 0.80, -r * 0.56);
+  ctx.quadraticCurveTo(r * 0.95, -r * 0.34, r * 1.56, -r * 0.14);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Upper hall & imperial double-eave roof
+  ctx.fillStyle = pal.roofAccent;
+  ctx.fillRect(-r * 0.68, -r * 0.88, r * 1.36, r * 0.34);
+  ctx.fillStyle = pal.gold;
+  ctx.beginPath();
+  ctx.moveTo(-r * 1.18, -r * 0.80);
+  ctx.quadraticCurveTo(-r * 0.58, -r * 1.06, 0, -r * 1.42);
+  ctx.quadraticCurveTo(r * 0.58, -r * 1.06, r * 1.18, -r * 0.80);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Tiny waving imperial banner
+  const wave = Math.sin(elapsedSec * 3.2) * r * 0.12;
+  ctx.strokeStyle = pal.ink;
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 1.42);
+  ctx.lineTo(0, -r * 1.84);
+  ctx.stroke();
+  ctx.fillStyle = pal.banner;
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 1.84);
+  ctx.lineTo(r * 0.60, -r * 1.72 + wave);
+  ctx.lineTo(0, -r * 1.54);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawChinesePagoda(ctx, r, pal, isSanctuary) {
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.92, r * 1.15, r * 0.34, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tiers = 3;
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.9;
+  for (let t = 0; t < tiers; t++) {
+    const frac = t / tiers;
+    const wHalf = r * (1.26 - frac * 0.34);
+    const yBase = r * (0.76 - frac * 1.45);
+    const hWall = r * 0.38;
+    // Tier body
+    ctx.fillStyle = t === 0 ? pal.wall : (isSanctuary ? pal.roofAccent : pal.wall);
+    ctx.fillRect(-wHalf * 0.58, yBase - hWall, wHalf * 1.16, hWall);
+    ctx.strokeRect(-wHalf * 0.58, yBase - hWall, wHalf * 1.16, hWall);
+    // Upturned curved eave
+    ctx.fillStyle = isSanctuary ? pal.roofAccent : pal.roof;
+    ctx.beginPath();
+    ctx.moveTo(-wHalf * 1.12, yBase - hWall + r * 0.04);
+    ctx.quadraticCurveTo(-wHalf * 0.60, yBase - hWall - r * 0.14, -wHalf * 0.42, yBase - hWall - r * 0.32);
+    ctx.lineTo(wHalf * 0.42, yBase - hWall - r * 0.32);
+    ctx.quadraticCurveTo(wHalf * 0.60, yBase - hWall - r * 0.14, wHalf * 1.12, yBase - hWall + r * 0.04);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
   // Spire finial
   ctx.beginPath();
-  ctx.moveTo(0, -r * 1.48);
-  ctx.lineTo(0, -r * 1.05);
+  ctx.moveTo(0, -r * 1.12);
+  ctx.lineTo(0, -r * 1.62);
   ctx.stroke();
+}
 
-  // Upper upturned eave tier
+function drawChineseCityGate(ctx, r, pal) {
+  ctx.fillStyle = pal.shadow;
   ctx.beginPath();
-  ctx.moveTo(0, -r * 1.15);
-  ctx.quadraticCurveTo(r * 0.45, -r * 0.65, r * 0.95, -r * 0.62);
-  ctx.lineTo(r * 0.58, -r * 0.32);
-  ctx.lineTo(-r * 0.58, -r * 0.32);
-  ctx.lineTo(-r * 0.95, -r * 0.62);
-  ctx.quadraticCurveTo(-r * 0.45, -r * 0.65, 0, -r * 1.15);
+  ctx.ellipse(0, r * 0.78, r * 1.38, r * 0.36, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = pal.wall;
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.95;
+  ctx.fillRect(-r * 1.18, r * 0.10, r * 2.36, r * 0.62);
+  ctx.strokeRect(-r * 1.18, r * 0.10, r * 2.36, r * 0.62);
+  // Gate arch
+  ctx.fillStyle = pal.ink;
+  ctx.beginPath();
+  ctx.arc(0, r * 0.72, r * 0.28, Math.PI, 0);
+  ctx.fill();
+  // Gatehouse pavilion
+  ctx.fillStyle = pal.wallShade;
+  ctx.fillRect(-r * 0.74, -r * 0.44, r * 1.48, r * 0.56);
+  ctx.strokeRect(-r * 0.74, -r * 0.44, r * 1.48, r * 0.56);
+  // Sweeping tiled roof
+  ctx.fillStyle = pal.roof;
+  ctx.beginPath();
+  ctx.moveTo(-r * 1.24, -r * 0.36);
+  ctx.quadraticCurveTo(-r * 0.58, -r * 0.66, 0, -r * 1.05);
+  ctx.quadraticCurveTo(r * 0.58, -r * 0.66, r * 1.24, -r * 0.36);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawChinesePortWharf(ctx, r, pal) {
+  // Wooden pier pavilion + moored junk sail
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.72, r * 1.25, r * 0.32, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.9;
+  // Wharf deck
+  ctx.fillStyle = pal.wood;
+  ctx.fillRect(-r * 1.10, r * 0.32, r * 2.10, r * 0.24);
+  // Small curved dock pavilion on left
+  ctx.fillStyle = pal.wall;
+  ctx.fillRect(-r * 0.92, -r * 0.24, r * 0.84, r * 0.56);
+  ctx.fillStyle = pal.roof;
+  ctx.beginPath();
+  ctx.moveTo(-r * 1.18, -r * 0.18);
+  ctx.quadraticCurveTo(-r * 0.50, -r * 0.48, -r * 0.50, -r * 0.68);
+  ctx.quadraticCurveTo(-r * 0.50, -r * 0.48, r * 0.16, -r * 0.18);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Slatted junk sail on right
+  ctx.fillStyle = '#f4ebd4';
+  ctx.beginPath();
+  ctx.moveTo(r * 0.40, -r * 0.92);
+  ctx.lineTo(r * 1.04, -r * 0.66);
+  ctx.lineTo(r * 0.94, r * 0.26);
+  ctx.lineTo(r * 0.36, r * 0.26);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawChineseCourtyard(ctx, r, pal, isTown) {
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.58, r * (isTown ? 1.15 : 0.88), r * 0.28, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.85;
+  if (isTown) {
+    // Paifang archway + side roof
+    ctx.fillStyle = pal.wall;
+    ctx.fillRect(-r * 0.95, -r * 0.12, r * 0.92, r * 0.66);
+    ctx.fillStyle = pal.roof;
+    ctx.beginPath();
+    ctx.moveTo(-r * 1.15, -r * 0.08);
+    ctx.lineTo(-r * 0.48, -r * 0.58);
+    ctx.lineTo(r * 0.18, -r * 0.08);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Gate arch on right
+    ctx.strokeStyle = pal.roofAccent;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(r * 0.28, r * 0.54);
+    ctx.lineTo(r * 0.28, -r * 0.42);
+    ctx.moveTo(r * 0.88, r * 0.54);
+    ctx.lineTo(r * 0.88, -r * 0.42);
+    ctx.moveTo(r * 0.10, -r * 0.34);
+    ctx.lineTo(r * 1.06, -r * 0.34);
+    ctx.stroke();
+  } else {
+    // Simple rural Chinese tiled house cluster
+    ctx.fillStyle = pal.wall;
+    ctx.fillRect(-r * 0.68, -r * 0.05, r * 1.36, r * 0.58);
+    ctx.fillStyle = pal.roof;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.94, 0);
+    ctx.quadraticCurveTo(0, -r * 0.42, 0, -r * 0.68);
+    ctx.quadraticCurveTo(0, -r * 0.42, r * 0.94, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+// ======================== WESTERN / SKYRIM / PARCHMENT ARCHITECTURAL SILHOUETTES ========================
+function drawWesternCapitalCitadel(ctx, r, pal, elapsedSec) {
+  // Multi-spired Gothic Imperial Keep + Flanking Turrets + Curtain Wall + Fluttering Heraldic Pennant!
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.84, r * 1.68, r * 0.44, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.95;
+
+  // Flanking left & right castle towers
+  for (const side of [-1, 1]) {
+    const tx = side * r * 0.98;
+    ctx.fillStyle = side < 0 ? pal.wall : pal.wallShade;
+    ctx.fillRect(tx - r * 0.34, -r * 0.48, r * 0.68, r * 1.24);
+    ctx.strokeRect(tx - r * 0.34, -r * 0.48, r * 0.68, r * 1.24);
+    // Pointed turret roof
+    ctx.fillStyle = pal.roof;
+    ctx.beginPath();
+    ctx.moveTo(tx - r * 0.44, -r * 0.44);
+    ctx.lineTo(tx, -r * 1.18);
+    ctx.lineTo(tx + r * 0.44, -r * 0.44);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Central curtain wall & crenellations
+  ctx.fillStyle = pal.wall;
+  ctx.fillRect(-r * 0.86, r * 0.05, r * 1.72, r * 0.72);
+  ctx.strokeRect(-r * 0.86, r * 0.05, r * 1.72, r * 0.72);
+
+  // Tall Central Donjon / Cathedral Keep
+  ctx.fillStyle = pal.wall;
+  ctx.fillRect(-r * 0.48, -r * 0.95, r * 0.96, r * 1.72);
+  ctx.strokeRect(-r * 0.48, -r * 0.95, r * 0.96, r * 1.72);
+
+  // Steep Imperial Spire Roof
+  ctx.fillStyle = pal.roofAccent;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.58, -r * 0.92);
+  ctx.lineTo(0, -r * 1.76);
+  ctx.lineTo(r * 0.58, -r * 0.92);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
-  // Lower upturned eave tier
+  // Arched Stone Gatehouse Doorway
+  ctx.fillStyle = pal.ink;
   ctx.beginPath();
-  ctx.moveTo(-r * 0.68, -r * 0.28);
-  ctx.lineTo(r * 0.68, -r * 0.28);
-  ctx.quadraticCurveTo(r * 0.96, -r * 0.02, r * 1.24, 0.02);
-  ctx.lineTo(r * 0.80, r * 0.30);
-  ctx.lineTo(r * 0.80, r * 0.78);
-  ctx.lineTo(-r * 0.80, r * 0.78);
-  ctx.lineTo(-r * 0.80, r * 0.30);
-  ctx.lineTo(-r * 1.24, 0.02);
-  ctx.quadraticCurveTo(-r * 0.96, -r * 0.02, -r * 0.68, -r * 0.28);
+  ctx.arc(0, r * 0.76, r * 0.28, Math.PI, 0);
+  ctx.fill();
+
+  // Fluttering Heraldic Pennant atop Keep
+  const wave = Math.sin(elapsedSec * 3.4) * r * 0.14;
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 1.76);
+  ctx.lineTo(0, -r * 2.26);
+  ctx.stroke();
+  ctx.fillStyle = pal.banner;
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 2.24);
+  ctx.lineTo(r * 0.72, -r * 2.10 + wave);
+  ctx.lineTo(0, -r * 1.92);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawWesternWalledCity(ctx, r, pal, seedHash = 0) {
+  // Asymmetric Medieval Walled City Skyline (cathedral spire + varied timber gables + stone wall!)
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.74, r * 1.44, r * 0.36, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.9;
+  const flip = (seedHash & 1) ? -1 : 1;
+
+  // Back spire / belfry slightly off-center for organic silhouette!
+  const sx = flip * r * 0.28;
+  ctx.fillStyle = pal.wall;
+  ctx.fillRect(sx - r * 0.26, -r * 0.84, r * 0.52, r * 1.44);
+  ctx.strokeRect(sx - r * 0.26, -r * 0.84, r * 0.52, r * 1.44);
+  ctx.fillStyle = pal.roof;
+  ctx.beginPath();
+  ctx.moveTo(sx - r * 0.34, -r * 0.82);
+  ctx.lineTo(sx, -r * 1.46);
+  ctx.lineTo(sx + r * 0.34, -r * 0.82);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
-  // Base stone platform
-  ctx.fillStyle = '#e7d7b0';
-  ctx.fillRect(-r * 0.92, r * 0.78, r * 1.84, r * 0.26);
+  // Left & Right varied merchant townhouses
+  const houses = [
+    { x: -flip * r * 0.66, w: r * 0.76, h: r * 0.78, roofH: r * 0.50, col: pal.roofAccent },
+    { x: flip * r * 0.78, w: r * 0.62, h: r * 0.64, roofH: r * 0.42, col: pal.roofLight },
+    { x: -flip * r * 0.08, w: r * 0.68, h: r * 0.56, roofH: r * 0.38, col: pal.roof },
+  ];
+  for (const h of houses) {
+    ctx.fillStyle = pal.wall;
+    ctx.fillRect(h.x - h.w * 0.5, r * 0.64 - h.h, h.w, h.h);
+    ctx.strokeRect(h.x - h.w * 0.5, r * 0.64 - h.h, h.w, h.h);
+    ctx.fillStyle = h.col;
+    ctx.beginPath();
+    ctx.moveTo(h.x - h.w * 0.62, r * 0.64 - h.h + r * 0.04);
+    ctx.lineTo(h.x, r * 0.64 - h.h - h.roofH);
+    ctx.lineTo(h.x + h.w * 0.62, r * 0.64 - h.h + r * 0.04);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Low fortified stone curtain wall base
+  ctx.fillStyle = pal.wallShade;
+  ctx.fillRect(-r * 1.15, r * 0.36, r * 2.30, r * 0.34);
+  ctx.strokeRect(-r * 1.15, r * 0.36, r * 2.30, r * 0.34);
+  // Banner accent dot
+  ctx.fillStyle = pal.banner;
+  ctx.fillRect(sx - r * 0.14, -r * 0.56, r * 0.28, r * 0.22);
+}
+
+function drawWesternPortHarbor(ctx, r, pal, elapsedSec) {
+  // Coastal Stone Lighthouse + Timber Wharf + Moored Sailing Vessel!
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.74, r * 1.40, r * 0.34, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.9;
+
+  // Tapered Stone Lighthouse Tower (left)
+  ctx.fillStyle = pal.wall;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.92, r * 0.66);
+  ctx.lineTo(-r * 0.78, -r * 0.92);
+  ctx.lineTo(-r * 0.34, -r * 0.92);
+  ctx.lineTo(-r * 0.20, r * 0.66);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Lantern room glow
+  const glow = 0.75 + 0.25 * Math.sin(elapsedSec * 4.2);
+  ctx.fillStyle = `rgba(255, 224, 130, ${glow})`;
+  ctx.fillRect(-r * 0.74, -r * 1.16, r * 0.36, r * 0.26);
+  // Conical cap
+  ctx.fillStyle = pal.roofAccent;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.84, -r * 1.14);
+  ctx.lineTo(-r * 0.56, -r * 1.48);
+  ctx.lineTo(-r * 0.28, -r * 1.14);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Harbor warehouse & timber quay
+  ctx.fillStyle = pal.wallShade;
+  ctx.fillRect(-r * 0.16, r * 0.04, r * 0.74, r * 0.58);
+  ctx.strokeRect(-r * 0.16, r * 0.04, r * 0.74, r * 0.58);
+  ctx.fillStyle = pal.roof;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.24, r * 0.06);
+  ctx.lineTo(r * 0.21, -r * 0.32);
+  ctx.lineTo(r * 0.66, r * 0.06);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Moored Sailboat Hull & Billowing Sail (right)
+  ctx.fillStyle = pal.wood;
+  ctx.beginPath();
+  ctx.moveTo(r * 0.44, r * 0.42);
+  ctx.lineTo(r * 1.26, r * 0.42);
+  ctx.lineTo(r * 1.08, r * 0.72);
+  ctx.lineTo(r * 0.56, r * 0.72);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#f8f2e2';
+  ctx.beginPath();
+  ctx.moveTo(r * 0.82, -r * 0.66);
+  ctx.quadraticCurveTo(r * 1.24, -r * 0.16, r * 1.14, r * 0.34);
+  ctx.lineTo(r * 0.82, r * 0.34);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawWesternFortress(ctx, r, pal) {
+  // Crenellated Stone Hill-Citadel & Corner Bastion Keep
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.76, r * 1.32, r * 0.35, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.95;
+
+  // Main notched battlement wall
+  ctx.fillStyle = pal.wallShade;
+  ctx.beginPath();
+  ctx.moveTo(-r * 1.06, r * 0.70);
+  ctx.lineTo(-r * 1.06, -r * 0.42);
+  ctx.lineTo(-r * 0.72, -r * 0.42);
+  ctx.lineTo(-r * 0.72, -r * 0.16);
+  ctx.lineTo(-r * 0.36, -r * 0.16);
+  ctx.lineTo(-r * 0.36, -r * 0.96);
+  ctx.lineTo(r * 0.36, -r * 0.96);
+  ctx.lineTo(r * 0.36, -r * 0.16);
+  ctx.lineTo(r * 0.72, -r * 0.16);
+  ctx.lineTo(r * 0.72, -r * 0.42);
+  ctx.lineTo(r * 1.06, -r * 0.42);
+  ctx.lineTo(r * 1.06, r * 0.70);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Battlement notches on central keep
+  ctx.fillStyle = pal.wall;
+  ctx.fillRect(-r * 0.36, -r * 0.96, r * 0.22, -r * 0.22);
+  ctx.fillRect(-r * 0.11, -r * 0.96, r * 0.22, -r * 0.22);
+  ctx.fillRect(r * 0.14, -r * 0.96, r * 0.22, -r * 0.22);
+
+  // Portcullis arch
+  ctx.fillStyle = pal.ink;
+  ctx.beginPath();
+  ctx.arc(0, r * 0.70, r * 0.30, Math.PI, 0);
+  ctx.fill();
+
+  // Heraldic shield on tower
+  ctx.fillStyle = pal.banner;
+  ctx.fillRect(-r * 0.18, -r * 0.64, r * 0.36, r * 0.34);
+}
+
+function drawWesternMarketTown(ctx, r, pal) {
+  // Timber-framed Guildhall + Side Gable + Market Roofs
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.62, r * 1.18, r * 0.30, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.85;
+
+  // Main guildhall
+  ctx.fillStyle = pal.wall;
+  ctx.fillRect(-r * 0.88, -r * 0.24, r * 1.08, r * 0.82);
+  ctx.strokeRect(-r * 0.88, -r * 0.24, r * 1.08, r * 0.82);
+  ctx.fillStyle = pal.roof;
+  ctx.beginPath();
+  ctx.moveTo(-r * 1.02, -r * 0.20);
+  ctx.lineTo(-r * 0.34, -r * 0.86);
+  ctx.lineTo(r * 0.34, -r * 0.20);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Second angled townhouse
+  ctx.fillStyle = pal.wallShade;
+  ctx.fillRect(r * 0.16, -r * 0.02, r * 0.74, r * 0.60);
+  ctx.strokeRect(r * 0.16, -r * 0.02, r * 0.74, r * 0.60);
+  ctx.fillStyle = pal.roofLight;
+  ctx.beginPath();
+  ctx.moveTo(r * 0.06, 0);
+  ctx.lineTo(r * 0.53, -r * 0.54);
+  ctx.lineTo(r * 1.00, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawWesternVillageCottages(ctx, r, pal, isHamlet) {
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.52, r * (isHamlet ? 0.86 : 1.05), r * 0.25, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.8;
+
+  const drawCottage = (cx, cy, s, roofCol) => {
+    ctx.fillStyle = pal.wall;
+    ctx.fillRect(cx - s * 0.52, cy - s * 0.45, s * 1.04, s * 0.72);
+    ctx.strokeRect(cx - s * 0.52, cy - s * 0.45, s * 1.04, s * 0.72);
+    ctx.fillStyle = roofCol;
+    ctx.beginPath();
+    ctx.moveTo(cx - s * 0.68, cy - s * 0.42);
+    ctx.lineTo(cx, cy - s * 1.02);
+    ctx.lineTo(cx + s * 0.68, cy - s * 0.42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  };
+
+  if (isHamlet) {
+    drawCottage(-r * 0.12, r * 0.24, r * 0.92, pal.wood);
+  } else {
+    drawCottage(-r * 0.42, r * 0.22, r * 0.86, pal.roof);
+    drawCottage(r * 0.44, r * 0.30, r * 0.72, pal.wood);
+  }
+}
+
+function drawWindmillAsset(ctx, r, pal, elapsedSec) {
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.70, r * 0.88, r * 0.24, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.85;
+
+  // Tapered mill tower
+  ctx.fillStyle = pal.wall;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.52, r * 0.68);
+  ctx.lineTo(-r * 0.34, -r * 0.56);
+  ctx.lineTo(r * 0.34, -r * 0.56);
+  ctx.lineTo(r * 0.52, r * 0.68);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Cap
+  ctx.fillStyle = pal.roof;
+  ctx.beginPath();
+  ctx.arc(0, -r * 0.54, r * 0.36, Math.PI, 0);
+  ctx.fill();
+  ctx.stroke();
+
+  // Slowly rotating 4-blade timber lattice sails!
+  ctx.save();
+  ctx.translate(0, -r * 0.48);
+  ctx.rotate(elapsedSec * 0.65);
+  ctx.strokeStyle = pal.wood;
+  ctx.lineWidth = 1.15;
+  for (let i = 0; i < 4; i++) {
+    ctx.rotate(Math.PI * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -r * 1.12);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(246, 236, 212, 0.88)';
+    ctx.fillRect(0, -r * 1.06, r * 0.28, r * 0.74);
+    ctx.strokeRect(0, -r * 1.06, r * 0.28, r * 0.74);
+  }
+  ctx.restore();
+}
+
+function drawAbbeySanctuary(ctx, r, pal) {
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.74, r * 1.18, r * 0.30, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.9;
+
+  // Nave & cloister wing
+  ctx.fillStyle = pal.wall;
+  ctx.fillRect(-r * 0.92, -r * 0.05, r * 1.84, r * 0.74);
+  ctx.strokeRect(-r * 0.92, -r * 0.05, r * 1.84, r * 0.74);
+  // Central Bell-Tower & Spire
+  ctx.fillRect(-r * 0.34, -r * 0.88, r * 0.68, r * 1.56);
+  ctx.strokeRect(-r * 0.34, -r * 0.88, r * 0.68, r * 1.56);
+  ctx.fillStyle = pal.roof;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.42, -r * 0.86);
+  ctx.lineTo(0, -r * 1.62);
+  ctx.lineTo(r * 0.42, -r * 0.86);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Rose window / gold cross finial
+  ctx.fillStyle = pal.gold;
+  ctx.beginPath();
+  ctx.arc(0, -r * 0.38, r * 0.16, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawWatchtowerAsset(ctx, r, pal, elapsedSec) {
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.72, r * 0.78, r * 0.22, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.9;
+  ctx.fillStyle = pal.wallShade;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.48, r * 0.70);
+  ctx.lineTo(-r * 0.36, -r * 0.88);
+  ctx.lineTo(r * 0.36, -r * 0.88);
+  ctx.lineTo(r * 0.48, r * 0.70);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Crenelated crown
+  ctx.fillStyle = pal.wall;
+  ctx.fillRect(-r * 0.46, -r * 1.06, r * 0.92, r * 0.24);
+  ctx.strokeRect(-r * 0.46, -r * 1.06, r * 0.92, r * 0.24);
+  // Flickering amber signal brazier
+  const fl = 0.8 + 0.2 * Math.sin(elapsedSec * 7.5);
+  ctx.fillStyle = `rgba(255, 166, 48, ${fl})`;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.22, -r * 1.06);
+  ctx.quadraticCurveTo(0, -r * (1.58 * fl), r * 0.22, -r * 1.06);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawMineAsset(ctx, r, pal) {
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.64, r * 0.96, r * 0.24, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.9;
+  // Rock hillside mound + dark arched shaft
+  ctx.fillStyle = '#5a554e';
+  ctx.beginPath();
+  ctx.arc(0, r * 0.56, r * 0.92, Math.PI, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#151210';
+  ctx.beginPath();
+  ctx.arc(0, r * 0.56, r * 0.48, Math.PI, 0);
+  ctx.closePath();
+  ctx.fill();
+  // Timber pithead framing beams
+  ctx.strokeStyle = pal.wood;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.54, r * 0.56);
+  ctx.lineTo(-r * 0.46, -r * 0.14);
+  ctx.lineTo(r * 0.46, -r * 0.14);
+  ctx.lineTo(r * 0.54, r * 0.56);
+  ctx.stroke();
+  // Gold ore glint
+  ctx.fillStyle = pal.gold;
+  ctx.beginPath();
+  ctx.arc(r * 0.48, r * 0.34, r * 0.16, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawCrossroadsInn(ctx, r, pal) {
+  // Coaching Inn / Waystation with steep roof, chimney & hanging sign
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.56, r * 0.95, r * 0.24, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.85;
+  ctx.fillStyle = pal.wall;
+  ctx.fillRect(-r * 0.64, -r * 0.12, r * 1.18, r * 0.66);
+  ctx.strokeRect(-r * 0.64, -r * 0.12, r * 1.18, r * 0.66);
+  // Warm amber tavern window
+  ctx.fillStyle = '#ffcf70';
+  ctx.fillRect(-r * 0.36, r * 0.10, r * 0.32, r * 0.24);
+  // Roof
+  ctx.fillStyle = pal.roofAccent;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.80, -r * 0.08);
+  ctx.lineTo(-r * 0.05, -r * 0.68);
+  ctx.lineTo(r * 0.70, -r * 0.08);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Hanging signpost on right
+  ctx.strokeStyle = pal.wood;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(r * 0.54, -r * 0.04);
+  ctx.lineTo(r * 0.96, -r * 0.04);
+  ctx.stroke();
+  ctx.fillStyle = pal.gold;
+  ctx.fillRect(r * 0.68, -r * 0.02, r * 0.26, r * 0.24);
+}
+
+function drawRuinsAsset(ctx, r, pal) {
+  ctx.fillStyle = pal.shadow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.62, r * 0.95, r * 0.24, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = pal.wallShade;
+  ctx.strokeStyle = pal.ink;
+  ctx.lineWidth = 0.85;
+  // Two weathered broken columns + cracked architrave
+  ctx.fillRect(-r * 0.72, -r * 0.68, r * 0.32, r * 1.24);
+  ctx.strokeRect(-r * 0.72, -r * 0.68, r * 0.32, r * 1.24);
+  ctx.fillRect(r * 0.28, -r * 0.34, r * 0.32, r * 0.90);
+  ctx.strokeRect(r * 0.28, -r * 0.34, r * 0.32, r * 0.90);
+  // Tilted broken lintel
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.84, -r * 0.68);
+  ctx.lineTo(r * 0.10, -r * 0.54);
+  ctx.lineTo(r * 0.06, -r * 0.32);
+  ctx.lineTo(-r * 0.84, -r * 0.44);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+// ======================== PUBLIC SETTLEMENT ASSET DISPATCHER ========================
+function drawIllustratedSettlementAsset(ctx, sx, sy, s, realmColor, overlay, scale, isSelected, isHovered, elapsedSec, styleMode = 0, isChineseScroll = false, miniature = false) {
+  ctx.save();
+  ctx.translate(sx, sy);
+
+  const pal = assetPalette(realmColor, overlay, styleMode, isChineseScroll);
+  const kind = s.kind || 'city';
+  const seedHash = ((s.px || 0) * 31 + (s.py || 0) * 17) | 0;
+
+  // Compact base scale — miniature mode renders legible delicate small towns, mills & villages even from Orbital zoom!
+  const baseR = miniature
+    ? (kind === 'town' || kind === 'abbey' || kind === 'inn' ? 4.6 : 3.6)
+    : (kind === 'capital' ? 7.8
+      : kind === 'city' || kind === 'port' || kind === 'fortress' || kind === 'citadel' ? 6.6
+        : kind === 'sanctuary' || kind === 'abbey' ? 6.2
+          : kind === 'town' ? 5.2
+            : 4.5);
+  const r = baseR * scale;
+
+  // Pulsing golden ring for AllSim Player Current Location ("YOU ARE HERE")
+  if (s.isPlayerHere && !miniature) {
+    const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * 3.6);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * (1.85 + pulse * 1.05), 0, Math.PI * 2);
+    ctx.strokeStyle = overlay.accentGold;
+    ctx.globalAlpha = 0.78 * (1 - pulse * 0.52);
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // Selection / hover luminous ring
+  if ((isSelected || isHovered) && !miniature) {
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.35, r * 1.85, r * 1.15, 0, 0, Math.PI * 2);
+    ctx.fillStyle = isSelected ? 'rgba(229, 188, 105, 0.22)' : 'rgba(255, 255, 255, 0.14)';
+    ctx.fill();
+    ctx.strokeStyle = isSelected ? overlay.accentGold : '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  if (s.discovery === 'known') {
+    ctx.globalAlpha *= 0.78;
+  }
+
+  if (isChineseScroll) {
+    if (kind === 'capital') {
+      drawChinesePalaceCapital(ctx, r, pal, elapsedSec);
+      if (!miniature) drawVermilionSealChop(ctx, r * 1.48, -r * 0.92, r * 0.95);
+    } else if (kind === 'sanctuary' || kind === 'abbey') {
+      drawChinesePagoda(ctx, r * 1.02, pal, true);
+    } else if (kind === 'fortress' || kind === 'citadel') {
+      drawChineseCityGate(ctx, r * 0.95, pal);
+    } else if (kind === 'port') {
+      drawChinesePortWharf(ctx, r, pal);
+    } else if (kind === 'city') {
+      drawChineseCityGate(ctx, r, pal);
+    } else if (kind === 'watchtower') {
+      drawWatchtowerAsset(ctx, r, pal, elapsedSec);
+    } else if (kind === 'mine') {
+      drawMineAsset(ctx, r, pal);
+    } else if (kind === 'ruin') {
+      drawRuinsAsset(ctx, r, pal);
+    } else if (kind === 'mill') {
+      drawWindmillAsset(ctx, r, pal, elapsedSec);
+    } else {
+      drawChineseCourtyard(ctx, r, pal, kind === 'town' || kind === 'inn');
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Western / Skyrim / Parchment / War Room Architectural Silhouettes
+  if (kind === 'capital') {
+    drawWesternCapitalCitadel(ctx, r, pal, elapsedSec);
+  } else if (kind === 'city') {
+    drawWesternWalledCity(ctx, r, pal, seedHash);
+  } else if (kind === 'port') {
+    drawWesternPortHarbor(ctx, r, pal, elapsedSec);
+  } else if (kind === 'fortress' || kind === 'citadel') {
+    drawWesternFortress(ctx, r, pal);
+  } else if (kind === 'sanctuary' || kind === 'abbey') {
+    drawAbbeySanctuary(ctx, r, pal);
+  } else if (kind === 'town') {
+    drawWesternMarketTown(ctx, r, pal);
+  } else if (kind === 'mill') {
+    drawWindmillAsset(ctx, r, pal, elapsedSec);
+  } else if (kind === 'watchtower') {
+    drawWatchtowerAsset(ctx, r, pal, elapsedSec);
+  } else if (kind === 'mine') {
+    drawMineAsset(ctx, r, pal);
+  } else if (kind === 'inn') {
+    drawCrossroadsInn(ctx, r, pal);
+  } else if (kind === 'ruin') {
+    drawRuinsAsset(ctx, r, pal);
+  } else {
+    drawWesternVillageCottages(ctx, r, pal, kind === 'hamlet');
+  }
+
+  ctx.restore();
+}
+
+// ======================== ILLUSTRATED LANDSCAPE & WORLD ASSETS GALLERY ========================
+
+// Hand-drawn illustrated forest tree cluster (Pine, Oak, Palm, Ink-Brush Pine, Bamboo)!
+function drawIllustratedTreeCluster(ctx, sx, sy, species, scale, styleMode, alpha) {
+  if (alpha <= 0.02) return;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.globalAlpha = alpha;
+
+  const isPaper = styleMode === 1;
+  const isChinese = styleMode === 4;
+  const isDark = styleMode === 3 || styleMode === 5;
+
+  const r = 4.9 * scale;
+  if (isChinese) {
+    // Classical Song-dynasty sumi-e ink pine / bamboo brush strokes (松竹)
+    ctx.strokeStyle = '#182b26';
+    ctx.fillStyle = species === 'bamboo' ? '#2b5944' : '#1b3b34';
+    ctx.lineWidth = 0.85;
+    if (species === 'bamboo') {
+      for (const ox of [-r * 0.45, 0, r * 0.45]) {
+        ctx.beginPath();
+        ctx.moveTo(ox, r * 0.5);
+        ctx.lineTo(ox + r * 0.1, -r * 1.0);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(ox + r * 0.22, -r * 0.55, r * 0.34, r * 0.12, -0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // Layered ink scholar pine crown
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.55);
+      ctx.quadraticCurveTo(-r * 0.12, 0, 0, -r * 0.65);
+      ctx.stroke();
+      for (const [ox, oy, rx, ry] of [[0, -r * 0.68, r * 0.82, r * 0.28], [-r * 0.38, -r * 0.24, r * 0.58, r * 0.22], [r * 0.36, -r * 0.36, r * 0.56, r * 0.22]]) {
+        ctx.beginPath();
+        ctx.ellipse(ox, oy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Soft ground shadow so illustrated groves pop cleanly over green forest terrain!
+  ctx.fillStyle = isPaper ? 'rgba(40, 28, 12, 0.20)' : 'rgba(6, 12, 6, 0.32)';
+  ctx.beginPath();
+  ctx.ellipse(r * 0.12, r * 0.38, r * 1.15, r * 0.34, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (species === 'pine') {
+    // Layered Nordic / Alpine Pine Trio
+    const pineCol = isPaper ? '#3a4a2c' : isDark ? '#1e3c3a' : '#183820';
+    const pineHi = isPaper ? '#5c6f46' : isDark ? '#326460' : '#3d7444';
+    const inkCol = isPaper ? 'rgba(38, 28, 16, 0.72)' : 'rgba(8, 14, 9, 0.78)';
+    const trees = [[-r * 0.52, r * 0.14, 0.76], [r * 0.48, r * 0.18, 0.72], [0, 0, 1.0]];
+    for (const [ox, oy, s] of trees) {
+      const tr = r * s;
+      ctx.fillStyle = pineCol;
+      ctx.strokeStyle = inkCol;
+      ctx.lineWidth = 0.72;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy - tr * 1.42);
+      ctx.lineTo(ox + tr * 0.62, oy + tr * 0.35);
+      ctx.lineTo(ox - tr * 0.62, oy + tr * 0.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = pineHi;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy - tr * 1.42);
+      ctx.lineTo(ox - tr * 0.52, oy + tr * 0.30);
+      ctx.lineTo(ox, oy + tr * 0.12);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (species === 'palm') {
+    // Tropical Palm Frond Cluster
+    ctx.strokeStyle = isPaper ? '#4d3922' : '#4a3520';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(0, r * 0.52);
+    ctx.quadraticCurveTo(r * 0.20, -r * 0.10, r * 0.08, -r * 0.72);
+    ctx.stroke();
+    ctx.strokeStyle = isPaper ? '#3f572a' : '#3d7d38';
+    ctx.lineWidth = 1.15;
+    for (const a of [-2.4, -1.6, -0.8, -0.1, 0.5]) {
+      ctx.beginPath();
+      ctx.moveTo(r * 0.08, -r * 0.72);
+      ctx.quadraticCurveTo(r * 0.08 + Math.cos(a) * r * 0.55, -r * 0.72 + Math.sin(a) * r * 0.45 - r * 0.15, r * 0.08 + Math.cos(a) * r * 0.92, -r * 0.72 + Math.sin(a) * r * 0.65);
+      ctx.stroke();
+    }
+  } else {
+    // Broadleaf Temperate Oak / Woodland Grove (rounded sunlit canopies + dark shaded under-boughs)
+    const canopyDark = isPaper ? '#44522f' : isDark ? '#1c3932' : '#1b3a1c';
+    const canopyLight = isPaper ? '#707d4c' : isDark ? '#346355' : '#4f823c';
+    const inkCol = isPaper ? 'rgba(42, 30, 14, 0.70)' : 'rgba(9, 16, 8, 0.72)';
+    const trunks = [[-r * 0.44, r * 0.18, 0.78], [r * 0.44, r * 0.22, 0.74], [0, 0, 0.96]];
+    for (const [ox, oy, s] of trunks) {
+      const tr = r * s;
+      ctx.strokeStyle = '#3d2a19';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy + tr * 0.48);
+      ctx.lineTo(ox, oy - tr * 0.06);
+      ctx.stroke();
+
+      ctx.fillStyle = canopyDark;
+      ctx.strokeStyle = inkCol;
+      ctx.lineWidth = 0.72;
+      ctx.beginPath();
+      ctx.arc(ox, oy - tr * 0.36, tr * 0.58, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = canopyLight;
+      ctx.beginPath();
+      ctx.arc(ox - tr * 0.18, oy - tr * 0.52, tr * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+// Detailed Illustrated Sailing Ship / Chinese Junk with Animated Trailing V-Wake!
+function drawIllustratedShip(ctx, sx, sy, angle, scale, isChineseScroll, styleMode, alpha) {
+  if (alpha <= 0.02) return;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.globalAlpha = alpha;
+
+  const isPaper = styleMode === 1;
+  // Subtle V-shaped sea wake aligned behind vessel travel direction
+  ctx.save();
+  ctx.rotate(angle);
+  ctx.strokeStyle = isPaper || isChineseScroll ? 'rgba(65, 95, 95, 0.45)' : 'rgba(215, 240, 255, 0.48)';
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(-4 * scale, 0);
+  ctx.lineTo(-14 * scale, -4.4 * scale);
+  ctx.moveTo(-4 * scale, 0);
+  ctx.lineTo(-14 * scale, 4.4 * scale);
+  ctx.stroke();
+  ctx.restore();
+
+  // Upright miniature vessel silhouette (facing right or left along travel direction!)
+  const dir = Math.cos(angle) >= 0 ? 1 : -1;
+  ctx.scale(dir * scale, scale);
+  ctx.strokeStyle = isPaper || isChineseScroll ? '#231c15' : '#121820';
+  ctx.lineWidth = 0.9;
+
+  // Hull
+  ctx.fillStyle = isChineseScroll ? '#5a3a22' : '#6c4428';
+  ctx.beginPath();
+  ctx.moveTo(-6.2, 1.0);
+  ctx.lineTo(6.6, 0.5);
+  ctx.lineTo(4.6, 3.6);
+  ctx.lineTo(-4.8, 3.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  if (isChineseScroll) {
+    // Traditional slatted Chinese Junk sail
+    ctx.fillStyle = '#f6eed7';
+    ctx.beginPath();
+    ctx.moveTo(-1.0, -7.8);
+    ctx.lineTo(4.2, -5.6);
+    ctx.lineTo(3.4, 0.6);
+    ctx.lineTo(-1.4, 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(40, 32, 24, 0.45)';
+    ctx.lineWidth = 0.6;
+    for (const ry of [-4.6, -2.8, -1.0]) {
+      ctx.beginPath();
+      ctx.moveTo(-1.2, ry);
+      ctx.lineTo(3.8, ry);
+      ctx.stroke();
+    }
+  } else {
+    // Twin-mast medieval carrack / billowing square sails
+    ctx.fillStyle = isPaper ? '#f7efda' : '#eef5fb';
+    ctx.beginPath();
+    ctx.moveTo(0.2, -8.2);
+    ctx.quadraticCurveTo(4.4, -4.0, 3.2, 0.6);
+    ctx.lineTo(-0.4, 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-3.2, -5.8);
+    ctx.quadraticCurveTo(-0.4, -3.2, -1.2, 0.6);
+    ctx.lineTo(-3.6, 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Red masthead pennant
+    ctx.fillStyle = '#c83e32';
+    ctx.beginPath();
+    ctx.moveTo(0.2, -8.2);
+    ctx.lineTo(3.6, -7.4);
+    ctx.lineTo(0.2, -6.6);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Illustrated Ancient Standing Stones / Wild Highland Monoliths (zero lore, pure natural archaeology!)
+function drawStandingStones(ctx, sx, sy, scale, styleMode, alpha) {
+  if (alpha <= 0.02) return;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.globalAlpha = alpha;
+  const r = 4.2 * scale;
+  ctx.fillStyle = styleMode === 1 ? '#7d725d' : styleMode === 4 ? '#4d5b58' : '#7b828a';
+  ctx.strokeStyle = 'rgba(18, 18, 18, 0.72)';
+  ctx.lineWidth = 0.85;
+  const stones = [
+    [-r * 0.68, r * 0.20, r * 0.34, r * 0.82, -0.14],
+    [0, 0, r * 0.42, r * 1.18, 0.05],
+    [r * 0.64, r * 0.24, r * 0.32, r * 0.74, 0.18],
+  ];
+  for (const [x, y, w, h, rot] of stones) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.5, h * 0.35);
+    ctx.lineTo(-w * 0.36, -h * 0.65);
+    ctx.lineTo(w * 0.15, -h * 0.72);
+    ctx.lineTo(w * 0.5, h * 0.35);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+// Animated River Waterfall Mist Cascade (where rivers plunge down cliffs!)
+function drawWaterfallMist(ctx, sx, sy, scale, elapsedSec, alpha) {
+  if (alpha <= 0.02) return;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.globalAlpha = alpha;
+  const r = 4.0 * scale;
+  ctx.strokeStyle = 'rgba(225, 246, 255, 0.82)';
+  ctx.lineWidth = 1.2;
+  const shimmer = (elapsedSec * 14) % 4;
+  for (const ox of [-r * 0.38, 0, r * 0.38]) {
+    ctx.beginPath();
+    ctx.moveTo(ox, -r * 0.7);
+    ctx.lineTo(ox, r * 0.4 + shimmer * 0.18);
+    ctx.stroke();
+  }
+  const puff = 0.85 + 0.15 * Math.sin(elapsedSec * 4.5);
+  ctx.fillStyle = 'rgba(240, 250, 255, 0.58)';
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.55, r * 0.95 * puff, r * 0.34 * puff, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+// Antique Engraved Cartographic Sea Compass / Song-Dynasty Sea Wave Scroll (Parchment & Chinese Scroll ocean!)
+function drawCartographicSeaOrnament(ctx, sx, sy, scale, isChineseScroll, alpha) {
+  if (alpha <= 0.02) return;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.globalAlpha = alpha;
+  const r = 16 * scale;
+  ctx.strokeStyle = isChineseScroll ? 'rgba(34, 68, 70, 0.46)' : 'rgba(62, 46, 28, 0.36)';
+  ctx.lineWidth = 0.95;
+
+  if (isChineseScroll) {
+    // Classical Song-dynasty 3-row overlapping concentric fan-wave motif (传统海水纹)
+    const rows = [
+      { y: -r * 0.18, xs: [-r * 0.46, r * 0.46] },
+      { y: r * 0.08, xs: [-r * 0.92, 0, r * 0.92] },
+      { y: r * 0.34, xs: [-r * 0.46, r * 0.46] },
+    ];
+    for (const row of rows) {
+      for (const cx of row.xs) {
+        for (const frac of [0.46, 0.31, 0.16]) {
+          ctx.beginPath();
+          ctx.arc(cx, row.y, r * frac, Math.PI * 1.08, Math.PI * 1.92, false);
+          ctx.stroke();
+        }
+      }
+    }
+  } else {
+    // Delicate antique engraved 8-point mariner's rhumb compass rose
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const len = i % 2 === 0 ? r * 1.12 : r * 0.74;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+
+
+// ======== src/renderer/overlay-2d.js ========
+// High-DPI 2D Cartographic Vector & Typography Overlay synchronized frame-by-frame with 3D Camera!
+// Renders curved Empire names, LOD-culled settlement emblems, 3D terrain-hugging roads & sea lanes,
+// moving trade caravans, diplomatic relation arcs, route planner highlights, and AllSim player beacon.
+
+
+
+function formatTravelTime(minutes) {
+  if (minutes === null || minutes === undefined) return '—';
+  if (minutes < 60) return `${Math.round(minutes)} min`;
+  const h = minutes / 60;
+  if (h < 24) return `${h >= 10 ? Math.round(h) : h.toFixed(1)} h`;
+  const d = h / 24;
+  return `${d >= 10 ? Math.round(d) : d.toFixed(1)} d`;
 }
 
 function drawCurvedEmpireLabel(ctx, text, pts, styleOverlay, fontSize, alpha, isSelected, isChineseScroll = false) {
@@ -7185,232 +8633,6 @@ function drawCurvedEmpireLabel(ctx, text, pts, styleOverlay, fontSize, alpha, is
   ctx.restore();
 }
 
-function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSelected, isHovered, elapsedSec, isChineseScroll = false) {
-  ctx.save();
-  ctx.translate(sx, sy);
-
-  const isRumored = s.discovery === 'known';
-  const r = (s.kind === 'capital' ? 7.2 : s.kind === 'city' ? 5.6 : s.kind === 'fortress' || s.kind === 'port' || s.kind === 'sanctuary' ? 5.5 : 4.4) * scale;
-
-  // Pulsing beacon for AllSim Player Current Location ("YOU ARE HERE")
-  if (s.isPlayerHere) {
-    const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * 3.6);
-    ctx.beginPath();
-    ctx.arc(0, 0, r * (1.8 + pulse * 1.15), 0, Math.PI * 2);
-    ctx.strokeStyle = overlay.accentGold;
-    ctx.globalAlpha = 0.72 * (1 - pulse * 0.55);
-    ctx.lineWidth = 2.0;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-
-  // Selection / hover halo
-  if (isSelected || isHovered) {
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 1.75, 0, Math.PI * 2);
-    ctx.fillStyle = isSelected ? 'rgba(229, 188, 105, 0.24)' : 'rgba(255, 255, 255, 0.16)';
-    ctx.fill();
-    ctx.strokeStyle = isSelected ? overlay.accentGold : '#ffffff';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-  }
-
-  // Chinese Cultivation Scroll: Authentic Vermilion Seal-Chops & Pagoda/Mountain-Gate Icons!
-  if (isChineseScroll) {
-    if (s.kind === 'capital') {
-      drawVermilionSealChop(ctx, 0, 0, r * 2.15);
-      ctx.restore();
-      return;
-    }
-    if (s.kind === 'sanctuary' || s.kind === 'fortress' || s.kind === 'citadel') {
-      drawChinesePagodaEmblem(ctx, r * 1.05, s.kind === 'sanctuary');
-      ctx.restore();
-      return;
-    }
-    if (s.kind === 'port') {
-      ctx.fillStyle = '#1b4a58';
-      ctx.strokeStyle = '#f6efe0';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.95, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = '#f6efe0';
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.arc(0, r * 0.08, r * 0.44, 0.15 * Math.PI, 0.85 * Math.PI);
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    if (s.kind === 'pass') {
-      // Mountain Gate archway
-      ctx.strokeStyle = '#1f2321';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.95, r * 0.65);
-      ctx.lineTo(-r * 0.55, -r * 0.55);
-      ctx.lineTo(r * 0.55, -r * 0.55);
-      ctx.lineTo(r * 0.95, r * 0.65);
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    // City / Town: refined ink circle with cinnabar core
-    ctx.fillStyle = '#f6efe0';
-    ctx.strokeStyle = '#1f2422';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#b93225';
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    return;
-  }
-
-  // Drop shadow for crisp separation from 3D mountains
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
-  ctx.beginPath();
-  ctx.arc(0, 1.8, r * 1.05, 0, Math.PI * 2);
-  ctx.fill();
-
-  if (s.kind === 'capital') {
-    // Crowned Shield / Star Medallion
-    ctx.fillStyle = realmColor || overlay.accentGold;
-    ctx.strokeStyle = '#fef6e0';
-    ctx.lineWidth = 1.7;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Inner 5-point star
-    ctx.fillStyle = '#fff8e6';
-    ctx.beginPath();
-    for (let i = 0; i < 10; i++) {
-      const ang = -Math.PI / 2 + (i * Math.PI) / 5;
-      const rad = i % 2 === 0 ? r * 0.58 : r * 0.25;
-      if (i === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
-      else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
-    }
-    ctx.closePath();
-    ctx.fill();
-  } else if (s.kind === 'fortress' || s.kind === 'citadel') {
-    // Bastion Diamond
-    ctx.fillStyle = realmColor || '#7d8ea6';
-    ctx.strokeStyle = '#f3ebd8';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 1.15);
-    ctx.lineTo(r * 1.15, 0);
-    ctx.lineTo(0, r * 1.15);
-    ctx.lineTo(-r * 1.15, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (s.kind === 'port') {
-    // Maritime Anchor / Ring
-    ctx.fillStyle = overlay.badgeBg;
-    ctx.strokeStyle = '#7bd0ec';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = '#e7f8ff';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 0.52);
-    ctx.lineTo(0, r * 0.52);
-    ctx.moveTo(-r * 0.35, -r * 0.12);
-    ctx.lineTo(r * 0.35, -r * 0.12);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, r * 0.08, r * 0.45, 0.22 * Math.PI, 0.78 * Math.PI);
-    ctx.stroke();
-  } else if (s.kind === 'sanctuary') {
-    // Temple / Sect Spire
-    ctx.fillStyle = overlay.accentGold;
-    ctx.strokeStyle = '#141820';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 1.2);
-    ctx.lineTo(r * 1.05, r * 0.85);
-    ctx.lineTo(-r * 1.05, r * 0.85);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (s.kind === 'watchtower') {
-    // Crenellated stone signal watchtower (Tier-2 zoom-revealed!)
-    ctx.fillStyle = '#3a424d';
-    ctx.strokeStyle = '#efe6d2';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.rect(-r * 0.62, -r * 0.95, r * 1.24, r * 1.85);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = overlay.accentGold;
-    ctx.fillRect(-r * 0.2, -r * 0.55, r * 0.4, r * 0.42);
-  } else if (s.kind === 'mine') {
-    // Hillside arched mine entrance & ore glint (Tier-2 zoom-revealed!)
-    ctx.fillStyle = '#2d2926';
-    ctx.strokeStyle = '#e5bc69';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.arc(0, r * 0.15, r * 0.85, Math.PI, 0);
-    ctx.lineTo(r * 0.85, r * 0.72);
-    ctx.lineTo(-r * 0.85, r * 0.72);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (s.kind === 'village') {
-    // Pitched-roof cottage silhouette (Tier-2 zoom-revealed!)
-    ctx.fillStyle = realmColor || '#b9834b';
-    ctx.strokeStyle = '#f6eedc';
-    ctx.lineWidth = 1.15;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 1.05);
-    ctx.lineTo(r * 0.95, -r * 0.12);
-    ctx.lineTo(r * 0.72, -r * 0.12);
-    ctx.lineTo(r * 0.72, r * 0.82);
-    ctx.lineTo(-r * 0.72, r * 0.82);
-    ctx.lineTo(-r * 0.72, -r * 0.12);
-    ctx.lineTo(-r * 0.95, -r * 0.12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (s.kind === 'ruin' || s.kind === 'pass') {
-    ctx.strokeStyle = overlay.labelColor;
-    ctx.lineWidth = 1.4;
-    ctx.setLineDash([2.5, 2]);
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  } else {
-    // City / Town double-ring marker
-    ctx.fillStyle = realmColor || overlay.accentGold;
-    ctx.strokeStyle = '#f8f2e4';
-    ctx.lineWidth = 1.3;
-    if (isRumored) ctx.setLineDash([2.5, 2]);
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#fff9ec';
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.restore();
-}
-
 // Zoom-revealed architectural bastion gatehouses & coastal harbor piers scaled to world-projected city walls (Tier 2–3!)
 function drawArchitecturalCityPlan(ctx, sx, sy, s, overlay, zoom, isChineseScroll, projectedWallPx = 18) {
   const reveal = clamp((zoom - 0.44) / 0.30, 0, 1);
@@ -7422,29 +8644,39 @@ function drawArchitecturalCityPlan(ctx, sx, sy, s, overlay, zoom, isChineseScrol
   ctx.globalAlpha = reveal * 0.78;
 
   if (isChineseScroll) {
-    // Traditional Chinese cardinal gatehouse accents matching world city perimeter
-    const hs = baseRad * 0.78;
-    ctx.strokeStyle = 'rgba(45, 36, 29, 0.72)';
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(-hs, -hs, hs * 2, hs * 2);
+    // Traditional Chinese rectangular inner-ward gatehouses anchored to cardinal gates
+    const hs = baseRad * 0.76;
+    ctx.strokeStyle = 'rgba(45, 36, 29, 0.70)';
+    ctx.lineWidth = 1.35;
+    ctx.strokeRect(-hs * 1.06, -hs * 0.88, hs * 2.12, hs * 1.76);
     ctx.fillStyle = '#b93225';
     const gw = 3.4;
-    ctx.fillRect(-gw * 0.5, -hs - 1.7, gw, 3.4);
-    ctx.fillRect(-gw * 0.5, hs - 1.7, gw, 3.4);
-    ctx.fillRect(-hs - 1.7, -gw * 0.5, 3.4, gw);
-    ctx.fillRect(hs - 1.7, -gw * 0.5, 3.4, gw);
+    ctx.fillRect(-gw * 0.5, -hs * 0.88 - 1.7, gw, 3.4);
+    ctx.fillRect(-gw * 0.5, hs * 0.88 - 1.7, gw, 3.4);
+    ctx.fillRect(-hs * 1.06 - 1.7, -gw * 0.5, 3.4, gw);
+    ctx.fillRect(hs * 1.06 - 1.7, -gw * 0.5, 3.4, gw);
   } else {
-    // Subtle corner bastion towers perched on the GPU shaded stone curtain wall!
-    const sides = s.kind === 'capital' ? 8 : 6;
+    // Asymmetric road-gate barbicans & irregular angular bastion towers anchored to actual incoming highway angles!
+    const roadGates = (s.roadAngles && s.roadAngles.length > 0)
+      ? s.roadAngles
+      : [0.35, 2.05, 3.85, 5.10];
     ctx.fillStyle = overlay.badgeBg;
     ctx.strokeStyle = 'rgba(245, 236, 214, 0.85)';
     ctx.lineWidth = 1.0;
-    for (let i = 0; i < sides; i++) {
-      const a = (i / sides) * Math.PI * 2 + Math.PI / sides;
-      ctx.beginPath();
-      ctx.arc(Math.cos(a) * baseRad * 0.92, Math.sin(a) * baseRad * 0.78, 2.0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+    for (let i = 0; i < roadGates.length; i++) {
+      const a = roadGates[i];
+      const rad = baseRad * (0.86 + ((i * 37) % 10) * 0.028);
+      const gx = Math.cos(a) * rad;
+      const gy = Math.sin(a) * rad * 0.80;
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.rotate(a);
+      // Twin square gatehouse turrets flanking the road entry
+      ctx.fillRect(-1.8, -3.4, 3.4, 2.4);
+      ctx.strokeRect(-1.8, -3.4, 3.4, 2.4);
+      ctx.fillRect(-1.8, 1.0, 3.4, 2.4);
+      ctx.strokeRect(-1.8, 1.0, 3.4, 2.4);
+      ctx.restore();
     }
   }
 
@@ -7453,10 +8685,10 @@ function drawArchitecturalCityPlan(ctx, sx, sy, s, overlay, zoom, isChineseScrol
     ctx.strokeStyle = isChineseScroll ? '#4b3b2c' : '#dcc79e';
     ctx.lineWidth = 1.4;
     for (let j = -1; j <= 1; j++) {
-      const yOff = baseRad * 0.85 + j * 3.4;
+      const yOff = baseRad * 0.82 + j * 3.4;
       ctx.beginPath();
       ctx.moveTo(baseRad * 0.30, yOff);
-      ctx.lineTo(baseRad * 1.10, yOff + 2.4);
+      ctx.lineTo(baseRad * 1.08, yOff + 2.4);
       ctx.stroke();
     }
   }
@@ -7486,39 +8718,6 @@ function drawStoneBridge(ctx, sx, sy, angle, overlay, alpha) {
   ctx.moveTo(8, -4.4);  ctx.lineTo(6.5, -2.6);
   ctx.moveTo(8, 4.4);   ctx.lineTo(6.5, 2.6);
   ctx.stroke();
-  ctx.restore();
-}
-
-// Living world miniature sailing vessel with faint trailing V-wake!
-function drawSailingShip(ctx, sx, sy, angle, alpha) {
-  ctx.save();
-  ctx.translate(sx, sy);
-  ctx.rotate(angle);
-  ctx.globalAlpha = alpha;
-  // Subtle V-wake trailing astern
-  ctx.strokeStyle = 'rgba(218, 242, 252, 0.55)';
-  ctx.lineWidth = 0.9;
-  ctx.beginPath();
-  ctx.moveTo(-3.5, 0); ctx.lineTo(-11, -3.2);
-  ctx.moveTo(-3.5, 0); ctx.lineTo(-11, 3.2);
-  ctx.stroke();
-  // Tiny wooden hull
-  ctx.fillStyle = '#5c4028';
-  ctx.beginPath();
-  ctx.moveTo(4.2, 0);
-  ctx.lineTo(-2.8, -2.0);
-  ctx.lineTo(-3.6, 0);
-  ctx.lineTo(-2.8, 2.0);
-  ctx.closePath();
-  ctx.fill();
-  // Sunlit cream lateen sail
-  ctx.fillStyle = '#fff6e4';
-  ctx.beginPath();
-  ctx.moveTo(1.2, -3.2);
-  ctx.quadraticCurveTo(3.2, 0, 1.2, 3.2);
-  ctx.lineTo(-0.5, 0);
-  ctx.closePath();
-  ctx.fill();
   ctx.restore();
 }
 
@@ -7724,11 +8923,69 @@ class CartographicOverlay2D {
       return false;
     };
 
-    // 1. LIVING WORLD ROUTE TRAFFIC (Sailing Vessels w/ Wakes + Warm Caravan Lanterns), STONE BRIDGES & TRAVEL BADGE
-    // Note: The road/pass/sea-lane ribbons themselves are now rendered in WebGL2 Pass 2b with full Z-buffer terrain occlusion!
+    // 0.5. ILLUSTRATED WORLD LANDSCAPE & MARITIME ASSETS (Forest Groves, Waterfalls, Standing Stones, Sea Ornaments)
+    // Purely terrain-grounded natural illustrations that enrich every map style without inventing lore!
+    const styleMode = style.shaderMode ?? 0;
+    if ((styleMode === 1 || styleMode === 4) && zoom < 0.55 && terrain.seaOrnaments?.length) {
+      const seaOrnAlpha = clamp(1 - (zoom - 0.25) / 0.30, 0, 0.72);
+      for (const so of terrain.seaOrnaments) {
+        if (fogActive && fogAtUV(so.x, so.y) < 0.35) continue;
+        const sp = projectUV(so.x, so.y, 0.001);
+        if (!sp || !sp.visible) continue;
+        drawCartographicSeaOrnament(ctx, sp.x, sp.y, 0.9 + (1 - zoom) * 0.3, isChineseScroll, seaOrnAlpha);
+      }
+    }
+
+    if (terrain.forestGroves?.length && styleMode !== 3 && styleMode !== 5 && zoom < 0.84) {
+      const groveAlpha = clamp(0.46 + zoom * 0.45, 0.46, 0.78) * clamp((0.84 - zoom) / 0.16, 0, 1);
+      const treeScale = clamp(0.76 + zoom * 0.52, 0.76, 1.24);
+      const uCore = geopolitics.urbanCore;
+      const rMask = geopolitics.roadMask;
+      const tw = terrain.width;
+      const th = terrain.height;
+      for (let gi = 0; gi < terrain.forestGroves.length; gi++) {
+        // At distant orbital zoom draw every 2nd grove for airy elegance; reveal full dense forest on zoom!
+        if (zoom < 0.20 && (gi & 1) === 1) continue;
+        const g = terrain.forestGroves[gi];
+        if (fogActive && fogAtUV(g.x, g.y) < 0.35) continue;
+        const gx = Math.round(g.x * (tw - 1));
+        const gy = Math.round(g.y * (th - 1));
+        const gIdx = gy * tw + gx;
+        if ((uCore && uCore[gIdx] > 0.12) || (rMask && rMask[gIdx] > 0.14)) continue;
+        if (isOccluded(g.x, g.y, 0.008)) continue;
+        const sp = projectUV(g.x, g.y, 0.003);
+        if (!sp || !sp.visible || sp.x < -16 || sp.x > this.width + 16 || sp.y < -16 || sp.y > this.height + 16) continue;
+        drawIllustratedTreeCluster(ctx, sp.x, sp.y, g.species, g.scale * treeScale, styleMode, groveAlpha);
+      }
+    }
+
+    if (zoom > 0.22 && terrain.waterfalls?.length) {
+      const wfAlpha = clamp((zoom - 0.22) / 0.18, 0, 0.85);
+      for (const wf of terrain.waterfalls) {
+        if (fogActive && fogAtUV(wf.x, wf.y) < 0.35) continue;
+        if (isOccluded(wf.x, wf.y, 0.008)) continue;
+        const sp = projectUV(wf.x, wf.y, 0.004);
+        if (!sp || !sp.visible) continue;
+        drawWaterfallMist(ctx, sp.x, sp.y, 0.85 + zoom * 0.45, state.elapsedSec, wfAlpha);
+      }
+    }
+
+    if (zoom > 0.30 && terrain.wildLandmarks?.length) {
+      const wlAlpha = clamp((zoom - 0.30) / 0.18, 0, 0.86);
+      for (const wl of terrain.wildLandmarks) {
+        if (fogActive && fogAtUV(wl.x, wl.y) < 0.35) continue;
+        if (isOccluded(wl.x, wl.y, 0.008)) continue;
+        const sp = projectUV(wl.x, wl.y, 0.004);
+        if (!sp || !sp.visible) continue;
+        drawStandingStones(ctx, sp.x, sp.y, 0.85 + zoom * 0.4, styleMode, wlAlpha);
+      }
+    }
+
+    // 1. LIVING WORLD ROUTE TRAFFIC (Detailed Galleons & Junks w/ Wakes + Warm Caravan Lanterns), STONE BRIDGES & TRAVEL BADGE
+    // Note: The road/pass/sea-lane ribbons themselves are rendered in WebGL2 Pass 2b with full Z-buffer terrain occlusion!
     if (state.showRoutes !== false && geopolitics.routes.length > 0) {
       const activeRoutes = new Set((state.plannedRoute?.routes || []).map((r) => r));
-      const tier2RouteAlpha = clamp((zoom - 0.24) / 0.22, 0, 1);
+      const tier2RouteAlpha = clamp((zoom - 0.18) / 0.20, 0, 1);
 
       for (let ri = 0; ri < geopolitics.routes.length; ri++) {
         const route = geopolitics.routes[ri];
@@ -7739,8 +8996,8 @@ class CartographicOverlay2D {
         if (isTier2 && !isHighlighted && tier2RouteAlpha <= 0.02) continue;
 
         const pts = route.points;
-        if (pts.length >= 3 && ((!isTier2 && zoom > 0.14) || (isTier2 && zoom > 0.50) || isHighlighted)) {
-          const speed = route.kind === 'sea' ? 0.068 : isTier2 ? 0.042 : 0.052;
+        if (pts.length >= 3 && ((!isTier2 && (zoom > 0.08 || route.kind === 'sea')) || (isTier2 && zoom > 0.44) || isHighlighted)) {
+          const speed = route.kind === 'sea' ? 0.056 : isTier2 ? 0.038 : 0.048;
           const phase = (state.elapsedSec * speed + ri * 0.37) % 1.0;
           const fIdx = phase * (pts.length - 1);
           const idx0 = Math.floor(fIdx);
@@ -7755,7 +9012,7 @@ class CartographicOverlay2D {
             if (sp && sp.visible) {
               if (route.kind === 'sea') {
                 const ang = spNext ? Math.atan2(spNext.y - sp.y, spNext.x - sp.x) : 0;
-                drawSailingShip(ctx, sp.x, sp.y, ang, isHighlighted ? 0.96 : 0.84);
+                drawIllustratedShip(ctx, sp.x, sp.y, ang, clamp(0.88 + zoom * 0.35, 0.88, 1.25), isChineseScroll, styleMode, isHighlighted ? 0.98 : 0.90);
               } else {
                 // Warm trade caravan lantern pip with subtle dark halo
                 ctx.save();
@@ -7776,8 +9033,8 @@ class CartographicOverlay2D {
       }
 
       // Zoom-revealed Stone Arch River Bridges wherever highways & lanes cross rivers (mountain-occluded!)
-      if (zoom > 0.34 && geopolitics.bridges?.length) {
-        const bridgeAlpha = clamp((zoom - 0.34) / 0.22, 0, 0.92);
+      if (zoom > 0.26 && geopolitics.bridges?.length) {
+        const bridgeAlpha = clamp((zoom - 0.26) / 0.20, 0, 0.94);
         for (const br of geopolitics.bridges) {
           if (fogActive && fogAtUV(br.x, br.y) < 0.32) continue;
           if (isOccluded(br.x, br.y, 0.006)) continue;
@@ -8085,14 +9342,14 @@ class CartographicOverlay2D {
         ctx.restore();
       }
 
-      // 6. PROGRESSIVE 4-TIER LOD SETTLEMENTS, WORLD-SCALED CITY PLANS & COLLISION-FREE LABELS
+      // 6. ILLUSTRATED ARCHITECTURAL SETTLEMENTS (NO CIRCLES!), VISIBLE SMALL TOWNS AT ALL ZOOMS & COLLISION-FREE LABELS
       const priority = (s) => (s.isPlayerHere ? 120 : 0)
         + (s.id === state.selectedSettlementId ? 100 : 0)
         + (s.tier === 2 ? -35 : 0)
-        + (s.kind === 'capital' ? 64 : s.kind === 'sanctuary' || s.kind === 'city' ? 46 : s.kind === 'port' || s.kind === 'fortress' ? 36 : s.kind === 'town' ? 22 : 12);
+        + (s.kind === 'capital' ? 64 : s.kind === 'sanctuary' || s.kind === 'city' ? 46 : s.kind === 'port' || s.kind === 'fortress' ? 36 : s.kind === 'town' || s.kind === 'abbey' ? 24 : s.kind === 'inn' ? 18 : 12);
 
       const sortedSettlements = geopolitics.settlements.slice().sort((a, b) => priority(b) - priority(a));
-      const emblemScale = clamp(0.84 + zoom * 0.44, 0.84, 1.30);
+      const emblemScale = clamp(0.86 + zoom * 0.42, 0.86, 1.24);
       const visibleTier1WithQuarters = [];
 
       for (const s of sortedSettlements) {
@@ -8104,15 +9361,30 @@ class CartographicOverlay2D {
         const isSelected = s.id === state.selectedSettlementId;
         const isHovered = s.id === state.hoveredSettlementId;
         const isTier2 = s.tier === 2;
+        const isMidRural = s.kind === 'town' || s.kind === 'abbey' || s.kind === 'inn';
+        const isTinyRural = isTier2 && !isMidRural;
 
-        let revealAlpha = 1.0;
+        // Small towns, abbeys, mills & villages are ALREADY visible as delicate illustrated miniatures from Orbit!
+        // Labels unlock smoothly as you zoom closer so Orbital stays crisp while feeling richly populated!
+        let iconAlpha = 1.0;
+        let labelAlpha = 1.0;
+        let miniature = false;
         if (isTier2 && !isSelected && !isHovered) {
-          revealAlpha = s.kind === 'town'
-            ? clamp((zoom - 0.24) / 0.16, 0, 1)
-            : clamp((zoom - 0.38) / 0.18, 0, 1);
-          if (revealAlpha <= 0.02) continue;
+          if (isMidRural) {
+            iconAlpha = clamp(0.76 + zoom * 0.65, 0.76, 1.0);
+            miniature = zoom < 0.24;
+            labelAlpha = clamp((zoom - 0.16) / 0.16, 0, 1);
+          } else {
+            // Villages, windmills, hamlets, watchtowers, mines, ruins: tiny architectural silhouettes from orbit, full crispness at Regional/Local!
+            iconAlpha = s.kind === 'ruin' || s.kind === 'mine'
+              ? clamp((zoom - 0.14) / 0.22, 0, 0.96)
+              : clamp(0.56 + zoom * 0.85, 0.56, 1.0);
+            miniature = zoom < 0.34;
+            labelAlpha = clamp((zoom - 0.30) / 0.18, 0, 1);
+          }
+          if (iconAlpha <= 0.02) continue;
         } else if (!isTier2 && s.kind === 'fortress' && !isSelected && !s.isPlayerHere) {
-          revealAlpha = clamp((zoom - 0.04) / 0.12, 0.55, 1);
+          iconAlpha = clamp((zoom - 0.04) / 0.12, 0.78, 1);
         }
 
         const occluded = !isSelected && !s.isPlayerHere && isOccluded(s.x, s.y, 0.010);
@@ -8131,20 +9403,23 @@ class CartographicOverlay2D {
           drawArchitecturalCityPlan(ctx, sp.x, sp.y, s, ov, zoom, isChineseScroll, wallPx);
         }
 
-        const itemScale = isTier2 ? emblemScale * 0.78 : emblemScale;
-        if (revealAlpha < 0.99) {
+        // At deep District zoom (> 0.58), tuck architectural crest slightly so the detailed street plan & City Quarters shine!
+        const districtTuck = !isTier2 && zoom > 0.58 ? clamp(1.0 - (zoom - 0.58) * 0.55, 0.72, 1.0) : 1.0;
+        const itemScale = (isTier2 ? emblemScale * 0.84 : emblemScale) * districtTuck;
+        if (iconAlpha < 0.99) {
           ctx.save();
-          ctx.globalAlpha = revealAlpha;
-          drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, isChineseScroll);
+          ctx.globalAlpha = iconAlpha;
+          drawIllustratedSettlementAsset(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, styleMode, isChineseScroll, miniature);
           ctx.restore();
         } else {
-          drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, isChineseScroll);
+          drawIllustratedSettlementAsset(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, styleMode, isChineseScroll, miniature);
         }
 
         if (!isTier2 && s.quarters?.length && zoom > 0.56) {
           visibleTier1WithQuarters.push({ s, sp });
         }
 
+        if (labelAlpha <= 0.04) continue;
         if (!inSafeFrame(sp.x, sp.y) && !isSelected && !s.isPlayerHere) continue;
 
         const isMajor = !isTier2 && (s.kind === 'capital' || s.isPlayerHere || isSelected);
@@ -8152,18 +9427,18 @@ class CartographicOverlay2D {
         ctx.font = isMajor
           ? `700 ${Math.round(12 + zoom * 2.2)}px "Cinzel", Georgia, serif`
           : isTier2
-            ? `500 ${Math.round(10 + zoom * 1.4)}px "Spectral", Georgia, serif`
+            ? `${isMidRural ? '600' : '500'} ${Math.round((isMidRural ? 10.5 : 9.8) + zoom * 1.3)}px "Spectral", Georgia, serif`
             : s.discovery === 'known'
               ? `italic 400 ${Math.round(11 + zoom * 1.5)}px "Spectral", Georgia, serif`
               : ov.cityFont;
         const label = s.isPlayerHere ? `★ ${s.name}` : s.name;
         const tw = ctx.measureText(label).width;
         const th = isTier2 ? 12 : 14;
-        const playerLift = s.isPlayerHere ? 5 : 0;
-        const offset = (s.kind === 'capital' || s.kind === 'sanctuary' ? 15.5 : isTier2 ? 10.5 : 12) * itemScale + playerLift;
+        const playerLift = s.isPlayerHere ? 6 : 0;
+        const offset = (s.kind === 'capital' ? 19.5 : s.kind === 'sanctuary' || s.kind === 'city' || s.kind === 'port' ? 15.5 : isTier2 ? 11.0 : 14.0) * itemScale + playerLift;
 
         const boxAbove = { x: sp.x - tw * 0.5 - 4, y: sp.y - offset - th * 0.5 - 2, w: tw + 8, h: th + 4 };
-        const boxBelow = { x: sp.x - tw * 0.5 - 4, y: sp.y + offset - th * 0.5 - 2, w: tw + 8, h: th + 4 };
+        const boxBelow = { x: sp.x - tw * 0.5 - 4, y: sp.y + offset * 0.85 - th * 0.5 - 2, w: tw + 8, h: th + 4 };
         let chosenBox = null;
         let ly = sp.y - offset;
 
@@ -8172,7 +9447,7 @@ class CartographicOverlay2D {
           ly = sp.y - offset;
         } else if (!collides(boxBelow) && !hitsEmblem(boxBelow, s.id) && boxBelow.y + boxBelow.h <= bottomSafe) {
           chosenBox = boxBelow;
-          ly = sp.y + offset;
+          ly = sp.y + offset * 0.85;
         } else if (isSelected || isHovered || s.isPlayerHere) {
           chosenBox = boxAbove;
           ly = sp.y - offset;
@@ -8186,7 +9461,7 @@ class CartographicOverlay2D {
           ctx.lineWidth = isTier2 ? 2.6 : 3.2;
           ctx.strokeStyle = ov.labelStroke;
           ctx.fillStyle = isSelected || s.isPlayerHere ? ov.accentGold : ov.labelColor;
-          ctx.globalAlpha = (s.discovery === 'known' ? 0.78 : isTier2 ? 0.90 : 0.96) * revealAlpha;
+          ctx.globalAlpha = (s.discovery === 'known' ? 0.78 : isTier2 ? 0.90 : 0.96) * labelAlpha;
           ctx.strokeText(label, sp.x, ly);
           ctx.fillText(label, sp.x, ly);
         }

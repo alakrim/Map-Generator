@@ -362,12 +362,52 @@ export function recomputeBorderFields(geopolitics, terrain) {
   return geopolitics;
 }
 
-function traceRouteAStar(terrain, from, to, mode = 'auto') {
-  const { width: w, height: h, landMask, elevation, seaLevel, riverFlux, distToLand } = terrain;
+function createRoadCostContext(terrain, seed) {
+  const { width: w, height: h, landMask, elevation, seaLevel, riverFlux, vegetation, distToOcean } = terrain;
   const step = Math.max(2, Math.round(w / 128));
   const gw = Math.ceil(w / step);
   const gh = Math.ceil(h / step);
   const gn = gw * gh;
+  const landCost = new Float32Array(gn);
+  const traveled = new Uint8Array(gn);
+  const meanderNoise = createNoise2D(seed ^ 0x6a09e667);
+
+  for (let cy = 0; cy < gh; cy++) {
+    const py = Math.min(h - 1, cy * step);
+    const ny = (py / (h - 1)) * 2 - 1;
+    for (let cx = 0; cx < gw; cx++) {
+      const px = Math.min(w - 1, cx * step);
+      const nx = (px / (w - 1)) * 2 - 1;
+      const full = py * w + px;
+      if (!landMask[full]) {
+        landCost[cy * gw + cx] = 3.2;
+        continue;
+      }
+      const alt = Math.max(0, (elevation[full] - seaLevel) / Math.max(0.001, 1 - seaLevel));
+      // Strong multi-octave organic roughness field breaks flat-plain straight lines into natural curving historic roads!
+      const fbm = meanderNoise.fbm(nx * 4.8 + 2.3, ny * 4.8 - 1.7, 3);
+      const ridge = meanderNoise.fbm(nx * 10.5 - 5.1, ny * 10.5 + 3.9, 2);
+      const organicVar = clamp(1.32 + fbm * 1.35 + ridge * 0.62, 0.42, 3.25);
+
+      // Roads strongly prefer open fertile river-valley flanks while avoiding dense woods, marshes & deep water crossings
+      const nearRiver = riverFlux[full] > 0.02 && riverFlux[full] < 0.16;
+      const inRiver = riverFlux[full] >= 0.16;
+      const valleyAffinity = nearRiver ? 0.72 : 1.0;
+      const coastAffinity = distToOcean[full] > w * 0.008 && distToOcean[full] < w * 0.042 ? 0.84 : 1.0;
+      const woodPenalty = vegetation[full] * 0.95;
+      const altPenalty = alt > 0.36 ? (alt - 0.36) * 11.5 : alt * 0.85;
+      const fordPenalty = inRiver ? 2.6 + riverFlux[full] * 2.4 : 0;
+
+      landCost[cy * gw + cx] = organicVar * valleyAffinity * coastAffinity + woodPenalty + altPenalty + fordPenalty;
+    }
+  }
+  return { step, gw, gh, gn, landCost, traveled };
+}
+
+function traceRouteAStar(terrain, from, to, mode = 'auto', roadCtx = null) {
+  const { width: w, height: h, landMask, elevation, seaLevel, distToLand } = terrain;
+  const ctx = roadCtx || createRoadCostContext(terrain, (from.px * 73856093) ^ (to.py * 19349663));
+  const { step, gw, gh, gn, landCost, traveled } = ctx;
 
   const sx = clamp(Math.round(from.px / step), 1, gw - 2);
   const sy = clamp(Math.round(from.py / step), 1, gh - 2);
@@ -381,15 +421,17 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
   const closed = new Uint8Array(gn);
   const heap = new FastMinHeap(4096);
   gScore[start] = 0;
-  heap.push(Math.hypot(gx - sx, gy - sy), start);
+  heap.push(Math.hypot(gx - sx, gy - sy) * 0.82, start);
 
   const dirs = [[-1, 0, 1], [1, 0, 1], [0, -1, 1], [0, 1, 1], [-1, -1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [1, 1, 1.414]];
   const preferSea = mode === 'sea';
-  const allowSea = mode !== 'road' && mode !== 'pass';
+  const isLane = mode === 'lane';
+  const allowSea = mode !== 'road' && mode !== 'pass' && !isLane;
 
   let found = false;
   let iters = 0;
-  while (heap.size > 0 && iters++ < 10000) {
+  const maxIters = isLane ? 4500 : 12000;
+  while (heap.size > 0 && iters++ < maxIters) {
     const cur = heap.pop();
     if (cur === goal) { found = true; break; }
     if (closed[cur]) continue;
@@ -414,22 +456,23 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
 
       if (nLand) {
         const slope = Math.abs(elevation[nFull] - cElev);
-        const alt = Math.max(0, (elevation[nFull] - seaLevel) / (1 - seaLevel));
-        const meanderBias = 0.18 * (0.5 + 0.5 * Math.sin(nx * 0.34 + ny * 0.27))
-          + 0.14 * (0.5 + 0.5 * Math.cos(nx * 0.21 - ny * 0.39));
-        moveCost *= (preferSea ? 4.5 : 1.0) + meanderBias + slope * 30 + (alt > 0.45 ? (alt - 0.45) * 9.0 : 0) + riverFlux[nFull] * 1.6;
+        // Shared Trunk Highway Discount: encourages organic branching crossroads rather than parallel straight chords!
+        const trunkMult = traveled[ni] ? (isLane ? 0.42 : 0.48) : 1.0;
+        const baseC = (preferSea ? 4.8 : landCost[ni]) + slope * 58;
+        moveCost *= baseC * trunkMult;
       } else {
         if (!allowSea && ni !== goal) continue;
         const openPenalty = distToLand[nFull] > w * 0.08 ? 0.35 : 0;
-        moveCost *= (preferSea ? 0.85 : 3.2) + openPenalty;
+        moveCost *= (preferSea ? 0.78 : 3.6) + openPenalty;
       }
-      if (cLand !== nLand) moveCost += preferSea ? 0.8 : 4.5;
+      if (cLand !== nLand) moveCost += preferSea ? 0.8 : 5.2;
 
       const tentative = gScore[cur] + moveCost;
       if (tentative < gScore[ni]) {
         gScore[ni] = tentative;
         cameFrom[ni] = cur;
-        heap.push(tentative + Math.hypot(gx - nx, gy - ny) * (preferSea ? 0.85 : 1.0), ni);
+        // Slightly admissible heuristic (< 0.85) lets organic valleys & shared trunks actually curve the road!
+        heap.push(tentative + Math.hypot(gx - nx, gy - ny) * (preferSea ? 0.75 : 0.76), ni);
       }
     }
   }
@@ -441,6 +484,7 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
   let waterCount = 0;
   let maxAlt = 0;
   while (cur >= 0) {
+    if (!isLane) traveled[cur] = 1;
     const cx = cur % gw;
     const cy = (cur / gw) | 0;
     const px = clamp(cx * step, 0, w - 1);
@@ -455,17 +499,33 @@ function traceRouteAStar(terrain, from, to, mode = 'auto') {
   }
   rawPts.reverse();
 
-  // Smooth & resample with Catmull-Rom spline (~0.0045 UV spacing) so 3D roads hug mountains with zero kinks!
-  const sparse = rawPts.filter((_, i) => i === 0 || i === rawPts.length - 1 || i % 3 === 0);
-  const points = resampleCatmullRom(sparse, terrain, 0.0045);
+  // Preserve authentic organic curves (every 2nd A* cell) + gentle natural meander on flat stretches before Catmull-Rom!
+  const sparse = rawPts.filter((_, i) => i === 0 || i === rawPts.length - 1 || i % 2 === 0);
+  const phase = ((from.px * 13 + to.py * 29) % 17) * 0.37;
+  for (let i = 1; i < sparse.length - 1; i++) {
+    const p = sparse[i];
+    if (p.isWater) continue;
+    const prev = sparse[i - 1];
+    const next = sparse[i + 1];
+    const dx = next.x - prev.x;
+    const dy = next.y - prev.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const env = Math.sin((i / (sparse.length - 1)) * Math.PI);
+    const wiggle = (Math.sin(i * 0.85 + phase) * 0.0042 + Math.cos(i * 1.65 - phase * 0.7) * 0.0024) * env;
+    const wx = clamp(p.x + (-dy / len) * wiggle, 0.01, 0.99);
+    const wy = clamp(p.y + (dx / len) * wiggle, 0.01, 0.99);
+    const wi = Math.round(wy * (h - 1)) * w + Math.round(wx * (w - 1));
+    if (landMask[wi]) { p.x = wx; p.y = wy; }
+  }
+  const points = resampleCatmullRom(sparse, terrain, 0.0042);
 
   const waterRatio = waterCount / Math.max(1, rawPts.length);
-  const kind = waterRatio > 0.35 ? 'sea' : maxAlt > 0.42 ? 'pass' : 'road';
-  const distanceKm = Math.round(rawPts.length * 14.5);
-  const speedKmh = kind === 'sea' ? 14 : kind === 'pass' ? 4.2 : 6.5;
+  const kind = isLane ? 'lane' : waterRatio > 0.35 ? 'sea' : maxAlt > 0.42 ? 'pass' : 'road';
+  const distanceKm = Math.max(8, Math.round(rawPts.length * (isLane ? 11.0 : 14.5)));
+  const speedKmh = kind === 'sea' ? 14 : kind === 'pass' ? 4.2 : isLane ? 5.2 : 6.5;
   const travelMinutes = Math.max(15, Math.round((distanceKm / speedKmh) * 60));
 
-  return { fromId: from.id, toId: to.id, kind, distanceKm, travelMinutes, points };
+  return { fromId: from.id, toId: to.id, kind, tier: isLane ? 2 : 1, distanceKm, travelMinutes, points };
 }
 
 function resampleCatmullRom(ctrl, terrain, stepUv = 0.0045) {
@@ -640,13 +700,14 @@ export function generateGeopolitics(blueprint, terrain) {
   }
 
   // 2b. Fulfill explicit urbanDensity / requestedCityCount ("busy empire with many cities", "20 cities", etc.)
+  // Never fabricates settlements when urbanDensity === 'explicit' (e.g. AllSim or strict physical specs!)
   const requestedCount = blueprint.requestedCityCount || 0;
   const densityPlan = {
     explicit:   { major: 0,  local: 0 },
-    sparse:     { major: 2,  local: 6 },
-    moderate:   { major: 5,  local: 14 },
-    busy:       { major: 12, local: 28 },
-    metropolis: { major: 18, local: 42 },
+    sparse:     { major: 2,  local: 9 },
+    moderate:   { major: 5,  local: 20 },
+    busy:       { major: 11, local: 38 },
+    metropolis: { major: 16, local: 54 },
   }[urbanDensity] || { major: 0, local: 0 };
 
   const targetMajor = urbanDensity === 'explicit'
@@ -666,6 +727,9 @@ export function generateGeopolitics(blueprint, terrain) {
     return `${fallbackPrefix} ${count}`;
   };
 
+  // Regional human-geography density field: clusters civilization along fertile valleys & harbors while leaving wild forests/moors natural!
+  const popNoise = createNoise2D(blueprint.seed ^ 0x41c64e6d);
+
   const pickHabitableSite = (opts, minSpacingNorm) => {
     const minSpPx = minSpacingNorm * w;
     const step = Math.max(3, Math.round(w / 84));
@@ -676,7 +740,7 @@ export function generateGeopolitics(blueprint, terrain) {
         const i = y * w + x;
         if (!landMask[i]) continue;
         const alt = (elevation[i] - seaLevel) / (1 - seaLevel);
-        if (opts.kind !== 'watchtower' && opts.kind !== 'mine' && alt > 0.48) continue;
+        if (opts.kind !== 'watchtower' && opts.kind !== 'mine' && opts.kind !== 'ruin' && alt > 0.48) continue;
 
         let tooClose = false;
         let minExisting = 1e9;
@@ -689,24 +753,38 @@ export function generateGeopolitics(blueprint, terrain) {
 
         const isCoast = distToOcean[i] <= coastThresh * 1.3;
         const b = biome[i];
-        let score = rng.next() * 0.55;
+        const nx = (x / (w - 1)) * 2 - 1;
+        const ny = (y / (h - 1)) * 2 - 1;
+        const popCluster = popNoise.fbm(nx * 2.1 + 1.7, ny * 2.1 - 2.4, 2) * 1.85;
+        let score = rng.next() * 0.72 + popCluster;
+
         if (opts.wantCoastal) {
-          score += isCoast ? 4.4 : -(distToOcean[i] / w) * 24;
-          score -= alt * 3.0;
+          score += isCoast ? 4.8 : -(distToOcean[i] / w) * 26;
+          score += riverFlux[i] * 3.5; // River mouths / estuaries make prime historical ports!
+          score -= alt * 3.2;
         } else if (opts.kind === 'watchtower' || opts.kind === 'mine') {
-          score += alt > 0.20 && alt < 0.56 ? 2.4 : -Math.abs(alt - 0.30) * 4.0;
+          score += alt > 0.18 && alt < 0.56 ? 2.6 : -Math.abs(alt - 0.30) * 4.2;
+        } else if (opts.kind === 'abbey') {
+          score += (alt > 0.12 && alt < 0.36 ? 2.2 : 0) + (b === BIOMES.TEMPERATE_FOREST ? 1.4 : 0);
+        } else if (opts.kind === 'mill') {
+          score += riverFlux[i] * 6.5 + (b === BIOMES.GRASSLAND ? 1.8 : 0) - alt * 3.0;
+        } else if (opts.kind === 'ruin') {
+          score += (alt > 0.14 && alt < 0.44 ? 2.0 : 0) - popCluster * 1.1; // Ruins sit in wilder outskirts!
         } else {
-          // Inland cities prefer fertile river valleys & heartland plains rather than hugging only the coastline!
+          // Fertile river valleys, confluences & heartland basins drive natural human geography!
           const distCenter = Math.hypot(x / w - 0.5, y / h - 0.5);
-          score += riverFlux[i] * 4.2 - (isCoast ? 0.75 : 0) - alt * 3.8 + (opts.wantInland ? (0.42 - distCenter) * 3.2 : 0);
-          if (b === BIOMES.GRASSLAND || b === BIOMES.TEMPERATE_FOREST) score += 1.0;
-          if (b === BIOMES.DESERT || b === BIOMES.SNOW_PEAK || b === BIOMES.VOLCANIC_ASH) score -= 2.4;
+          score += riverFlux[i] * 5.8 - (isCoast ? 0.55 : 0) - alt * 4.0 + (opts.wantInland ? (0.42 - distCenter) * 2.4 : 0);
+          if (b === BIOMES.GRASSLAND) score += 1.4;
+          if (b === BIOMES.TEMPERATE_FOREST) score += 0.55;
+          if (b === BIOMES.DESERT || b === BIOMES.SNOW_PEAK || b === BIOMES.VOLCANIC_ASH) score -= 2.6;
         }
         if (opts.nearSite) {
           const dNear = Math.hypot(x - opts.nearSite.px, y - opts.nearSite.py) / w;
-          score -= Math.abs(dNear - 0.085) * 14.0;
+          const prefR = opts.prefDist ?? 0.068;
+          score -= Math.abs(dNear - prefR) * 16.0;
         } else if (minExisting < 1e8) {
-          score += Math.min(0.24, minExisting / w) * 3.2;
+          // Gentle anti-clumping without forcing an artificial uniform Voronoi dot grid!
+          score += Math.min(0.16, minExisting / w) * 1.65;
         }
 
         if (score > bestScore) { bestScore = score; best = { px: x, py: y }; }
@@ -724,7 +802,7 @@ export function generateGeopolitics(blueprint, terrain) {
     const wantCoastal = !isFirstCap && (m % 3 === 1);
     const wantInland = isFirstCap || !wantCoastal;
     const kind = isFirstCap ? 'capital' : wantCoastal ? 'port' : (m % 5 === 4 ? 'fortress' : 'city');
-    const site = pickHabitableSite({ wantCoastal, wantInland, kind }, targetMajor >= 14 ? 0.082 : 0.102);
+    const site = pickHabitableSite({ wantCoastal, wantInland, kind }, targetMajor >= 14 ? 0.072 : 0.088);
     if (!site) break;
     takenSites.push(site);
     const idx = site.py * w + site.px;
@@ -755,18 +833,26 @@ export function generateGeopolitics(blueprint, terrain) {
     });
   }
 
-  // Place Tier-2 local towns, farming villages, watchtowers & mines (revealed progressively as user zooms in!)
+  // Place rich Tier-2 rural hierarchy: market towns, farming villages, hamlets, windmills, abbeys, watchtowers, mines & ruins!
   const majorHubs = settlements.filter((s) => s.tier === 1);
+  const ruralKinds = ['town', 'village', 'village', 'hamlet', 'mill', 'town', 'village', 'abbey', 'hamlet', 'watchtower', 'village', 'mine', 'mill', 'ruin'];
   for (let l = 0; l < targetLocal; l++) {
     const hub = majorHubs.length ? majorHubs[l % majorHubs.length] : null;
-    const kind = l % 7 === 0 ? 'watchtower' : l % 9 === 0 ? 'mine' : l % 3 === 0 ? 'town' : 'village';
-    const wantCoastal = kind === 'village' && l % 4 === 1;
-    const site = pickHabitableSite({ wantCoastal, kind, nearSite: l < majorHubs.length * 2 ? hub : null }, 0.044);
+    const kind = ruralKinds[l % ruralKinds.length];
+    const wantCoastal = (kind === 'village' || kind === 'hamlet') && l % 5 === 2;
+    const prefDist = kind === 'town' ? 0.082 : kind === 'mill' || kind === 'hamlet' ? 0.048 : 0.068;
+    const minSp = kind === 'hamlet' || kind === 'mill' ? 0.032 : 0.038;
+    const site = pickHabitableSite({
+      wantCoastal,
+      kind,
+      prefDist,
+      nearSite: l < majorHubs.length * 3 ? hub : null,
+    }, minSp);
     if (!site) break;
     takenSites.push(site);
     const idx = site.py * w + site.px;
     const isCoast = distToOcean[idx] <= coastThresh * 1.3;
-    const name = pickNextName(localPool, 'Town', l + 1);
+    const name = pickNextName(localPool, kind === 'town' ? 'Town' : 'Hamlet', l + 1);
     settlements.push({
       id: `local_${l + 1}`,
       name,
@@ -786,9 +872,17 @@ export function generateGeopolitics(blueprint, terrain) {
         ? 'Frontier signal watchtower overlooking surrounding roads and valleys.'
         : kind === 'mine'
           ? 'Hillside quarry and mining settlement supplying stone and ore to nearby cities.'
-          : kind === 'town'
-            ? 'Regional market town connecting farming villages along local roads.'
-            : isCoast ? 'Coastal fishing hamlet nestled along sheltered coves.' : 'Agricultural village surrounded by fields and orchards.',
+          : kind === 'mill'
+            ? 'Grain mill and surrounding farmsteads grinding harvests from valley fields.'
+            : kind === 'abbey'
+              ? 'Quiet hillside abbey and scriptorium overlooking wooded terraces.'
+              : kind === 'ruin'
+                ? 'Weathered ancient stonework standing among wild overgrowth.'
+                : kind === 'town'
+                  ? 'Regional market town connecting farming villages along local roads.'
+                  : kind === 'hamlet'
+                    ? 'Small cluster of rural cottages and orchards tucked off the main road.'
+                    : isCoast ? 'Coastal fishing village nestled along a sheltered cove.' : 'Agricultural village surrounded by fields and pastures.',
     });
   }
 
@@ -1060,7 +1154,8 @@ export function generateGeopolitics(blueprint, terrain) {
     }
   }
 
-  // 4. Trace Primary Imperial Highways (Tier 1) + Secondary Local Country Lanes (Tier 2) + River Bridges!
+  // 4. Trace Primary Imperial Highways (Tier 1) + Winding Terrain-Following Country Lanes (Tier 2) + River Bridges!
+  const roadCtx = createRoadCostContext(terrain, blueprint.seed);
   const routes = [];
   const routePairs = new Set();
   const addRoute = (a, b, mode = 'auto', tier = 1) => {
@@ -1069,10 +1164,11 @@ export function generateGeopolitics(blueprint, terrain) {
     if (routePairs.has(key)) return;
     routePairs.add(key);
     if (tier === 2) {
-      routes.push(buildLocalLane(terrain, a, b));
+      const tracedLane = traceRouteAStar(terrain, a, b, 'lane', roadCtx);
+      routes.push(tracedLane || buildLocalLane(terrain, a, b));
       return;
     }
-    const traced = traceRouteAStar(terrain, a, b, mode);
+    const traced = traceRouteAStar(terrain, a, b, mode, roadCtx);
     if (traced) {
       traced.tier = 1;
       routes.push(traced);
@@ -1110,14 +1206,14 @@ export function generateGeopolitics(blueprint, terrain) {
       addRoute(bestA, bestB, bestA.isCoastal && bestB.isCoastal && bestD > 0.28 ? 'sea' : 'auto', 1);
     }
 
-    // Add bustling imperial trade loops in busy / metropolis worlds
+    // Add organic regional trade loops in busy / metropolis worlds (shared trunks keep branches natural!)
     if (urbanDensity === 'busy' || urbanDensity === 'metropolis') {
-      const extraLinks = urbanDensity === 'metropolis' ? 7 : 5;
+      const extraLinks = urbanDensity === 'metropolis' ? 6 : 4;
       let added = 0;
       for (let i = 0; i < tier1.length && added < extraLinks; i++) {
         const a = tier1[i];
         let bestB = null;
-        let bestD = 0.28;
+        let bestD = 0.26;
         for (let j = i + 1; j < tier1.length; j++) {
           const b = tier1[j];
           const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
@@ -1133,15 +1229,58 @@ export function generateGeopolitics(blueprint, terrain) {
     }
   }
 
-  // Secondary Tier-2 local roads connecting every village/town/watchtower to its nearest major hub (revealed on zoom!)
+  // Place Wayside Crossroads Inns along long imperial land highways (ONLY when urbanDensity !== 'explicit')
+  if (urbanDensity !== 'explicit') {
+    const innNames = isChinese
+      ? ['Stone Pavilion Inn', 'Pine Post House', 'Red Lantern Post', 'Willow Rest Inn', 'Cloud Tea House', 'River Bend Inn']
+      : ['King\'s Cross Inn', 'Old Oak Tavern', 'Red Stag Post', 'Wayfarer\'s Rest', 'Stonebridge Inn', 'Green Man Post'];
+    let innIdx = 0;
+    for (const r of routes) {
+      if (innIdx >= 5) break;
+      if (r.tier !== 1 || r.kind === 'sea' || r.distanceKm < 240 || r.points.length < 16) continue;
+      const midPt = r.points[Math.floor(r.points.length * 0.5)];
+      if (midPt.isWater) continue;
+      const px = clamp(Math.round(midPt.x * (w - 1)), 1, w - 2);
+      const py = clamp(Math.round(midPt.y * (h - 1)), 1, h - 2);
+      if (settlements.some((s) => Math.hypot(s.x - midPt.x, s.y - midPt.y) < 0.048)) continue;
+      const idx = py * w + px;
+      const pid = provinceMap[idx];
+      const name = pickNextName(innNames, 'Waystation', innIdx + 1);
+      settlements.push({
+        id: `inn_${innIdx + 1}`,
+        name,
+        kind: 'inn',
+        tier: 2,
+        realmId: realms.length === 1 ? realms[0].id : (pid > 0 ? provinces[pid - 1]?.realmId : null),
+        provinceIndex: pid,
+        provinceId: pid > 0 ? provinces[pid - 1]?.id : null,
+        px,
+        py,
+        x: midPt.x,
+        y: midPt.y,
+        elevation: elevation[idx],
+        isCoastal: false,
+        biome: BIOME_NAMES[biome[idx]] || 'Plains & Steppe',
+        population: null,
+        quarters: [],
+        description: 'Wayside coaching inn and horse-change post serving caravans along the imperial highway.',
+      });
+      innIdx++;
+    }
+  }
+
+  // Secondary Tier-2 winding terrain-following country lanes connecting towns, villages, mills & abbeys into the highway trunk!
   for (const loc of tier2) {
+    if (loc.kind === 'ruin') continue; // Ancient ruins sit off-road in wild terrain!
     let nearest = null;
     let bestD = 1e9;
-    for (const hub of tier1) {
+    // Allow villages to connect to nearby market towns as well as major hubs for authentic rural branching!
+    const targets = loc.kind === 'town' ? tier1 : settlements.filter((x) => x.id !== loc.id && (x.tier === 1 || x.kind === 'town'));
+    for (const hub of targets) {
       const d = Math.hypot(hub.x - loc.x, hub.y - loc.y);
       if (d < bestD) { bestD = d; nearest = hub; }
     }
-    if (nearest) addRoute(loc, nearest, 'auto', 2);
+    if (nearest) addRoute(loc, nearest, 'lane', 2);
   }
 
   // Detect River Bridges wherever traced roads cross rivers (revealed on mid/close zoom!)
@@ -1155,7 +1294,7 @@ export function generateGeopolitics(blueprint, terrain) {
       const px = clamp(Math.round(pt.x * (w - 1)), 0, w - 1);
       const py = clamp(Math.round(pt.y * (h - 1)), 0, h - 1);
       if (riverFlux[py * w + px] > 0.14) {
-        if (!bridges.some((br) => Math.hypot(br.x - pt.x, br.y - pt.y) < 0.036)) {
+        if (!bridges.some((br) => Math.hypot(br.x - pt.x, br.y - pt.y) < 0.032)) {
           const angle = Math.atan2(pts[i + 1].y - pts[i - 1].y, pts[i + 1].x - pts[i - 1].x);
           bridges.push({ x: pt.x, y: pt.y, angle, tier: route.tier || 1 });
         }
@@ -1163,7 +1302,7 @@ export function generateGeopolitics(blueprint, terrain) {
     }
   }
 
-  // 5. GPU Urban Architecture (Organic Multi-Lobe Cities + Road-Corridor Sprawl!), Cultivated Farmlands & Roads!
+  // 5. GPU Urban Architecture (True Asymmetric Star-Ribbon Multi-Nucleus Cities + Road-Gate Faubourgs!), Farmlands & Roads!
   const settlementHeat = new Float32Array(n);
   const urbanCore = new Float32Array(n);
   const farmField = new Float32Array(n);
@@ -1172,11 +1311,25 @@ export function generateGeopolitics(blueprint, terrain) {
   const farmNoise = createNoise2D(blueprint.seed ^ 0x52c4a1);
   const urbanNoise = createNoise2D(blueprint.seed ^ 0x9e3779);
 
+  // Collect actual incoming road tangent angles per settlement so suburban sprawl arms grow along REAL roads!
+  const roadAngles = new Map();
+  const pushRoadAng = (sid, ax, ay, bx, by) => {
+    if (!roadAngles.has(sid)) roadAngles.set(sid, []);
+    const arr = roadAngles.get(sid);
+    if (arr.length < 6) arr.push(Math.atan2(by - ay, bx - ax));
+  };
+
   // Stamp roadMask FIRST so organic suburban ribbon sprawl naturally stretches along incoming highways!
   for (const r of routes) {
     if (r.kind === 'sea') continue;
     const pts = r.points;
-    const rStrength = r.tier === 1 ? 0.96 : 0.56;
+    if (pts.length >= 2) {
+      const iNear = Math.min(pts.length - 1, 3);
+      pushRoadAng(r.fromId, pts[0].x, pts[0].y, pts[iNear].x, pts[iNear].y);
+      const jNear = Math.max(0, pts.length - 4);
+      pushRoadAng(r.toId, pts[pts.length - 1].x, pts[pts.length - 1].y, pts[jNear].x, pts[jNear].y);
+    }
+    const rStrength = r.tier === 1 ? 0.96 : 0.62;
     for (let k = 0; k < pts.length - 1; k++) {
       const ax = pts[k].x * (w - 1);
       const ay = pts[k].y * (h - 1);
@@ -1211,69 +1364,109 @@ export function generateGeopolitics(blueprint, terrain) {
 
   for (let si = 0; si < settlements.length; si++) {
     const s = settlements[si];
+    if (s.kind === 'ruin' || s.kind === 'watchtower' || s.kind === 'mine') continue;
+
     const isMajor = s.tier === 1;
-    const strength = s.kind === 'capital' ? 1.0 : s.kind === 'city' ? 0.88 : s.kind === 'port' ? 0.84 : isMajor ? 0.70 : 0.36;
-    const baseCorePx = (s.kind === 'capital' ? 7.8 : s.kind === 'city' || s.kind === 'port' ? 5.6 : isMajor ? 4.4 : 2.3) * scaleR;
-    // Store exact world UV radius so 2D fortifications & piers scale 1:1 with the GPU city walls!
-    s.cityRadiusUv = (baseCorePx * 0.62) / w;
-    const sprawlRad = Math.ceil(baseCorePx * 1.85);
-    const glowRad = Math.ceil(baseCorePx * 1.9);
-    const farmRad = s.kind === 'watchtower' || s.kind === 'mine' || s.kind === 'ruin' ? 0
-      : Math.round((s.kind === 'capital' ? 35 : s.kind === 'city' || s.kind === 'port' ? 27 : s.kind === 'town' ? 20 : 14) * scaleR);
+    const strength = s.kind === 'capital' ? 1.0 : s.kind === 'city' ? 0.90 : s.kind === 'port' ? 0.86 : isMajor ? 0.72 : s.kind === 'town' ? 0.54 : 0.34;
+    const baseCorePx = (s.kind === 'capital' ? 7.2 : s.kind === 'city' || s.kind === 'port' ? 5.2 : isMajor ? 4.4 : s.kind === 'town' ? 3.2 : 1.9) * scaleR;
+    s.cityRadiusUv = (baseCorePx * 0.68) / w;
+    const sprawlRad = Math.ceil(baseCorePx * 2.55);
+    const glowRad = Math.ceil(baseCorePx * 2.2);
+    const farmRad = s.kind === 'abbey' || s.kind === 'inn'
+      ? Math.round(9 * scaleR)
+      : Math.round((s.kind === 'capital' ? 36 : s.kind === 'city' || s.kind === 'port' ? 28 : s.kind === 'town' ? 22 : s.kind === 'mill' ? 19 : 14) * scaleR);
 
-    // Per-city unique organic angular harmonic phases (breaks all circular symmetry!)
-    const p1 = (si * 1.73 + s.px * 0.19) % 6.283;
-    const p2 = (si * 2.91 + s.py * 0.31) % 6.283;
-    const p3 = (si * 4.17 + (s.px + s.py) * 0.11) % 6.283;
-    const stretchAng = (si * 1.29 + s.px * 0.07) % 3.1416;
-    const cosS = Math.cos(stretchAng);
-    const sinS = Math.sin(stretchAng);
-    const aspect = s.kind === 'port' ? 1.26 : 1.15;
+    // Build ASYMMETRIC MULTI-NUCLEUS + ROAD-RIBBON ARM lobes (zero circular cookies!)
+    const incomingAngs = roadAngles.get(s.id) || [];
+    s.roadAngles = incomingAngs;
+    const subNuclei = [
+      // Main walled historic core (slightly elongated & offset, never symmetric disk!)
+      { ox: 0, oy: 0, rx: baseCorePx * 0.92, ry: baseCorePx * (s.kind === 'port' ? 0.56 : 0.72), ang: (si * 1.17 + s.px * 0.05) % Math.PI, wgt: 1.0 },
+    ];
+    // Add elongated road-gate faubourg arms stretching outward along REAL incoming roads!
+    for (let ri = 0; ri < incomingAngs.length; ri++) {
+      const a = incomingAngs[ri];
+      const armReach = baseCorePx * (0.95 + ((si + ri) % 3) * 0.34);
+      subNuclei.push({
+        ox: Math.cos(a) * armReach,
+        oy: Math.sin(a) * armReach,
+        rx: baseCorePx * 0.88,
+        ry: baseCorePx * 0.34,
+        ang: a,
+        wgt: 0.62,
+      });
+    }
+    // Add 1-2 asymmetric satellite market/dock/suburb quarters if few roads attached
+    if (subNuclei.length < 3 && (isMajor || s.kind === 'town')) {
+      for (let k = 0; k < 2; k++) {
+        const a = ((si * 2.13 + k * 2.41) % 6.283);
+        const reach = baseCorePx * (0.78 + k * 0.32);
+        subNuclei.push({
+          ox: Math.cos(a) * reach,
+          oy: Math.sin(a) * reach,
+          rx: baseCorePx * 0.66,
+          ry: baseCorePx * 0.40,
+          ang: a + 0.5,
+          wgt: 0.58,
+        });
+      }
+    }
 
-    for (let dy = -glowRad; dy <= glowRad; dy++) {
+    for (let dy = -sprawlRad; dy <= sprawlRad; dy++) {
       const sy = s.py + dy;
       if (sy < 1 || sy >= h - 1) continue;
       const row = sy * w;
-      for (let dx = -glowRad; dx <= glowRad; dx++) {
+      for (let dx = -sprawlRad; dx <= sprawlRad; dx++) {
         const sx = s.px + dx;
         if (sx < 1 || sx >= w - 1) continue;
         const i = row + sx;
         if (!landMask[i]) continue;
 
         const rPx = Math.hypot(dx, dy);
-        const glow = Math.exp(-(rPx * rPx) / (glowRad * glowRad * 0.22)) * strength;
-        if (glow > settlementHeat[i]) settlementHeat[i] = glow;
-
-        if (rPx <= sprawlRad) {
-          // Elliptical & multi-lobe harmonic city outline + noise distortion (medieval walled star / organic quarter sprawl!)
-          const lx = dx * cosS + dy * sinS;
-          const ly = (-dx * sinS + dy * cosS) * aspect;
-          const ang = Math.atan2(ly, lx);
-          const lobe = 1.0
-            + Math.sin(ang * 2.0 + p1) * 0.17
-            + Math.sin(ang * 3.0 + p2) * 0.14
-            + Math.cos(ang * 5.0 + p3) * 0.09
-            + urbanNoise.noise(sx * 0.11, sy * 0.11) * 0.22;
-          const effRad = Math.max(1.5, baseCorePx * clamp(lobe, 0.58, 1.48));
-          const ellipD = Math.hypot(lx, ly);
-
-          // Organic suburban ribbon sprawl stretching out along incoming roads & riverbanks!
-          const roadPull = (roadMask[i] > 0.15 && rPx < sprawlRad * 0.92)
-            ? roadMask[i] * (1 - rPx / sprawlRad) * 0.46
-            : 0;
-          const riverPull = (riverFlux[i] > 0.06 && riverFlux[i] < 0.42 && rPx < baseCorePx * 1.25)
-            ? 0.12 * (1 - rPx / (baseCorePx * 1.25))
-            : 0;
-
-          // Steep cliff clipping so houses hug terraces instead of plastering vertical mountain walls
-          const sl = slopeAt(sx, sy);
-          const slopeKeep = 1.0 - clamp((sl - 0.024) / 0.042, 0, 1);
-
-          const baseNorm = clamp(1.0 - ellipD / effRad, 0, 1);
-          const shaped = (baseNorm > 0 ? Math.pow(baseNorm, 0.58) : 0) + roadPull + riverPull;
-          const core = clamp(shaped * strength * (0.28 + 0.72 * slopeKeep), 0, 1);
-          if (core > urbanCore[i]) urbanCore[i] = core;
+        if (rPx <= glowRad) {
+          const glow = Math.exp(-(rPx * rPx) / (glowRad * glowRad * 0.20)) * strength;
+          if (glow > settlementHeat[i]) settlementHeat[i] = glow;
         }
+
+        // Evaluate irregular union of asymmetric historic core + elongated road-arm faubourgs
+        let field = 0;
+        for (let k = 0; k < subNuclei.length; k++) {
+          const nb = subNuclei[k];
+          const relX = dx - nb.ox;
+          const relY = dy - nb.oy;
+          const ca = Math.cos(-nb.ang);
+          const sa = Math.sin(-nb.ang);
+          const lx = (relX * ca - relY * sa) / nb.rx;
+          const ly = (relX * sa + relY * ca) / nb.ry;
+          const d2 = lx * lx + ly * ly;
+          if (d2 < 1.35) {
+            const v = Math.max(0, 1.0 - Math.sqrt(d2)) * nb.wgt;
+            if (v > field) field = v;
+          }
+        }
+
+        // Strong ribbon sprawl stretching 2.4x out along actual highways, riverbanks & harbors!
+        const roadSprawl = (roadMask[i] > 0.14 && rPx < sprawlRad * 0.96)
+          ? roadMask[i] * Math.pow(1 - rPx / sprawlRad, 1.1) * 0.58
+          : 0;
+        const shorePull = (s.isCoastal && distToOcean[i] < w * 0.015 && rPx < baseCorePx * 1.85)
+          ? (1 - rPx / (baseCorePx * 1.85)) * 0.42
+          : 0;
+        const riverPull = (riverFlux[i] > 0.04 && riverFlux[i] < 0.36 && rPx < baseCorePx * 1.65)
+          ? (1 - rPx / (baseCorePx * 1.65)) * 0.24
+          : 0;
+
+        let raw = Math.max(field, field * 0.65 + roadSprawl + shorePull + riverPull);
+        if (raw <= 0.04) continue;
+
+        // Organic distortion + carved green meadows/gardens along outer suburbs so edges break into detached cottages!
+        const nWarp = urbanNoise.fbm(sx * 0.14 + si * 3.1, sy * 0.14 - si * 1.9, 2);
+        const outerBreakup = raw < 0.52 ? clamp(0.68 + nWarp * 0.95, 0, 1.15) : (0.92 + nWarp * 0.20);
+        const sl = slopeAt(sx, sy);
+        const slopeKeep = 1.0 - clamp((sl - 0.022) / 0.038, 0, 1);
+
+        const core = clamp(Math.pow(raw, 0.72) * outerBreakup * strength * (0.20 + 0.80 * slopeKeep), 0, 1);
+        if (core > urbanCore[i]) urbanCore[i] = core;
       }
     }
 

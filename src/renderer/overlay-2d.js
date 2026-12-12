@@ -4,6 +4,15 @@
 
 import { MAP_STYLES } from '../styles/themes.js';
 import { clamp } from '../core/rng.js';
+import {
+  drawVermilionSealChop,
+  drawIllustratedSettlementAsset,
+  drawIllustratedTreeCluster,
+  drawIllustratedShip,
+  drawStandingStones,
+  drawWaterfallMist,
+  drawCartographicSeaOrnament,
+} from './assets.js';
 
 export function formatTravelTime(minutes) {
   if (minutes === null || minutes === undefined) return '—';
@@ -12,86 +21,6 @@ export function formatTravelTime(minutes) {
   if (h < 24) return `${h >= 10 ? Math.round(h) : h.toFixed(1)} h`;
   const d = h / 24;
   return `${d >= 10 ? Math.round(d) : d.toFixed(1)} d`;
-}
-
-function drawVermilionSealChop(ctx, x, y, size) {
-  ctx.save();
-  ctx.translate(x, y);
-  const hs = size * 0.5;
-  // Carved cinnabar red square chop (朱砂印章)
-  ctx.fillStyle = '#b93225';
-  ctx.strokeStyle = '#7c1d14';
-  ctx.lineWidth = 1.0;
-  ctx.beginPath();
-  ctx.roundRect(-hs, -hs, size, size, 1.8);
-  ctx.fill();
-  ctx.stroke();
-
-  // Inner carved ivory border
-  const ins = hs * 0.76;
-  ctx.strokeStyle = 'rgba(248, 240, 222, 0.88)';
-  ctx.lineWidth = 0.9;
-  ctx.strokeRect(-ins, -ins, ins * 2, ins * 2);
-
-  // Stylized geometric seal-script (篆书) stroke motif — crisp vector, zero font dependency
-  const g = ins * 0.62;
-  ctx.beginPath();
-  ctx.moveTo(0, -g);
-  ctx.lineTo(0, g);
-  ctx.moveTo(-g, -g * 0.36);
-  ctx.lineTo(g, -g * 0.36);
-  ctx.moveTo(-g * 0.72, g * 0.34);
-  ctx.lineTo(g * 0.72, g * 0.34);
-  ctx.moveTo(-g * 0.65, -g * 0.36);
-  ctx.lineTo(-g * 0.65, g * 0.78);
-  ctx.moveTo(g * 0.65, -g * 0.36);
-  ctx.lineTo(g * 0.65, g * 0.78);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawChinesePagodaEmblem(ctx, r, isCapital) {
-  // Traditional upturned-eave cultivation pavilion / mountain gate silhouette
-  ctx.fillStyle = isCapital ? '#b93225' : '#1b2726';
-  ctx.strokeStyle = '#f6efe0';
-  ctx.lineWidth = 1.1;
-
-  // Spire finial
-  ctx.beginPath();
-  ctx.moveTo(0, -r * 1.48);
-  ctx.lineTo(0, -r * 1.05);
-  ctx.stroke();
-
-  // Upper upturned eave tier
-  ctx.beginPath();
-  ctx.moveTo(0, -r * 1.15);
-  ctx.quadraticCurveTo(r * 0.45, -r * 0.65, r * 0.95, -r * 0.62);
-  ctx.lineTo(r * 0.58, -r * 0.32);
-  ctx.lineTo(-r * 0.58, -r * 0.32);
-  ctx.lineTo(-r * 0.95, -r * 0.62);
-  ctx.quadraticCurveTo(-r * 0.45, -r * 0.65, 0, -r * 1.15);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Lower upturned eave tier
-  ctx.beginPath();
-  ctx.moveTo(-r * 0.68, -r * 0.28);
-  ctx.lineTo(r * 0.68, -r * 0.28);
-  ctx.quadraticCurveTo(r * 0.96, -r * 0.02, r * 1.24, 0.02);
-  ctx.lineTo(r * 0.80, r * 0.30);
-  ctx.lineTo(r * 0.80, r * 0.78);
-  ctx.lineTo(-r * 0.80, r * 0.78);
-  ctx.lineTo(-r * 0.80, r * 0.30);
-  ctx.lineTo(-r * 1.24, 0.02);
-  ctx.quadraticCurveTo(-r * 0.96, -r * 0.02, -r * 0.68, -r * 0.28);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Base stone platform
-  ctx.fillStyle = '#e7d7b0';
-  ctx.fillRect(-r * 0.92, r * 0.78, r * 1.84, r * 0.26);
 }
 
 function drawCurvedEmpireLabel(ctx, text, pts, styleOverlay, fontSize, alpha, isSelected, isChineseScroll = false) {
@@ -168,232 +97,6 @@ function drawCurvedEmpireLabel(ctx, text, pts, styleOverlay, fontSize, alpha, is
   ctx.restore();
 }
 
-function drawSettlementEmblem(ctx, sx, sy, s, realmColor, overlay, scale, isSelected, isHovered, elapsedSec, isChineseScroll = false) {
-  ctx.save();
-  ctx.translate(sx, sy);
-
-  const isRumored = s.discovery === 'known';
-  const r = (s.kind === 'capital' ? 7.2 : s.kind === 'city' ? 5.6 : s.kind === 'fortress' || s.kind === 'port' || s.kind === 'sanctuary' ? 5.5 : 4.4) * scale;
-
-  // Pulsing beacon for AllSim Player Current Location ("YOU ARE HERE")
-  if (s.isPlayerHere) {
-    const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * 3.6);
-    ctx.beginPath();
-    ctx.arc(0, 0, r * (1.8 + pulse * 1.15), 0, Math.PI * 2);
-    ctx.strokeStyle = overlay.accentGold;
-    ctx.globalAlpha = 0.72 * (1 - pulse * 0.55);
-    ctx.lineWidth = 2.0;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-
-  // Selection / hover halo
-  if (isSelected || isHovered) {
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 1.75, 0, Math.PI * 2);
-    ctx.fillStyle = isSelected ? 'rgba(229, 188, 105, 0.24)' : 'rgba(255, 255, 255, 0.16)';
-    ctx.fill();
-    ctx.strokeStyle = isSelected ? overlay.accentGold : '#ffffff';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-  }
-
-  // Chinese Cultivation Scroll: Authentic Vermilion Seal-Chops & Pagoda/Mountain-Gate Icons!
-  if (isChineseScroll) {
-    if (s.kind === 'capital') {
-      drawVermilionSealChop(ctx, 0, 0, r * 2.15);
-      ctx.restore();
-      return;
-    }
-    if (s.kind === 'sanctuary' || s.kind === 'fortress' || s.kind === 'citadel') {
-      drawChinesePagodaEmblem(ctx, r * 1.05, s.kind === 'sanctuary');
-      ctx.restore();
-      return;
-    }
-    if (s.kind === 'port') {
-      ctx.fillStyle = '#1b4a58';
-      ctx.strokeStyle = '#f6efe0';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.95, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = '#f6efe0';
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.arc(0, r * 0.08, r * 0.44, 0.15 * Math.PI, 0.85 * Math.PI);
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    if (s.kind === 'pass') {
-      // Mountain Gate archway
-      ctx.strokeStyle = '#1f2321';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.95, r * 0.65);
-      ctx.lineTo(-r * 0.55, -r * 0.55);
-      ctx.lineTo(r * 0.55, -r * 0.55);
-      ctx.lineTo(r * 0.95, r * 0.65);
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    // City / Town: refined ink circle with cinnabar core
-    ctx.fillStyle = '#f6efe0';
-    ctx.strokeStyle = '#1f2422';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#b93225';
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    return;
-  }
-
-  // Drop shadow for crisp separation from 3D mountains
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
-  ctx.beginPath();
-  ctx.arc(0, 1.8, r * 1.05, 0, Math.PI * 2);
-  ctx.fill();
-
-  if (s.kind === 'capital') {
-    // Crowned Shield / Star Medallion
-    ctx.fillStyle = realmColor || overlay.accentGold;
-    ctx.strokeStyle = '#fef6e0';
-    ctx.lineWidth = 1.7;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Inner 5-point star
-    ctx.fillStyle = '#fff8e6';
-    ctx.beginPath();
-    for (let i = 0; i < 10; i++) {
-      const ang = -Math.PI / 2 + (i * Math.PI) / 5;
-      const rad = i % 2 === 0 ? r * 0.58 : r * 0.25;
-      if (i === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
-      else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
-    }
-    ctx.closePath();
-    ctx.fill();
-  } else if (s.kind === 'fortress' || s.kind === 'citadel') {
-    // Bastion Diamond
-    ctx.fillStyle = realmColor || '#7d8ea6';
-    ctx.strokeStyle = '#f3ebd8';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 1.15);
-    ctx.lineTo(r * 1.15, 0);
-    ctx.lineTo(0, r * 1.15);
-    ctx.lineTo(-r * 1.15, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (s.kind === 'port') {
-    // Maritime Anchor / Ring
-    ctx.fillStyle = overlay.badgeBg;
-    ctx.strokeStyle = '#7bd0ec';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = '#e7f8ff';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 0.52);
-    ctx.lineTo(0, r * 0.52);
-    ctx.moveTo(-r * 0.35, -r * 0.12);
-    ctx.lineTo(r * 0.35, -r * 0.12);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, r * 0.08, r * 0.45, 0.22 * Math.PI, 0.78 * Math.PI);
-    ctx.stroke();
-  } else if (s.kind === 'sanctuary') {
-    // Temple / Sect Spire
-    ctx.fillStyle = overlay.accentGold;
-    ctx.strokeStyle = '#141820';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 1.2);
-    ctx.lineTo(r * 1.05, r * 0.85);
-    ctx.lineTo(-r * 1.05, r * 0.85);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (s.kind === 'watchtower') {
-    // Crenellated stone signal watchtower (Tier-2 zoom-revealed!)
-    ctx.fillStyle = '#3a424d';
-    ctx.strokeStyle = '#efe6d2';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.rect(-r * 0.62, -r * 0.95, r * 1.24, r * 1.85);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = overlay.accentGold;
-    ctx.fillRect(-r * 0.2, -r * 0.55, r * 0.4, r * 0.42);
-  } else if (s.kind === 'mine') {
-    // Hillside arched mine entrance & ore glint (Tier-2 zoom-revealed!)
-    ctx.fillStyle = '#2d2926';
-    ctx.strokeStyle = '#e5bc69';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.arc(0, r * 0.15, r * 0.85, Math.PI, 0);
-    ctx.lineTo(r * 0.85, r * 0.72);
-    ctx.lineTo(-r * 0.85, r * 0.72);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (s.kind === 'village') {
-    // Pitched-roof cottage silhouette (Tier-2 zoom-revealed!)
-    ctx.fillStyle = realmColor || '#b9834b';
-    ctx.strokeStyle = '#f6eedc';
-    ctx.lineWidth = 1.15;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 1.05);
-    ctx.lineTo(r * 0.95, -r * 0.12);
-    ctx.lineTo(r * 0.72, -r * 0.12);
-    ctx.lineTo(r * 0.72, r * 0.82);
-    ctx.lineTo(-r * 0.72, r * 0.82);
-    ctx.lineTo(-r * 0.72, -r * 0.12);
-    ctx.lineTo(-r * 0.95, -r * 0.12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (s.kind === 'ruin' || s.kind === 'pass') {
-    ctx.strokeStyle = overlay.labelColor;
-    ctx.lineWidth = 1.4;
-    ctx.setLineDash([2.5, 2]);
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  } else {
-    // City / Town double-ring marker
-    ctx.fillStyle = realmColor || overlay.accentGold;
-    ctx.strokeStyle = '#f8f2e4';
-    ctx.lineWidth = 1.3;
-    if (isRumored) ctx.setLineDash([2.5, 2]);
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#fff9ec';
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.restore();
-}
-
 // Zoom-revealed architectural bastion gatehouses & coastal harbor piers scaled to world-projected city walls (Tier 2–3!)
 function drawArchitecturalCityPlan(ctx, sx, sy, s, overlay, zoom, isChineseScroll, projectedWallPx = 18) {
   const reveal = clamp((zoom - 0.44) / 0.30, 0, 1);
@@ -405,29 +108,39 @@ function drawArchitecturalCityPlan(ctx, sx, sy, s, overlay, zoom, isChineseScrol
   ctx.globalAlpha = reveal * 0.78;
 
   if (isChineseScroll) {
-    // Traditional Chinese cardinal gatehouse accents matching world city perimeter
-    const hs = baseRad * 0.78;
-    ctx.strokeStyle = 'rgba(45, 36, 29, 0.72)';
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(-hs, -hs, hs * 2, hs * 2);
+    // Traditional Chinese rectangular inner-ward gatehouses anchored to cardinal gates
+    const hs = baseRad * 0.76;
+    ctx.strokeStyle = 'rgba(45, 36, 29, 0.70)';
+    ctx.lineWidth = 1.35;
+    ctx.strokeRect(-hs * 1.06, -hs * 0.88, hs * 2.12, hs * 1.76);
     ctx.fillStyle = '#b93225';
     const gw = 3.4;
-    ctx.fillRect(-gw * 0.5, -hs - 1.7, gw, 3.4);
-    ctx.fillRect(-gw * 0.5, hs - 1.7, gw, 3.4);
-    ctx.fillRect(-hs - 1.7, -gw * 0.5, 3.4, gw);
-    ctx.fillRect(hs - 1.7, -gw * 0.5, 3.4, gw);
+    ctx.fillRect(-gw * 0.5, -hs * 0.88 - 1.7, gw, 3.4);
+    ctx.fillRect(-gw * 0.5, hs * 0.88 - 1.7, gw, 3.4);
+    ctx.fillRect(-hs * 1.06 - 1.7, -gw * 0.5, 3.4, gw);
+    ctx.fillRect(hs * 1.06 - 1.7, -gw * 0.5, 3.4, gw);
   } else {
-    // Subtle corner bastion towers perched on the GPU shaded stone curtain wall!
-    const sides = s.kind === 'capital' ? 8 : 6;
+    // Asymmetric road-gate barbicans & irregular angular bastion towers anchored to actual incoming highway angles!
+    const roadGates = (s.roadAngles && s.roadAngles.length > 0)
+      ? s.roadAngles
+      : [0.35, 2.05, 3.85, 5.10];
     ctx.fillStyle = overlay.badgeBg;
     ctx.strokeStyle = 'rgba(245, 236, 214, 0.85)';
     ctx.lineWidth = 1.0;
-    for (let i = 0; i < sides; i++) {
-      const a = (i / sides) * Math.PI * 2 + Math.PI / sides;
-      ctx.beginPath();
-      ctx.arc(Math.cos(a) * baseRad * 0.92, Math.sin(a) * baseRad * 0.78, 2.0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+    for (let i = 0; i < roadGates.length; i++) {
+      const a = roadGates[i];
+      const rad = baseRad * (0.86 + ((i * 37) % 10) * 0.028);
+      const gx = Math.cos(a) * rad;
+      const gy = Math.sin(a) * rad * 0.80;
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.rotate(a);
+      // Twin square gatehouse turrets flanking the road entry
+      ctx.fillRect(-1.8, -3.4, 3.4, 2.4);
+      ctx.strokeRect(-1.8, -3.4, 3.4, 2.4);
+      ctx.fillRect(-1.8, 1.0, 3.4, 2.4);
+      ctx.strokeRect(-1.8, 1.0, 3.4, 2.4);
+      ctx.restore();
     }
   }
 
@@ -436,10 +149,10 @@ function drawArchitecturalCityPlan(ctx, sx, sy, s, overlay, zoom, isChineseScrol
     ctx.strokeStyle = isChineseScroll ? '#4b3b2c' : '#dcc79e';
     ctx.lineWidth = 1.4;
     for (let j = -1; j <= 1; j++) {
-      const yOff = baseRad * 0.85 + j * 3.4;
+      const yOff = baseRad * 0.82 + j * 3.4;
       ctx.beginPath();
       ctx.moveTo(baseRad * 0.30, yOff);
-      ctx.lineTo(baseRad * 1.10, yOff + 2.4);
+      ctx.lineTo(baseRad * 1.08, yOff + 2.4);
       ctx.stroke();
     }
   }
@@ -469,39 +182,6 @@ function drawStoneBridge(ctx, sx, sy, angle, overlay, alpha) {
   ctx.moveTo(8, -4.4);  ctx.lineTo(6.5, -2.6);
   ctx.moveTo(8, 4.4);   ctx.lineTo(6.5, 2.6);
   ctx.stroke();
-  ctx.restore();
-}
-
-// Living world miniature sailing vessel with faint trailing V-wake!
-function drawSailingShip(ctx, sx, sy, angle, alpha) {
-  ctx.save();
-  ctx.translate(sx, sy);
-  ctx.rotate(angle);
-  ctx.globalAlpha = alpha;
-  // Subtle V-wake trailing astern
-  ctx.strokeStyle = 'rgba(218, 242, 252, 0.55)';
-  ctx.lineWidth = 0.9;
-  ctx.beginPath();
-  ctx.moveTo(-3.5, 0); ctx.lineTo(-11, -3.2);
-  ctx.moveTo(-3.5, 0); ctx.lineTo(-11, 3.2);
-  ctx.stroke();
-  // Tiny wooden hull
-  ctx.fillStyle = '#5c4028';
-  ctx.beginPath();
-  ctx.moveTo(4.2, 0);
-  ctx.lineTo(-2.8, -2.0);
-  ctx.lineTo(-3.6, 0);
-  ctx.lineTo(-2.8, 2.0);
-  ctx.closePath();
-  ctx.fill();
-  // Sunlit cream lateen sail
-  ctx.fillStyle = '#fff6e4';
-  ctx.beginPath();
-  ctx.moveTo(1.2, -3.2);
-  ctx.quadraticCurveTo(3.2, 0, 1.2, 3.2);
-  ctx.lineTo(-0.5, 0);
-  ctx.closePath();
-  ctx.fill();
   ctx.restore();
 }
 
@@ -707,11 +387,69 @@ export class CartographicOverlay2D {
       return false;
     };
 
-    // 1. LIVING WORLD ROUTE TRAFFIC (Sailing Vessels w/ Wakes + Warm Caravan Lanterns), STONE BRIDGES & TRAVEL BADGE
-    // Note: The road/pass/sea-lane ribbons themselves are now rendered in WebGL2 Pass 2b with full Z-buffer terrain occlusion!
+    // 0.5. ILLUSTRATED WORLD LANDSCAPE & MARITIME ASSETS (Forest Groves, Waterfalls, Standing Stones, Sea Ornaments)
+    // Purely terrain-grounded natural illustrations that enrich every map style without inventing lore!
+    const styleMode = style.shaderMode ?? 0;
+    if ((styleMode === 1 || styleMode === 4) && zoom < 0.55 && terrain.seaOrnaments?.length) {
+      const seaOrnAlpha = clamp(1 - (zoom - 0.25) / 0.30, 0, 0.72);
+      for (const so of terrain.seaOrnaments) {
+        if (fogActive && fogAtUV(so.x, so.y) < 0.35) continue;
+        const sp = projectUV(so.x, so.y, 0.001);
+        if (!sp || !sp.visible) continue;
+        drawCartographicSeaOrnament(ctx, sp.x, sp.y, 0.9 + (1 - zoom) * 0.3, isChineseScroll, seaOrnAlpha);
+      }
+    }
+
+    if (terrain.forestGroves?.length && styleMode !== 3 && styleMode !== 5 && zoom < 0.84) {
+      const groveAlpha = clamp(0.46 + zoom * 0.45, 0.46, 0.78) * clamp((0.84 - zoom) / 0.16, 0, 1);
+      const treeScale = clamp(0.76 + zoom * 0.52, 0.76, 1.24);
+      const uCore = geopolitics.urbanCore;
+      const rMask = geopolitics.roadMask;
+      const tw = terrain.width;
+      const th = terrain.height;
+      for (let gi = 0; gi < terrain.forestGroves.length; gi++) {
+        // At distant orbital zoom draw every 2nd grove for airy elegance; reveal full dense forest on zoom!
+        if (zoom < 0.20 && (gi & 1) === 1) continue;
+        const g = terrain.forestGroves[gi];
+        if (fogActive && fogAtUV(g.x, g.y) < 0.35) continue;
+        const gx = Math.round(g.x * (tw - 1));
+        const gy = Math.round(g.y * (th - 1));
+        const gIdx = gy * tw + gx;
+        if ((uCore && uCore[gIdx] > 0.12) || (rMask && rMask[gIdx] > 0.14)) continue;
+        if (isOccluded(g.x, g.y, 0.008)) continue;
+        const sp = projectUV(g.x, g.y, 0.003);
+        if (!sp || !sp.visible || sp.x < -16 || sp.x > this.width + 16 || sp.y < -16 || sp.y > this.height + 16) continue;
+        drawIllustratedTreeCluster(ctx, sp.x, sp.y, g.species, g.scale * treeScale, styleMode, groveAlpha);
+      }
+    }
+
+    if (zoom > 0.22 && terrain.waterfalls?.length) {
+      const wfAlpha = clamp((zoom - 0.22) / 0.18, 0, 0.85);
+      for (const wf of terrain.waterfalls) {
+        if (fogActive && fogAtUV(wf.x, wf.y) < 0.35) continue;
+        if (isOccluded(wf.x, wf.y, 0.008)) continue;
+        const sp = projectUV(wf.x, wf.y, 0.004);
+        if (!sp || !sp.visible) continue;
+        drawWaterfallMist(ctx, sp.x, sp.y, 0.85 + zoom * 0.45, state.elapsedSec, wfAlpha);
+      }
+    }
+
+    if (zoom > 0.30 && terrain.wildLandmarks?.length) {
+      const wlAlpha = clamp((zoom - 0.30) / 0.18, 0, 0.86);
+      for (const wl of terrain.wildLandmarks) {
+        if (fogActive && fogAtUV(wl.x, wl.y) < 0.35) continue;
+        if (isOccluded(wl.x, wl.y, 0.008)) continue;
+        const sp = projectUV(wl.x, wl.y, 0.004);
+        if (!sp || !sp.visible) continue;
+        drawStandingStones(ctx, sp.x, sp.y, 0.85 + zoom * 0.4, styleMode, wlAlpha);
+      }
+    }
+
+    // 1. LIVING WORLD ROUTE TRAFFIC (Detailed Galleons & Junks w/ Wakes + Warm Caravan Lanterns), STONE BRIDGES & TRAVEL BADGE
+    // Note: The road/pass/sea-lane ribbons themselves are rendered in WebGL2 Pass 2b with full Z-buffer terrain occlusion!
     if (state.showRoutes !== false && geopolitics.routes.length > 0) {
       const activeRoutes = new Set((state.plannedRoute?.routes || []).map((r) => r));
-      const tier2RouteAlpha = clamp((zoom - 0.24) / 0.22, 0, 1);
+      const tier2RouteAlpha = clamp((zoom - 0.18) / 0.20, 0, 1);
 
       for (let ri = 0; ri < geopolitics.routes.length; ri++) {
         const route = geopolitics.routes[ri];
@@ -722,8 +460,8 @@ export class CartographicOverlay2D {
         if (isTier2 && !isHighlighted && tier2RouteAlpha <= 0.02) continue;
 
         const pts = route.points;
-        if (pts.length >= 3 && ((!isTier2 && zoom > 0.14) || (isTier2 && zoom > 0.50) || isHighlighted)) {
-          const speed = route.kind === 'sea' ? 0.068 : isTier2 ? 0.042 : 0.052;
+        if (pts.length >= 3 && ((!isTier2 && (zoom > 0.08 || route.kind === 'sea')) || (isTier2 && zoom > 0.44) || isHighlighted)) {
+          const speed = route.kind === 'sea' ? 0.056 : isTier2 ? 0.038 : 0.048;
           const phase = (state.elapsedSec * speed + ri * 0.37) % 1.0;
           const fIdx = phase * (pts.length - 1);
           const idx0 = Math.floor(fIdx);
@@ -738,7 +476,7 @@ export class CartographicOverlay2D {
             if (sp && sp.visible) {
               if (route.kind === 'sea') {
                 const ang = spNext ? Math.atan2(spNext.y - sp.y, spNext.x - sp.x) : 0;
-                drawSailingShip(ctx, sp.x, sp.y, ang, isHighlighted ? 0.96 : 0.84);
+                drawIllustratedShip(ctx, sp.x, sp.y, ang, clamp(0.88 + zoom * 0.35, 0.88, 1.25), isChineseScroll, styleMode, isHighlighted ? 0.98 : 0.90);
               } else {
                 // Warm trade caravan lantern pip with subtle dark halo
                 ctx.save();
@@ -759,8 +497,8 @@ export class CartographicOverlay2D {
       }
 
       // Zoom-revealed Stone Arch River Bridges wherever highways & lanes cross rivers (mountain-occluded!)
-      if (zoom > 0.34 && geopolitics.bridges?.length) {
-        const bridgeAlpha = clamp((zoom - 0.34) / 0.22, 0, 0.92);
+      if (zoom > 0.26 && geopolitics.bridges?.length) {
+        const bridgeAlpha = clamp((zoom - 0.26) / 0.20, 0, 0.94);
         for (const br of geopolitics.bridges) {
           if (fogActive && fogAtUV(br.x, br.y) < 0.32) continue;
           if (isOccluded(br.x, br.y, 0.006)) continue;
@@ -1068,14 +806,14 @@ export class CartographicOverlay2D {
         ctx.restore();
       }
 
-      // 6. PROGRESSIVE 4-TIER LOD SETTLEMENTS, WORLD-SCALED CITY PLANS & COLLISION-FREE LABELS
+      // 6. ILLUSTRATED ARCHITECTURAL SETTLEMENTS (NO CIRCLES!), VISIBLE SMALL TOWNS AT ALL ZOOMS & COLLISION-FREE LABELS
       const priority = (s) => (s.isPlayerHere ? 120 : 0)
         + (s.id === state.selectedSettlementId ? 100 : 0)
         + (s.tier === 2 ? -35 : 0)
-        + (s.kind === 'capital' ? 64 : s.kind === 'sanctuary' || s.kind === 'city' ? 46 : s.kind === 'port' || s.kind === 'fortress' ? 36 : s.kind === 'town' ? 22 : 12);
+        + (s.kind === 'capital' ? 64 : s.kind === 'sanctuary' || s.kind === 'city' ? 46 : s.kind === 'port' || s.kind === 'fortress' ? 36 : s.kind === 'town' || s.kind === 'abbey' ? 24 : s.kind === 'inn' ? 18 : 12);
 
       const sortedSettlements = geopolitics.settlements.slice().sort((a, b) => priority(b) - priority(a));
-      const emblemScale = clamp(0.84 + zoom * 0.44, 0.84, 1.30);
+      const emblemScale = clamp(0.86 + zoom * 0.42, 0.86, 1.24);
       const visibleTier1WithQuarters = [];
 
       for (const s of sortedSettlements) {
@@ -1087,15 +825,30 @@ export class CartographicOverlay2D {
         const isSelected = s.id === state.selectedSettlementId;
         const isHovered = s.id === state.hoveredSettlementId;
         const isTier2 = s.tier === 2;
+        const isMidRural = s.kind === 'town' || s.kind === 'abbey' || s.kind === 'inn';
+        const isTinyRural = isTier2 && !isMidRural;
 
-        let revealAlpha = 1.0;
+        // Small towns, abbeys, mills & villages are ALREADY visible as delicate illustrated miniatures from Orbit!
+        // Labels unlock smoothly as you zoom closer so Orbital stays crisp while feeling richly populated!
+        let iconAlpha = 1.0;
+        let labelAlpha = 1.0;
+        let miniature = false;
         if (isTier2 && !isSelected && !isHovered) {
-          revealAlpha = s.kind === 'town'
-            ? clamp((zoom - 0.24) / 0.16, 0, 1)
-            : clamp((zoom - 0.38) / 0.18, 0, 1);
-          if (revealAlpha <= 0.02) continue;
+          if (isMidRural) {
+            iconAlpha = clamp(0.76 + zoom * 0.65, 0.76, 1.0);
+            miniature = zoom < 0.24;
+            labelAlpha = clamp((zoom - 0.16) / 0.16, 0, 1);
+          } else {
+            // Villages, windmills, hamlets, watchtowers, mines, ruins: tiny architectural silhouettes from orbit, full crispness at Regional/Local!
+            iconAlpha = s.kind === 'ruin' || s.kind === 'mine'
+              ? clamp((zoom - 0.14) / 0.22, 0, 0.96)
+              : clamp(0.56 + zoom * 0.85, 0.56, 1.0);
+            miniature = zoom < 0.34;
+            labelAlpha = clamp((zoom - 0.30) / 0.18, 0, 1);
+          }
+          if (iconAlpha <= 0.02) continue;
         } else if (!isTier2 && s.kind === 'fortress' && !isSelected && !s.isPlayerHere) {
-          revealAlpha = clamp((zoom - 0.04) / 0.12, 0.55, 1);
+          iconAlpha = clamp((zoom - 0.04) / 0.12, 0.78, 1);
         }
 
         const occluded = !isSelected && !s.isPlayerHere && isOccluded(s.x, s.y, 0.010);
@@ -1114,20 +867,23 @@ export class CartographicOverlay2D {
           drawArchitecturalCityPlan(ctx, sp.x, sp.y, s, ov, zoom, isChineseScroll, wallPx);
         }
 
-        const itemScale = isTier2 ? emblemScale * 0.78 : emblemScale;
-        if (revealAlpha < 0.99) {
+        // At deep District zoom (> 0.58), tuck architectural crest slightly so the detailed street plan & City Quarters shine!
+        const districtTuck = !isTier2 && zoom > 0.58 ? clamp(1.0 - (zoom - 0.58) * 0.55, 0.72, 1.0) : 1.0;
+        const itemScale = (isTier2 ? emblemScale * 0.84 : emblemScale) * districtTuck;
+        if (iconAlpha < 0.99) {
           ctx.save();
-          ctx.globalAlpha = revealAlpha;
-          drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, isChineseScroll);
+          ctx.globalAlpha = iconAlpha;
+          drawIllustratedSettlementAsset(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, styleMode, isChineseScroll, miniature);
           ctx.restore();
         } else {
-          drawSettlementEmblem(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, isChineseScroll);
+          drawIllustratedSettlementAsset(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, styleMode, isChineseScroll, miniature);
         }
 
         if (!isTier2 && s.quarters?.length && zoom > 0.56) {
           visibleTier1WithQuarters.push({ s, sp });
         }
 
+        if (labelAlpha <= 0.04) continue;
         if (!inSafeFrame(sp.x, sp.y) && !isSelected && !s.isPlayerHere) continue;
 
         const isMajor = !isTier2 && (s.kind === 'capital' || s.isPlayerHere || isSelected);
@@ -1135,18 +891,18 @@ export class CartographicOverlay2D {
         ctx.font = isMajor
           ? `700 ${Math.round(12 + zoom * 2.2)}px "Cinzel", Georgia, serif`
           : isTier2
-            ? `500 ${Math.round(10 + zoom * 1.4)}px "Spectral", Georgia, serif`
+            ? `${isMidRural ? '600' : '500'} ${Math.round((isMidRural ? 10.5 : 9.8) + zoom * 1.3)}px "Spectral", Georgia, serif`
             : s.discovery === 'known'
               ? `italic 400 ${Math.round(11 + zoom * 1.5)}px "Spectral", Georgia, serif`
               : ov.cityFont;
         const label = s.isPlayerHere ? `★ ${s.name}` : s.name;
         const tw = ctx.measureText(label).width;
         const th = isTier2 ? 12 : 14;
-        const playerLift = s.isPlayerHere ? 5 : 0;
-        const offset = (s.kind === 'capital' || s.kind === 'sanctuary' ? 15.5 : isTier2 ? 10.5 : 12) * itemScale + playerLift;
+        const playerLift = s.isPlayerHere ? 6 : 0;
+        const offset = (s.kind === 'capital' ? 19.5 : s.kind === 'sanctuary' || s.kind === 'city' || s.kind === 'port' ? 15.5 : isTier2 ? 11.0 : 14.0) * itemScale + playerLift;
 
         const boxAbove = { x: sp.x - tw * 0.5 - 4, y: sp.y - offset - th * 0.5 - 2, w: tw + 8, h: th + 4 };
-        const boxBelow = { x: sp.x - tw * 0.5 - 4, y: sp.y + offset - th * 0.5 - 2, w: tw + 8, h: th + 4 };
+        const boxBelow = { x: sp.x - tw * 0.5 - 4, y: sp.y + offset * 0.85 - th * 0.5 - 2, w: tw + 8, h: th + 4 };
         let chosenBox = null;
         let ly = sp.y - offset;
 
@@ -1155,7 +911,7 @@ export class CartographicOverlay2D {
           ly = sp.y - offset;
         } else if (!collides(boxBelow) && !hitsEmblem(boxBelow, s.id) && boxBelow.y + boxBelow.h <= bottomSafe) {
           chosenBox = boxBelow;
-          ly = sp.y + offset;
+          ly = sp.y + offset * 0.85;
         } else if (isSelected || isHovered || s.isPlayerHere) {
           chosenBox = boxAbove;
           ly = sp.y - offset;
@@ -1169,7 +925,7 @@ export class CartographicOverlay2D {
           ctx.lineWidth = isTier2 ? 2.6 : 3.2;
           ctx.strokeStyle = ov.labelStroke;
           ctx.fillStyle = isSelected || s.isPlayerHere ? ov.accentGold : ov.labelColor;
-          ctx.globalAlpha = (s.discovery === 'known' ? 0.78 : isTier2 ? 0.90 : 0.96) * revealAlpha;
+          ctx.globalAlpha = (s.discovery === 'known' ? 0.78 : isTier2 ? 0.90 : 0.96) * labelAlpha;
           ctx.strokeText(label, sp.x, ly);
           ctx.fillText(label, sp.x, ly);
         }

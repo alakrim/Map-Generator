@@ -345,7 +345,7 @@ vec3 shadeOcean(float coastDist, float temp, float crag, float grit, float hatch
   float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
   float edgeFade = smoothstep(0.0, 0.085, edgeDist);
   float shoreProx = smoothstep(0.02, 0.50, coastDist) * edgeFade;
-  vec3 waterCol = mix(uWaterTint, uShallowTint, pow(shoreProx, 1.65));
+  vec3 waterCol = mix(uWaterTint, uShallowTint, pow(shoreProx, 2.05));
 
   float effPaperShadow = mix(1.0, totalShadow, edgeFade);
   if (uStyleMode == 1) {
@@ -380,7 +380,7 @@ vec3 shadeOcean(float coastDist, float temp, float crag, float grit, float hatch
     return waterCol * mix(1.0, mix(0.80, 1.10, totalShadow), edgeFade);
   }
 
-  // SKYRIM / POLITICAL / ORBITAL: Living animated ocean waves, shoal bathymetry & gentle coastal surf
+  // SKYRIM / POLITICAL / ORBITAL: Living animated ocean waves, shoal bathymetry & crisp coastal surf
   vec2 w1 = texture(uNoiseTex, vUv * 7.5 + vec2(uTime * 0.022, -uTime * 0.016)).ba - 0.5;
   vec2 w2 = texture(uNoiseTex, vUv * 13.0 + vec2(-uTime * 0.018, uTime * 0.024)).ba - 0.5;
   vec3 wN = normalize(vec3((w1.x + w2.x) * 0.18, 1.0, (w1.y - w2.y) * 0.18));
@@ -388,14 +388,14 @@ vec3 shadeOcean(float coastDist, float temp, float crag, float grit, float hatch
   float spec = pow(max(0.0, dot(wN, H)), 56.0) * (1.0 - cloudShadow * 0.8);
   float fresnel = pow(1.0 - max(0.0, dot(wN, V)), 3.2);
 
-  waterCol = mix(waterCol, waterCol * 1.22, smoothstep(0.35, 0.50, coastDist) * grit * 0.36 * edgeFade);
+  waterCol = mix(waterCol, waterCol * 1.15, smoothstep(0.40, 0.50, coastDist) * grit * 0.26 * edgeFade);
 
   float polarIce = (1.0 - smoothstep(0.06, 0.16, temp)) * smoothstep(0.36, 0.49, coastDist) * smoothstep(0.35, 0.68, crag) * edgeFade;
   waterCol = mix(waterCol, vec3(0.80, 0.90, 0.96), polarIce * 0.72);
 
-  float surfWave = 0.5 + 0.5 * sin(coastDist * 195.0 - uTime * 2.2 + grit * 4.5);
-  float foam = smoothstep(0.462, 0.50, coastDist) * (0.40 + 0.60 * surfWave) * edgeFade;
-  waterCol = mix(waterCol, vec3(0.88, 0.95, 0.99), foam * 0.50);
+  float surfWave = 0.5 + 0.5 * sin(coastDist * 220.0 - uTime * 2.2 + grit * 4.5);
+  float foam = smoothstep(0.478, 0.50, coastDist) * (0.35 + 0.65 * surfWave) * edgeFade;
+  waterCol = mix(waterCol, vec3(0.84, 0.92, 0.96), foam * 0.34);
 
   if (uStyleMode == 2 || uStyleMode == 5) {
     vec2 grid = abs(fract(vUv * 12.0) - 0.5);
@@ -668,22 +668,24 @@ void main() {
       float bh = hash21(bCell);
       float bh2 = hash21(bCell + vec2(37.2, 91.7));
 
-      // Quantized per-house presence in suburban outskirts (crisp cottages on grass instead of semi-transparent blurry fade!)
-      float isInnerWalled = smoothstep(0.46, 0.52, urbanCore);
-      float suburbHouse = smoothstep(0.14, 0.20, urbanCore + (bh - 0.48) * 0.26) * (1.0 - mainAvenue * 0.5);
+      // Quantized detached cottages & green gardens in suburban outskirts (zero blurry or circular cookie-cutter blobs!)
+      float isInnerWalled = smoothstep(0.46, 0.54, urbanCore);
+      float padSuburb = mix(0.20, 0.06, isInnerWalled);
+      float houseLot = step(padSuburb, bf.x) * step(padSuburb, 1.0 - bf.x) * step(padSuburb, bf.y) * step(padSuburb, 1.0 - bf.y);
+      float suburbHouse = smoothstep(0.14, 0.21, urbanCore + (bh - 0.50) * 0.34) * houseLot * (1.0 - mainAvenue * 0.65);
       float uMask = mix(suburbHouse, 1.0, isInnerWalled);
 
       float alley = 1.0 - smoothstep(0.08, 0.18, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y)));
       float isPlaza = smoothstep(0.76, 0.90, urbanCore) * (1.0 - smoothstep(0.16, 0.40, length(avUv - 0.5)));
       float street = clamp(mainAvenue * 0.95 + alley * 0.72 + isPlaza * 0.85, 0.0, 1.0);
 
-      // 3D sunlit vs shadowed pitched roof ridge shading
+      // 3D sunlit vs shadowed pitched roof ridge shading + varied building tones
       float pitchCoord = bh2 > 0.5 ? bf.x : bf.y;
-      float roofShade = mix(0.72, 1.20, smoothstep(0.40, 0.60, pitchCoord));
+      float roofShade = mix(0.70, 1.22, smoothstep(0.38, 0.62, pitchCoord));
 
-      // World-space shaded defensive stone curtain wall & outer ditch along the inner-city contour (urbanCore ~ 0.46..0.54)!
-      float wallBand = exp(-pow((urbanCore - 0.50) * 34.0, 2.0));
-      float wallShadow = exp(-pow((urbanCore - 0.455) * 42.0, 2.0));
+      // World-space shaded defensive stone curtain wall & outer ditch strictly around the asymmetric inner core (urbanCore ~ 0.48..0.54)!
+      float wallBand = exp(-pow((urbanCore - 0.51) * 34.0, 2.0));
+      float wallShadow = exp(-pow((urbanCore - 0.465) * 42.0, 2.0));
 
       vec3 roofCol;
       vec3 streetCol;
@@ -701,18 +703,18 @@ void main() {
         streetCol = vec3(0.10, 0.14, 0.20);
         wallCol = vec3(0.78, 0.64, 0.36);
       } else {
-        roofCol = bh < 0.46 ? vec3(0.60, 0.33, 0.22)
-          : bh < 0.78 ? vec3(0.50, 0.44, 0.35)
-          : vec3(0.35, 0.39, 0.44);
+        roofCol = bh < 0.44 ? vec3(0.62, 0.33, 0.21)
+          : bh < 0.76 ? vec3(0.51, 0.44, 0.34)
+          : vec3(0.34, 0.39, 0.45);
         streetCol = vec3(0.65, 0.59, 0.48);
         wallCol = vec3(0.78, 0.74, 0.65);
       }
       roofCol *= mix(1.0, roofShade, zoomClose);
 
-      // Hide tiny village footprints at distant orbit; unveil full intricate architectural town fabric as you descend!
-      float tierVis = urbanCore > 0.44 ? mix(0.44, 0.98, zoomMid) : mix(0.0, 0.92, smoothstep(0.24, 0.58, uZoom));
-      vec3 cityFar = mix(roofCol, streetCol, 0.36);
-      vec3 cityNear = mix(roofCol, streetCol, street * 0.86);
+      // Reveal major cities & market towns gently from orbit, sharpening into individual cottages & streets on zoom!
+      float tierVis = urbanCore > 0.46 ? mix(0.50, 0.98, zoomMid) : mix(0.22, 0.94, smoothstep(0.14, 0.52, uZoom));
+      vec3 cityFar = mix(roofCol, streetCol, 0.34);
+      vec3 cityNear = mix(roofCol, streetCol, street * mix(0.30, 0.86, isInnerWalled));
       vec3 cityCol = mix(cityFar, cityNear, smoothstep(0.16, 0.54, uZoom));
 
       // Apply shaded outer curtain-wall rampart & moat shadow
@@ -928,23 +930,27 @@ void main() {
     if (fogFade < 0.02) discard;
   }
 
-  // Tier-2 local country lanes stay hidden at distant orbit and smoothly appear as you zoom closer!
+  // Tier-2 local country lanes appear gently as delicate tracks even from orbit so miniature towns & villages connect organically, then sharpen as you zoom closer!
   float alpha = fogFade;
   if (kind > 1.5 && kind < 2.5) {
-    alpha *= smoothstep(0.22, 0.42, uZoom) * 0.84;
+    alpha *= mix(0.32, 0.86, smoothstep(0.08, 0.40, uZoom));
     if (alpha < 0.02) discard;
   }
 
+  // Organic hand-worn width modulation so roads look hand-drawn/medieval rather than machine-uniform bands
+  float wear = (kind > 2.5) ? 1.0 : (0.86 + 0.16 * sin(along * 210.0) * cos(along * 87.0));
+  float acrossWorn = across / wear;
+
   // Smooth anti-aliased edge + cartographic dark casing stroke
-  float aa = max(0.08, fwidth(across) * 1.4);
-  float edgeMask = 1.0 - smoothstep(1.0 - aa, 1.0, across);
+  float aa = max(0.08, fwidth(acrossWorn) * 1.4);
+  float edgeMask = 1.0 - smoothstep(1.0 - aa, 1.0, acrossWorn);
   if (edgeMask < 0.02) discard;
 
   vec3 col;
   if (kind > 3.5) {
     // Highlighted planned itinerary route (animated marching gold dashes!)
     float dash = smoothstep(0.28, 0.38, fract(along * 85.0 - uTime * 0.95));
-    float casing = smoothstep(0.44, 0.62, across);
+    float casing = smoothstep(0.44, 0.62, acrossWorn);
     col = mix(uHighlightColor.rgb, vec3(0.05, 0.06, 0.08), casing * 0.92);
     alpha *= mix(0.35, 1.0, dash) * edgeMask;
   } else if (kind > 2.5) {
@@ -953,20 +959,20 @@ void main() {
     col = uSeaLaneColor.rgb;
     alpha *= uSeaLaneColor.a * dash * edgeMask * clamp(0.65 + uZoom * 0.35, 0.65, 1.0);
   } else if (kind > 1.5) {
-    // Tier-2 secondary country lane (subtle dashed casing + road line)
-    float dash = smoothstep(0.30, 0.42, fract(along * 145.0));
-    float casing = smoothstep(0.46, 0.68, across);
+    // Tier-2 secondary country lane (subtle weathered dashed cart track)
+    float dash = smoothstep(0.26, 0.40, fract(along * 155.0));
+    float casing = smoothstep(0.44, 0.68, acrossWorn);
     col = mix(uRoadColor.rgb, uRoadCasing.rgb, casing * 0.82);
-    alpha *= dash * edgeMask * 0.85;
+    alpha *= mix(0.20, 1.0, dash) * edgeMask * 0.86;
   } else if (kind > 0.5) {
     // Mountain pass trail (dashed imperial highway)
     float dash = smoothstep(0.24, 0.36, fract(along * 115.0));
-    float casing = smoothstep(0.46, 0.68, across);
+    float casing = smoothstep(0.46, 0.68, acrossWorn);
     col = mix(uRoadColor.rgb, uRoadCasing.rgb, casing * 0.86);
     alpha *= mix(0.25, 1.0, dash) * edgeMask * clamp(0.76 + uZoom * 0.22, 0.76, 0.98);
   } else {
     // Tier-1 Imperial Highway (gilded core + dark cartographic casing!)
-    float casing = smoothstep(0.48, 0.70, across);
+    float casing = smoothstep(0.48, 0.70, acrossWorn);
     col = mix(uRoadColor.rgb, uRoadCasing.rgb, casing * 0.88);
     alpha *= edgeMask * clamp(0.78 + uZoom * 0.20, 0.78, 0.98);
   }

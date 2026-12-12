@@ -24,6 +24,7 @@ const SDK_MODULES = [
   'src/renderer/textures.js',
   'src/renderer/shaders.js',
   'src/renderer/webgl-renderer.js',
+  'src/renderer/assets.js',
   'src/renderer/overlay-2d.js',
   'src/engine/map-engine.js',
   'src/sdk/atlas-element.js',
