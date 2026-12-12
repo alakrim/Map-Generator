@@ -655,7 +655,7 @@ const LANDFORM_DETECT = [
   { id: 'fjordland',        re: /\b(fjords?|nordic|glacier|glacial|viking|ice\s+coast|frozen\s+north|northern\s+fjords?)\b/gi, weight: 1.6 },
   { id: 'twin_continents',  re: /\b(twin\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?lands|eastern\s+continent|western\s+continent|sundered\s+continents?)\b/gi, weight: 1.75 },
   { id: 'inland_sea',       re: /\b(inland\s+sea|mediterranean|ringed\s+sea|inner\s+sea|mare\s+\w+|surrounding\s+the\s+(?:great\s+)?sea)\b/gi, weight: 1.6 },
-  { id: 'archipelago',      re: /\b(archipelago|chain\s+of\s+islands?|shattered\s+isles?|island\s+chain|atolls?|islands?\s+of)\b/gi, weight: 1.5 },
+  { id: 'archipelago',      re: /\b(archipelago|islands|isles|chain\s+of\s+islands?|shattered\s+isles?|island\s+chain|atolls?|islands?\s+of)\b/gi, weight: 1.5 },
   { id: 'river_delta',      re: /\b(river\s+delta|estuary|alluvial|great\s+river|floodplain|marsh\s+delta)\b/gi, weight: 1.5 },
   { id: 'plains_heartland', re: /\b(fertile\s+plains?|river\s+plains?|imperial\s+heartland|vast\s+plains?|rolling\s+hills?|farmlands?|lowlands?|grassland\s+empire|plains\s+empire|breadbasket)\b/gi, weight: 1.7 },
   { id: 'mountain_basin',   re: /\b(mountain\s+basin|highland\s+basin|alpine\s+basin|ringed\s+valley|plateau)\b/gi, weight: 1.45 },
@@ -816,6 +816,44 @@ function detectBest(text, rules) {
   return bestId;
 }
 
+// Treat JSON as structured data. It must never be scanned as narrative prose.
+function readGameSpec(text) {
+  const input = JSON.parse(text);
+  const spec = input.blueprint ?? input;
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new TypeError('Expected a map specification object.');
+  for (const key of ['realms', 'settlements', 'islands', 'explicitRoutes', 'terrainFeatures', 'waterNames', 'visitedIds']) {
+    if (spec[key] !== undefined && !Array.isArray(spec[key])) throw new TypeError(`${key} must be an array.`);
+  }
+  for (const key of ['realms', 'settlements', 'terrainFeatures', 'waterNames', 'islands']) {
+    for (const item of spec[key] || []) {
+      if (!item || typeof item !== 'object') throw new TypeError(`Expected an object in ${key}.`);
+      if (item.anchor && ![item.anchor.x, item.anchor.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)) {
+        throw new RangeError(`Use x and y between 0 and 1 for ${key} anchors.`);
+      }
+      if (item.radius != null && !(Number.isFinite(item.radius) && item.radius > 0 && item.radius <= 1)) {
+        throw new RangeError(`Use a positive radius up to 1 for ${key}.`);
+      }
+    }
+  }
+  for (const key of ['realms', 'settlements']) {
+    const ids = new Set(), names = new Set();
+    for (const item of spec[key] || []) {
+      if (typeof item?.name !== 'string' || !item.name.trim()) throw new TypeError(`Each entry in ${key} needs a name.`);
+      const name = item.name.toLowerCase();
+      if (names.has(name) || (item.id && ids.has(item.id))) throw new Error(`Duplicate name or ID in ${key}.`);
+      names.add(name);
+      if (item.id) ids.add(item.id);
+      if (item.color && !/^#[0-9a-f]{6}$/i.test(item.color)) throw new Error('Use #rrggbb for realm colors.');
+      const children = item.children ?? item.districts ?? [];
+      if (!Array.isArray(children) || children.some(c => typeof c?.name !== 'string')) throw new Error('Each district needs a name.');
+      for (const field of ['kind', 'id', 'government']) {
+        if (item[field] != null && typeof item[field] !== 'string') throw new TypeError(`${field} must be a string.`);
+      }
+    }
+  }
+  return spec;
+}
+
 function deriveTitle(text, explicitTitle, realms, landform) {
   if (explicitTitle) return String(explicitTitle).trim();
   const titleMatch = text.match(/^(?:title|world|map)\s*:\s*([^\n.]{2,60})/im);
@@ -833,26 +871,52 @@ function deriveTitle(text, explicitTitle, realms, landform) {
  * ZERO INVENTION: Never invents factions, alliances, wars, settlements, or missing mandatory fields.
  */
 function parseTextToBlueprint(rawText, options = {}) {
-  const text = String(rawText || '').trim();
+  let text = String(rawText || '').trim();
+  const structured = text.startsWith('{');
+  if (structured) {
+    const spec = readGameSpec(text);
+    const overrides = Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
+    options = { ...spec, ...overrides };
+    text = String(spec.prompt || '').trim();
+  }
+  // Keep story text out of geographic keyword matching.
+  const notes = [];
+  text = text.replace(/^(Lore|District|Visited):[ \t]*(.*)$/gim, (_, kind, value) => {
+    notes.push([kind.toLowerCase(), value.trim()]);
+    return '';
+  }).trim();
   const seed = options.seed !== undefined && options.seed !== null && options.seed !== ''
     ? (typeof options.seed === 'number' ? options.seed >>> 0 : hashString(options.seed))
     : hashString(`${text}|${options.landform || ''}|${options.climateId || ''}|${options.style || ''}`);
 
-  // 1. Detect ONLY explicitly indicated core fields (no silent guessing when absent!)
+  // Game shortcuts are opt-in. Strict callers still get the normal missing-field questions.
+  const hillside = /\bfavelas?\b/i.test(text) || options.architecture === 'favela';
+  const medieval = /\bmedieval\b/i.test(text) || options.architecture === 'medieval';
+  const mystery = /\b(mystery|black fog|visited[- ]only)\b/i.test(text);
+  const pirate = /\b(pirates?|privateers?|buccaneers?)\b/i.test(text);
+  const architecture = options.architecture || (hillside ? 'favela' : medieval ? 'medieval' : null);
+  const visitedOnly = options.visitedOnly ?? (mystery || notes.some(([kind]) => kind === 'visited'));
+  const count = text.match(/\b(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\s+(?:(?:pirate|tropical|volcanic|small|large)\s+)*(?:islands|isles)\b/i)?.[1];
+  const numberWords = 'zero one two three four five six seven eight nine ten'.split(' ');
+  const requestedIslands = options.islandCount ?? (count ? Number(count) || numberWords.indexOf(count.toLowerCase()) : null);
+  const islandWorld = pirate || requestedIslands || options.islands?.length;
+  const shortcut = options.gameDefaults && (hillside || medieval || visitedOnly || islandWorld
+    || /\b(islands|archipelago|isles)\b/i.test(text));
+
   const detectedLandform = detectBest(text, LANDFORM_DETECT);
   const detectedClimate = detectBest(text, CLIMATE_DETECT);
   const detectedStyle = detectBest(text, STYLE_DETECT);
 
-  const landform = options.landform || options.archetype || detectedLandform || null;
-  const climateId = options.climateId || detectedClimate || null;
-  const style = (options.style && VALID_STYLE_IDS.has(options.style)) ? options.style : (detectedStyle || null);
+  const landform = options.landform || options.archetype || detectedLandform || (islandWorld ? 'archipelago' : shortcut ? 'plains_heartland' : null);
+  const climateId = options.climateId || detectedClimate || (shortcut ? (hillside || landform === 'archipelago' ? 'tropical_lush' : 'temperate') : null);
+  const style = (options.style && VALID_STYLE_IDS.has(options.style)) ? options.style : (detectedStyle || (shortcut ? (hillside ? 'skyrim' : visitedOnly ? 'warroom' : 'parchment') : null));
 
   // 2. Parse sentences strictly for explicitly named entities (split reliably on bare newlines too!)
   const sentences = text.split(/(?:\n+|(?<=[.!?;])\s+)/).map((s) => s.trim()).filter(Boolean);
   const realmsMap = new Map();
   const settlementsMap = new Map();
-  const terrainFeatures = [];
-  const waterNames = [];
+  const terrainFeatures = [...(options.terrainFeatures || [])];
+  const waterNames = [...(options.waterNames || [])];
   const explicitRoutes = [];
   const rawRelations = [];
 
@@ -890,7 +954,10 @@ function parseTextToBlueprint(rawText, options = {}) {
         coastal: extra.coastal ?? (kind === 'port' || /\b(port|harbor|bay|coast|shore|sea|island|fjord)\b/i.test(sentence)),
         mountain: extra.mountain ?? (kind === 'fortress' || kind === 'pass' || kind === 'sanctuary' || /\b(mountain|peak|ridge|crag|high|pass|spire|citadel|sect)\b/i.test(`${name} ${sentence}`)),
         population: extra.population ?? null,
-        description: extra.description || sentence.slice(0, 180),
+        description: extra.description || extra.lore || sentence.slice(0, 180),
+        discovery: extra.discovery,
+        children: [...(extra.children || extra.districts || [])],
+        architecture: extra.architecture || architecture,
       });
     } else {
       const existing = settlementsMap.get(key);
@@ -900,6 +967,14 @@ function parseTextToBlueprint(rawText, options = {}) {
     }
     return settlementsMap.get(key);
   };
+
+  // Register authored IDs first so prose references, routes and visits use the same keys.
+  for (const r of options.realms || []) {
+    if (r?.name) registerRealm(r.name, r.lore || '', r.anchor || detectCompassAnchor(r.direction || ''), r);
+  }
+  for (const s of options.settlements || []) {
+    if (s?.name) registerSettlement(s.name, s.kind || 'town', s.description || '', s.anchor || detectCompassAnchor(s.direction || ''), s.realmId, s);
+  }
 
   let lastRealmId = null;
 
@@ -949,7 +1024,7 @@ function parseTextToBlueprint(rawText, options = {}) {
           strength: 0.85,
         });
       } else if (cls.category === 'terrain') {
-        if (!terrainFeatures.some((f) => f.name.toLowerCase() === p.name.toLowerCase())) {
+        if (!terrainFeatures.some((f) => (f.name || '').toLowerCase() === p.name.toLowerCase())) {
           terrainFeatures.push({
             kind: cls.kind,
             name: p.name,
@@ -1006,19 +1081,11 @@ function parseTextToBlueprint(rawText, options = {}) {
     }
   }
 
-  // Merge explicitly supplied structured territories / settlements / relations / routes (e.g. from UI editor or host engine)
-  for (const r of options.realms || []) {
-    if (!r?.name) continue;
-    const anchor = r.anchor || (r.direction ? detectCompassAnchor(r.direction) : null);
-    registerRealm(r.name, r.lore || '', anchor, r);
-  }
-  for (const s of options.settlements || []) {
-    if (!s?.name) continue;
-    const anchor = s.anchor || (s.direction ? detectCompassAnchor(s.direction) : null);
-    registerSettlement(s.name, s.kind || 'town', s.description || '', anchor, s.realmId || null, s);
-  }
   for (const er of options.explicitRoutes || []) {
-    if (er?.fromName && er?.toName) explicitRoutes.push(er);
+    if ((er?.fromId && er.toId) || (er?.fromName && er.toName)) explicitRoutes.push(er);
+  }
+  if (hillside && !settlementsMap.size && /\bfavela\b/i.test(text)) {
+    registerSettlement(options.title || 'Favela', 'city', '', { x: 0.5, y: 0.5 }, null, { mountain: true });
   }
 
   // If the user explicitly asked for a single unnamed empire/kingdom/dynasty/republic in lowercase prose
@@ -1026,7 +1093,7 @@ function parseTextToBlueprint(rawText, options = {}) {
   // NEVER fabricating rival factions, alliances, or wars!
   const explicitPhysicalText = /\b(no\s+factions?|no\s+borders?|physical\s+only|uncharted\s+wilderness|pure\s+terrain|unclaimed\s+lands?)\b/i.test(text);
   if (realmsMap.size === 0 && !explicitPhysicalText && options.scope !== 'physical') {
-    const singlePolityMatch = text.match(/\b(?:a|an|one|the)\s+(?:(?:busy|bustling|vast|great|rich|prosperous|ancient|sprawling|fertile|coastal|northern|southern|eastern|western|central|grand|golden|jade|celestial|imperial|merchant|trading|temperate|crowded|thriving|populated)\s+){0,3}(empire|kingdom|dynasty|republic|sultanate|realm|principality|duchy|commonwealth|federation|sect|dominion)\b/i);
+    const singlePolityMatch = text.replace(/^medieval kingdom\b/i, 'a medieval kingdom').match(/\b(?:a|an|one|the)\s+(?:(?:medieval|busy|bustling|vast|great|rich|prosperous|ancient|sprawling|fertile|coastal|northern|southern|eastern|western|central|grand|golden|jade|celestial|imperial|merchant|trading|temperate|crowded|thriving|populated)\s+){0,3}(empire|kingdom|dynasty|republic|sultanate|realm|principality|duchy|commonwealth|federation|sect|dominion)\b/i);
     if (singlePolityMatch) {
       const polityNoun = singlePolityMatch[1];
       const titleMatch = text.match(/^(?:title|world|map)\s*:\s*([^\n.]{2,60})/im);
@@ -1041,6 +1108,27 @@ function parseTextToBlueprint(rawText, options = {}) {
 
   const realms = [...realmsMap.values()];
   const settlements = [...settlementsMap.values()];
+
+  const notedVisits = [];
+  for (const [kind, value] of notes) {
+    if (kind === 'visited') {
+      for (const name of value.split(',')) {
+        const site = settlementsMap.get(name.trim().toLowerCase());
+        if (!site) throw new Error(`Declare the visited place “${name.trim()}” first.`);
+        notedVisits.push(site.id);
+      }
+      continue;
+    }
+    const [name, detail, ...story] = value.split('|').map(v => v.trim());
+    const site = settlementsMap.get(name.toLowerCase());
+    const realm = realmsMap.get(name.toLowerCase());
+    if (!detail || (!site && (!realm || kind === 'district'))) {
+      throw new Error(`Use ${kind}: existing name | ${kind === 'district' ? 'district name | ' : ''}story`);
+    }
+    if (kind === 'district') site.children.push({ name: detail, lore: story.join('|') });
+    else if (site) site.description = detail;
+    else realm.lore = detail;
+  }
 
   // Apply ONLY explicit relations (NEVER fabricate random wars or alliances!)
   for (const rel of rawRelations) {
@@ -1087,6 +1175,7 @@ function parseTextToBlueprint(rawText, options = {}) {
   if (!scope) {
     if (explicitPhysicalText) scope = 'physical';
     else if (realms.length > 0) scope = 'political';
+    else if (shortcut) scope = 'physical';
   }
   const finalRealms = scope === 'physical' ? [] : realms;
 
@@ -1121,7 +1210,7 @@ function parseTextToBlueprint(rawText, options = {}) {
   let detectedRelief = 'balanced';
   if (landform === 'karst_peaks' || landform === 'fjordland' || landform === 'mountain_basin' || wantsMountains) {
     detectedRelief = 'mountainous';
-  } else if (landform === 'plains_heartland' || landform === 'river_delta' || wantsLowlands || ((urbanDensity === 'busy' || urbanDensity === 'metropolis') && !wantsMountains)) {
+  } else if (hillside || landform === 'plains_heartland' || landform === 'river_delta' || wantsLowlands || ((urbanDensity === 'busy' || urbanDensity === 'metropolis') && !wantsMountains)) {
     detectedRelief = 'lowland';
   }
 
@@ -1174,7 +1263,7 @@ function parseTextToBlueprint(rawText, options = {}) {
     title,
     subtitle,
     seed,
-    sourceText: text,
+    sourceText: structured ? options.sourceText || text : String(rawText || '').trim(),
     landform,
     archetype: landform,
     climateId,
@@ -1183,6 +1272,13 @@ function parseTextToBlueprint(rawText, options = {}) {
     scope,
     urbanDensity,
     requestedCityCount,
+    architecture,
+    visitedOnly,
+    visitedIds: options.visitedIds ?? [...notedVisits, ...settlements.filter(s => s.discovery === 'visited').map(s => s.id)],
+    playerLocationId: options.playerLocationId ?? (!structured && shortcut && visitedOnly && !notedVisits.length && !options.visitedIds
+      && !settlements.some(s => s.discovery) ? settlements[0]?.id : null),
+    islands: options.islands || [],
+    islandCount: options.islands?.length || (requestedIslands ?? (shortcut && landform === 'archipelago' ? 7 : null)),
     reliefProfile,
     connectSettlements,
     climate,
@@ -1193,7 +1289,17 @@ function parseTextToBlueprint(rawText, options = {}) {
     waterNames,
   };
 
-  blueprint.validation = validateMapSpec(blueprint);
+  if (structured) {
+    const ids = new Set(settlements.map(s => s.id));
+    if (ids.size !== settlements.length) throw new Error('Use unique settlement IDs.');
+    for (const route of explicitRoutes) {
+      if (route.fromId && (!ids.has(route.fromId) || !ids.has(route.toId))) {
+        throw new Error('Route endpoints must reference declared settlement IDs.');
+      }
+    }
+  }
+  const { valid, missing } = validateMapSpec(blueprint);
+  blueprint.validation = { valid, missing };
   return blueprint;
 }
 
@@ -1321,6 +1427,68 @@ Sea lanes connect Ironhaven and Port Aurelia.`,
     seed: 40412,
     isAllSimDemo: true,
     prompt: 'Direct ingestion of an AllSim Run state (geography.json, settlements.json, factions.json, clock.json, and places_known.json Fog of War). Zero invented entities.',
+  },
+  {
+    id: 'salt_chain', name: 'The Salt Chain', badge: 'Pirate islands',
+    seed: 3871, landform: 'archipelago', climateId: 'tropical_lush', scope: 'physical', style: 'parchment',
+    prompt: JSON.stringify({
+      title: 'The Salt Chain',
+      islands: [
+        { name: 'Sable Cay', anchor: { x: 0.23, y: 0.33 }, radius: 0.18 },
+        { name: 'The Lantern', anchor: { x: 0.51, y: 0.44 }, radius: 0.09 },
+        { name: 'Red Mangrove', anchor: { x: 0.75, y: 0.67 }, radius: 0.21 },
+        { anchor: { x: 0.67, y: 0.22 }, radius: 0.13 },
+        { anchor: { x: 0.38, y: 0.70 }, radius: 0.11 },
+        { anchor: { x: 0.84, y: 0.38 }, radius: 0.065 },
+        { anchor: { x: 0.23, y: 0.62 }, radius: 0.045 },
+      ],
+      settlements: [
+        { id: 'hook', name: 'Hook Quay', kind: 'port', anchor: { x: 0.32, y: 0.39 }, lore: 'The tide exposes a wreck below the customs house.' },
+        { id: 'red', name: 'Redwater', kind: 'port', anchor: { x: 0.65, y: 0.58 } },
+      ],
+      explicitRoutes: [{ fromId: 'hook', toId: 'red', kind: 'sea' }],
+    }, null, 2),
+  },
+  {
+    id: 'last_bell', name: 'The Last Bell', badge: 'Mystery · Black fog',
+    seed: 1918, landform: 'plains_heartland', climateId: 'misty_highland', scope: 'physical', style: 'warroom',
+    prompt: JSON.stringify({
+      title: 'The Last Bell', visitedOnly: true, playerLocationId: 'inn',
+      settlements: [
+        { id: 'inn', name: 'The Lamplighter', kind: 'inn', direction: 'central', lore: 'A guest signed the ledger three days after her funeral.' },
+        { id: 'mill', name: 'Hollow Mill', kind: 'mill', direction: 'east', lore: 'A bell rope trails into the water.' },
+        { id: 'abbey', name: 'Silent Abbey', kind: 'abbey', direction: 'northwest', lore: 'The bell tower has been empty since midsummer.' },
+      ],
+    }, null, 2),
+  },
+  {
+    id: 'ash_crown', name: 'Crown of Ash', badge: 'Medieval · Lore',
+    seed: 933, landform: 'plains_heartland', climateId: 'temperate', scope: 'political', style: 'parchment',
+    prompt: JSON.stringify({
+      title: 'Crown of Ash', architecture: 'medieval', connectSettlements: true,
+      realms: [{ id: 'vale', name: 'The Ember Vale', lore: 'The crown passes to the keeper of the last hearth.' }],
+      settlements: [
+        { id: 'hearth', name: 'Hearthwick', realmId: 'vale', kind: 'capital', direction: 'central',
+          lore: 'After the river changed course, the old quays became a market.',
+          districts: [
+            { name: 'Dry Docks', type: 'market', lore: 'Guilds trade beneath the ribs of stranded ships.' },
+            { name: 'Kiln Hill', type: 'ward', lore: 'Blue tiles mark the houses of the oathkeepers.' },
+            { name: 'Warden’s Seat', type: 'keep', lore: 'Its gate opens only at noon.' },
+          ] },
+        { id: 'port', name: 'Brinewatch', realmId: 'vale', kind: 'port', direction: 'west' },
+        { id: 'ridge', name: 'Stonefold', realmId: 'vale', kind: 'fortress', direction: 'northeast' },
+      ],
+    }, null, 2),
+  },
+  {
+    id: 'morro', name: 'Morro do Sol', badge: 'Favela · Hillside',
+    seed: 218, reliefProfile: 'lowland', landform: 'continent', climateId: 'tropical_lush', scope: 'physical', style: 'skyrim',
+    prompt: JSON.stringify({
+      title: 'Morro do Sol', architecture: 'favela',
+      settlements: [{ id: 'morro', name: 'Morro do Sol', kind: 'city', mountain: true,
+        lore: 'Stairways painted by local artists connect the terraces.',
+        districts: [{ name: 'Praça da Feira', type: 'square' }, { name: 'Mirante', type: 'lookout' }, { name: 'Rua das Cores', type: 'street' }] }],
+    }, null, 2),
   },
 ];
 
@@ -1669,6 +1837,55 @@ function archetypeHeight(landform, nx, ny, noiseA, noiseB) {
   }
 }
 
+// Best-candidate sampling keeps open channels between the main islands.
+// Authored anchors and radii override the procedural layout.
+function planIslands(bp) {
+  const sources = bp.islands || [];
+  const count = sources.length || bp.islandCount;
+  if (count == null) return [];
+  if (!Number.isInteger(count) || count < 1 || count > 32) throw new RangeError('Choose 1–32 islands.');
+  const random = createRng(bp.seed ^ 0x7f45a);
+  const plan = [];
+  for (let i = 0; i < count; i++) {
+    const source = sources[i] || {};
+    let anchor = source.anchor;
+    if (!anchor) {
+      let best = -1;
+      for (let j = 0; j < 72; j++) {
+        const x = random.range(0.10, 0.90), y = random.range(0.10, 0.90);
+        const gap = Math.min(1.9 * Math.min(x, y, 1 - x, 1 - y),
+          ...plan.map(p => Math.hypot(x - p.x, y - p.y)));
+        if (gap > best) { anchor = { x, y }; best = gap; }
+      }
+    }
+    const { x, y } = anchor;
+    if (![x, y].every(v => Number.isFinite(v) && v > 0 && v < 1)) throw new RangeError('Island anchors must be inside the map.');
+    plan.push({ x, y, name: source.name, radius: source.radius, phase: random.range(0, Math.PI * 2) });
+  }
+  for (const p of plan) {
+    const gap = Math.min(...plan.filter(q => q !== p).map(q => Math.hypot(p.x - q.x, p.y - q.y)));
+    p.radius ??= Math.min(p.x, p.y, 1-p.x, 1-p.y, gap * 0.49) * random.range(0.68, 0.96);
+    if (!(p.radius > 0 && p.radius <= 0.5)) throw new RangeError('Island radius must be positive and at most 0.5.');
+  }
+  return plan;
+}
+
+function islandHeight(plan, u, v, sea, relief, detail) {
+  let height = sea - 0.39;
+  for (const p of plan) {
+    const dx = (u - p.x) / p.radius, dy = (v - p.y) / p.radius;
+    const d = Math.hypot(dx, dy);
+    if (d > 1.65) continue;
+    const a = Math.atan2(dy, dx);
+    const coast = clamp(0.79 + 0.13 * Math.sin(2*a + p.phase) + 0.085 * Math.sin(5*a - p.phase)
+      + 0.06 * Math.sin(9*a + p.phase) + 0.13 * detail, 0.42, 1);
+    // Keep the coastline independent of inland peaks and climate.
+    const slope = d < coast ? clamp(0.12 + relief * 0.54, 0.12, 0.64) : 0.42;
+    height = Math.max(height, sea + (coast - d) * slope);
+  }
+  return height;
+}
+
 function generateTerrain(blueprint, { size = 512 } = {}) {
   const w = size;
   const h = size;
@@ -1699,6 +1916,7 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
   const features = blueprint.terrainFeatures || [];
   const realms = blueprint.realms || [];
 
+  const islands = landform === 'archipelago' ? planIslands(blueprint) : [];
   const ridgeAngle = rng.range(0, Math.PI);
   const cosA = Math.cos(ridgeAngle);
   const sinA = Math.sin(ridgeAngle);
@@ -1802,6 +2020,7 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
         elev = lerp(elev, seaLevel * 0.28, t);
       }
 
+      if (islands.length) elev = islandHeight(islands, uvX, uvY, seaLevel, elev, fine);
       elevation[idx] = Math.max(0.02, elev);
     }
   }
@@ -1812,7 +2031,7 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
   const landRatio = landCount / n;
   const targetMin = landform === 'archipelago' ? 0.24 : landform === 'plains_heartland' ? 0.44 : 0.34;
   const targetMax = landform === 'pangaea' || landform === 'mountain_basin' || landform === 'karst_peaks' || landform === 'plains_heartland' ? 0.60 : 0.49;
-  if (landRatio < targetMin || landRatio > targetMax) {
+  if (!islands.length && (landRatio < targetMin || landRatio > targetMax)) {
     const sorted = Float32Array.from(elevation).sort();
     const desiredRatio = clamp(landRatio, targetMin + 0.04, targetMax - 0.03);
     const pivot = sorted[Math.floor((1 - desiredRatio) * (n - 1))];
@@ -2242,7 +2461,9 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
   }
 
   // Place ONLY explicitly named geographic features & water bodies from user instructions
-  const geographicLabels = [];
+  const geographicLabels = islands.filter(p => p.name).map(({ name, x, y }) => ({
+    name, x, y, kind: 'island', elevation: elevation[Math.round(y*(h-1))*w + Math.round(x*(w-1))],
+  }));
   for (const f of features) {
     if (!f.name || !f.anchor) continue;
     if (f.kind === 'sea' || f.kind === 'bay') continue;
@@ -2442,6 +2663,7 @@ function generateTerrain(blueprint, { size = 512 } = {}) {
     waterfalls,
     wildLandmarks,
     seaOrnaments,
+    islands,
     geographicLabels,
     waterLabels,
     sampleElevation,
@@ -3035,6 +3257,83 @@ const CHINESE_LOCAL = [
   'Cedar Gate', 'Terrace Bend',
 ];
 
+// Lay out lots in terrain coordinates, once per world. Rows follow a road or
+// the local hillside contour. The same bent lanes shape both the gaps and paths.
+function planDistrict(s, terrain, seed) {
+  const favela = s.architecture === 'favela';
+  const random = createRng(seed + ':' + s.id);
+  const radius = favela ? 0.044 : s.kind === 'capital' ? 0.031 : 0.023;
+  const sample = terrain.sampleElevation;
+  const dx = sample(s.x + radius, s.y) - sample(s.x - radius, s.y);
+  const dy = sample(s.x, s.y + radius) - sample(s.x, s.y - radius);
+  const angle = favela ? Math.atan2(dx, -dy) : s.roadAngles[0] ?? random.range(-1, 1);
+  const ca = Math.cos(angle), sa = Math.sin(angle), phase = random.range(0, 6);
+  const bend = x => Math.sin(x * 3 + phase) * 0.12 + Math.sin(x * 7 - phase) * 0.04;
+  const cross = y => favela ? 0.32 * Math.asin(Math.sin(y * 7)) : 0.13 * Math.sin(y * 5 + phase);
+  const point = (x, y) => ({
+    x: s.x + radius * (x * ca - y * sa),
+    y: s.y + radius * (x * sa + y * ca),
+  });
+  const dry = p => p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1 && sample(p.x, p.y) > terrain.seaLevel;
+  const buildings = [], paths = [], wall = [];
+  const rows = favela ? 12 : 7;
+  const gates = s.roadAngles.length ? s.roadAngles : [angle + 0.9, angle + 3.5];
+  // Leave wedge-shaped greens beside the roads that lead through the walls.
+  const approach = (u, v) => gates.some(a => {
+    const x = Math.cos(a - angle), y = Math.sin(a - angle);
+    return u*x + v*y > 0 && Math.abs(u*y - v*x) < 0.045;
+  });
+  const step = 0.82 / rows;
+  for (let j = -rows; j <= rows; j++) {
+    const row = j * step;
+    const edge = 1 - row * row * 0.85;
+    const start = -edge * random.range(0.7, 1.18), end = edge * random.range(0.8, 1.34);
+    const lane = [];
+    for (let x = start; x < end; x += 0.04) {
+      const p = point(x, row + bend(x));
+      if (dry(p)) lane.push(p);
+      else if (lane.length) { paths.push(lane.splice(0)); }
+    }
+    paths.push(lane);
+    for (let x = start; x < end;) {
+      const width = step * random.range(0.56, 1.38);
+      x += width;
+      const u = x - width / 2, v = row + step * 0.5;
+      if (Math.abs(u - cross(v)) < width * 0.62 || Math.hypot(u, v) < 0.12) continue;
+      if (!favela && (approach(u, v + bend(u)) || random.chance(0.13))) continue;
+      const p = point(u, v + bend(u));
+      if (!dry(p)) continue;
+      const z = sample(p.x, p.y);
+      const slope = Math.abs(sample(p.x + 0.002, p.y) - z) + Math.abs(sample(p.x, p.y + 0.002) - z);
+      if (slope > (favela ? 0.052 : 0.025)) continue;
+      const turn = !favela && Math.sin(u * 7 + phase) + Math.cos(v * 5) > 0.35;
+      const rotation = angle + Math.atan2(bend(x) - bend(x - width), width)
+        + random.range(-0.15, 0.15) + (turn ? Math.PI / 2 : 0);
+      buildings.push({ ...p, rotation, width: radius * width * 0.87, depth: radius * step * random.range(0.48, 0.81),
+        floors: random.int(1, favela ? 4 : 2), tone: random.int(0, 5), detail: random.next() });
+    }
+  }
+  const main = [];
+  for (let y = -0.8; y <= 0.8; y += 0.025) {
+    const x = cross(y);
+    const p = point(x, y + bend(x));
+    if (dry(p)) main.push(p);
+    else if (main.length) paths.push(main.splice(0));
+  }
+  paths.push(main);
+  if (!favela) {
+    // Unequal angled curtain sections, cut back against the shore.
+    for (let i = 0; i < 13; i++) {
+      const a = i * 2 * Math.PI / 13;
+      let r = random.range(0.62, 1);
+      const vertex = () => point(Math.cos(a) * r, Math.sin(a) * r * 0.68);
+      while (r > 0.05 && !dry(vertex())) r -= 0.05;
+      wall.push(vertex());
+    }
+  }
+  return { buildings, paths: paths.filter(line => line.length > 1), wall, radius };
+}
+
 function buildCityQuarters(s, isChinese, terrain) {
   const { width: w, height: h, landMask } = terrain;
   const angles = [-0.6, 1.05, 2.55, -2.25];
@@ -3042,13 +3341,18 @@ function buildCityQuarters(s, isChinese, terrain) {
 
   // Preserve exact AllSim districts when supplied!
   if (Array.isArray(s.children) && s.children.length > 0) {
-    return s.children.slice(0, 5).map((ch, idx) => {
-      const ang = angles[idx % angles.length];
-      const qx = clamp(s.x + Math.cos(ang) * dist, 0.02, 0.98);
-      const qy = clamp(s.y + Math.sin(ang) * dist, 0.02, 0.98);
-      return { id: ch.id || `${s.id}_q${idx}`, name: ch.name, type: ch.type || 'district', x: qx, y: qy };
+    return s.children.map((ch, idx) => {
+      const angle = idx * 2.4 + (s.px % 9);
+      let reach = dist * (0.74 + 0.54 * Math.sqrt((idx + 1) / s.children.length));
+      const position = () => ({
+        x: clamp(s.x + Math.cos(angle) * reach, 0, 1),
+        y: clamp(s.y + Math.sin(angle) * reach, 0, 1),
+      });
+      while (reach > 0.001 && terrain.sampleElevation(position().x, position().y) <= terrain.seaLevel) reach *= 0.65;
+      return { ...ch, id: ch.id || `${s.id}_q${idx}`, type: ch.type || 'district', ...position() };
     });
   }
+  if (s.architecture === 'favela') return [];
 
   let labels;
   if (isChinese) {
@@ -3139,6 +3443,8 @@ function generateGeopolitics(blueprint, terrain) {
     const idx = site.py * w + site.px;
     settlements.push({
       ...s,
+      description: s.description || s.lore || '',
+      children: s.children || s.districts || [],
       tier: 1,
       px: site.px,
       py: site.py,
@@ -3163,7 +3469,7 @@ function generateGeopolitics(blueprint, terrain) {
 
   const targetMajor = urbanDensity === 'explicit'
     ? settlements.length
-    : Math.max(settlements.length, requestedCount || 0, densityPlan.major);
+    : Math.max(settlements.length, requestedCount || densityPlan.major);
   const targetLocal = urbanDensity === 'explicit' ? 0 : densityPlan.local;
 
   const pickNextName = (pool, fallbackPrefix, count) => {
@@ -3339,6 +3645,7 @@ function generateGeopolitics(blueprint, terrain) {
 
   // Attach zoom-revealed City Quarters (Tier 3: visible ONLY on deep close-up zoom!) to major hubs & AllSim cities
   for (const s of settlements) {
+    s.architecture ??= blueprint.architecture;
     if (s.tier === 1 && (s.kind === 'capital' || s.kind === 'city' || s.kind === 'port' || s.kind === 'fortress' || s.kind === 'sanctuary' || s.children?.length)) {
       s.quarters = buildCityQuarters(s, isChinese, terrain);
     } else {
@@ -3632,9 +3939,15 @@ function generateGeopolitics(blueprint, terrain) {
       || settlements.find((s) => s.name.toLowerCase().includes(low) || low.includes(s.name.toLowerCase()));
   };
   for (const er of blueprint.explicitRoutes || []) {
-    const a = findSettlementByName(er.fromName);
-    const b = findSettlementByName(er.toName);
-    if (a && b) addRoute(a, b, er.kind || 'auto', 1);
+    const a = er.fromId ? settlements.find(s => s.id === er.fromId) : findSettlementByName(er.fromName);
+    const b = er.toId ? settlements.find(s => s.id === er.toId) : findSettlementByName(er.toName);
+    if (a && b) {
+      const index = routes.length;
+      addRoute(a, b, er.kind || 'auto', 1);
+      if (routes[index] && Number.isFinite(er.travelMinutes) && er.travelMinutes >= 0) {
+        routes[index].travelMinutes = er.travelMinutes;
+      }
+    }
   }
 
   const tier1 = settlements.filter((s) => s.tier === 1);
@@ -3830,6 +4143,16 @@ function generateGeopolitics(blueprint, terrain) {
     // Build ASYMMETRIC MULTI-NUCLEUS + ROAD-RIBBON ARM lobes (zero circular cookies!)
     const incomingAngs = roadAngles.get(s.id) || [];
     s.roadAngles = incomingAngs;
+    if (isMajor && (s.architecture === 'favela' || (s.architecture === 'medieval' && ['capital', 'city', 'town', 'port', 'fortress'].includes(s.kind)))) {
+      s.district = planDistrict(s, terrain, blueprint.seed);
+      // Rasterize the actual blocks for distant views instead of a concentric heat map.
+      for (const b of s.district.buildings) {
+        const i = Math.round(b.y * (h - 1)) * w + Math.round(b.x * (w - 1));
+        if (!landMask[i]) continue;
+        urbanCore[i] = Math.min(0.45, urbanCore[i] + 0.26);
+        settlementHeat[i] = Math.min(1, settlementHeat[i] + 0.42);
+      }
+    }
     const subNuclei = [
       // Main walled historic core (slightly elongated & offset, never symmetric disk!)
       { ox: 0, oy: 0, rx: baseCorePx * 0.92, ry: baseCorePx * (s.kind === 'port' ? 0.56 : 0.72), ang: (si * 1.17 + s.px * 0.05) % Math.PI, wgt: 1.0 },
@@ -3863,6 +4186,7 @@ function generateGeopolitics(blueprint, terrain) {
       }
     }
 
+    if (s.architecture === 'favela' && s.district) continue;
     for (let dy = -sprawlRad; dy <= sprawlRad; dy++) {
       const sy = s.py + dy;
       if (sy < 1 || sy >= h - 1) continue;
@@ -3917,7 +4241,7 @@ function generateGeopolitics(blueprint, terrain) {
         const slopeKeep = 1.0 - clamp((sl - 0.022) / 0.038, 0, 1);
 
         const core = clamp(Math.pow(raw, 0.72) * outerBreakup * strength * (0.20 + 0.80 * slopeKeep), 0, 1);
-        if (core > urbanCore[i]) urbanCore[i] = core;
+        if (!s.district && core > urbanCore[i]) urbanCore[i] = core;
       }
     }
 
@@ -3964,9 +4288,10 @@ function generateGeopolitics(blueprint, terrain) {
     realmBorderNorm: null,
     provBorderNorm: null,
     warMaskNorm: null,
-    findShortestSettlementPath(fromId, toId) {
+    findShortestSettlementPath(fromId, toId, discoveredOnly = false) {
       const adj = new Map();
       for (const r of routes) {
+        if (discoveredOnly && r.discovered !== true) continue;
         if (!adj.has(r.fromId)) adj.set(r.fromId, []);
         if (!adj.has(r.toId)) adj.set(r.toId, []);
         adj.get(r.fromId).push({ to: r.toId, route: r, cost: r.travelMinutes });
@@ -4104,11 +4429,11 @@ function embedAllSimLocations(topLocations, seed) {
  *   0.52 = heard of / rumored outline
  *   0.0 = Terra Incognita (covered in drifting fog/clouds)
  */
-function computeFogField(terrain, settlements, { knownIds = null, visitedIds = null, playerLocationId = null } = {}) {
+function computeFogField(terrain, settlements, { knownIds = null, visitedIds = null, playerLocationId = null, visitedOnly = false } = {}) {
   const { width: w, height: h } = terrain;
   const fog = new Float32Array(w * h);
 
-  if (!knownIds && !visitedIds) {
+  if (!visitedOnly && !knownIds && !visitedIds) {
     fog.fill(1.0);
     return fog;
   }
@@ -4123,10 +4448,19 @@ function computeFogField(terrain, settlements, { knownIds = null, visitedIds = n
   for (const s of settlements) {
     const isVisited = visited.has(s.id) || visited.has(s.allSimLocationId);
     const isKnown = known.has(s.id) || known.has(s.allSimLocationId);
-    if (!isKnown) continue;
+    if (visitedOnly ? !isVisited : !isKnown) continue;
 
     const peakVal = isVisited ? 1.0 : 0.58;
-    const rad = isVisited ? w * 0.20 : w * 0.13;
+    let rad = isVisited ? w * 0.20 : w * 0.13;
+    if (visitedOnly) {
+      rad = w * 0.06;
+      // Do not uncover an adjacent unvisited site, even on dense maps.
+      for (const other of settlements) {
+        if (visited.has(other.id) || visited.has(other.allSimLocationId)) continue;
+        rad = Math.min(rad, Math.hypot(s.px - other.px, s.py - other.py) * 0.60);
+      }
+      rad = Math.max(1, rad);
+    }
     const r2 = rad * rad;
     const cx = s.px;
     const cy = s.py;
@@ -4200,7 +4534,8 @@ function collectAllSimKnowledge(S, actorId, allLocs, topLocations) {
 /**
  * Convert an AllSim Run state (`S`) into a complete ATLAS World ready for WebGL rendering!
  */
-function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512, style = 'warroom' } = {}) {
+function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512, style = 'warroom', visitedOnly = false } = {}) {
+  if (visitedOnly) fogOfWar = true;
   const seed = Number(S?.meta?.seed) || hashString(S?.meta?.id || S?.overview?.title || 'allsim');
   const allLocs = S?.geography?.locations || {};
   const tagBlob = Object.values(allLocs).flatMap((l) => l.tags || []).join(' ');
@@ -4304,6 +4639,7 @@ function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512, style
 
   // Map AllSim top-level locations into ATLAS settlements (resolving multi-level player location & discovery!)
   const { activeActorId, playerTopLoc, knownSet, visitedSet } = collectAllSimKnowledge(S, actorId, allLocs, topLocations);
+  if (visitedOnly) for (const id of knownSet) if (!visitedSet.has(id)) knownSet.delete(id);
 
   const settlements = Object.entries(topLocations).map(([locId, loc], idx) => {
     const stRec = settlementByLocId.get(locId);
@@ -4361,6 +4697,9 @@ function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512, style
   // Build customized AllSim Blueprint (strictly explicit settlements — zero non-AllSim additions!)
   const blueprint = {
     ...baseBlueprint,
+    visitedOnly,
+    visitedIds: [...visitedSet],
+    playerLocationId: playerTopLoc,
     title: S?.overview?.title || S?.meta?.name || baseBlueprint.title,
     subtitle: `${S?.overview?.era || 'AllSim World'} · ${settlements.length} Places · ${realms.length} Factions`,
     style,
@@ -4405,7 +4744,7 @@ function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512, style
 
   const fogField = fogOfWar
     ? computeFogField(terrain, geopolitics.settlements, {
-      knownIds: [...knownSet],
+      visitedOnly, knownIds: [...knownSet],
       visitedIds: [...visitedSet],
       playerLocationId: playerTopLoc,
     })
@@ -4426,7 +4765,8 @@ function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512, style
  * faction diplomacy relations, and settlement ambient metrics WITHOUT regenerating terrain!
  * Falls back to a full rebuild only when the run ID changes or new top-level locations appear.
  */
-function syncAllSimWorld(world, S, { actorId = null, fogOfWar = true, size = 512, style = 'warroom' } = {}) {
+function syncAllSimWorld(world, S, { actorId = null, fogOfWar = true, size = 512, style = 'warroom', visitedOnly = !!world?.blueprint?.visitedOnly } = {}) {
+  if (visitedOnly) fogOfWar = true;
   const allLocs = S?.geography?.locations || {};
   const topIds = [];
   for (const id of Object.keys(allLocs)) {
@@ -4441,14 +4781,15 @@ function syncAllSimWorld(world, S, { actorId = null, fogOfWar = true, size = 512
     && prevMeta.topLocationIds.length === topIds.length
     && prevMeta.topLocationIds.every((id, i) => id === topIds[i]);
 
-  if (!sameTopology) {
-    const fresh = fromAllSimState(S, { actorId, fogOfWar, size, style });
+  if (!sameTopology || visitedOnly !== world.blueprint.visitedOnly) {
+    const fresh = fromAllSimState(S, { actorId, fogOfWar, size, style, visitedOnly });
     return { rebuilt: true, world: fresh, fogChanged: true, diplomacyChanged: true, timeOfDay: fresh.blueprint.climate.timeOfDay };
   }
 
   const topLocations = {};
   for (const id of topIds) topLocations[id] = allLocs[id];
   const { activeActorId, playerTopLoc, knownSet, visitedSet } = collectAllSimKnowledge(S, actorId, allLocs, topLocations);
+  if (visitedOnly) for (const id of knownSet) if (!visitedSet.has(id)) knownSet.delete(id);
 
   const settlementByLocId = new Map();
   for (const [sid, st] of Object.entries(S?.settlements || {})) {
@@ -4499,7 +4840,7 @@ function syncAllSimWorld(world, S, { actorId = null, fogOfWar = true, size = 512
     world.fogEnabled = fogOfWar;
     world.fogField = fogOfWar
       ? computeFogField(world.terrain, world.geopolitics.settlements, {
-        knownIds: [...knownSet],
+        visitedOnly, knownIds: [...knownSet],
         visitedIds: [...visitedSet],
         playerLocationId: playerTopLoc,
       })
@@ -4508,6 +4849,8 @@ function syncAllSimWorld(world, S, { actorId = null, fogOfWar = true, size = 512
 
   const timeOfDay = computeAllSimTimeOfDay(S);
   world.blueprint.climate.timeOfDay = timeOfDay;
+  world.blueprint.visitedIds = [...visitedSet];
+  world.blueprint.playerLocationId = playerTopLoc;
   prevMeta.actorId = activeActorId;
   prevMeta.actorName = activeActorId ? S?.characters?.[activeActorId]?.name : null;
   prevMeta.playerLocationId = playerTopLoc;
@@ -4906,6 +5249,8 @@ class MapCamera {
   }
 
   updateMatrices() {
+    // A perpendicular view gives the Canvas renderer an affine map projection.
+    if (this.flat) this.pitch = this.goalPitch = Math.PI / 2 - 0.000001;
     const cosP = Math.cos(this.pitch);
     const sinP = Math.sin(this.pitch);
     const sinY = Math.sin(this.yaw);
@@ -6280,7 +6625,7 @@ void main() {
   vec3 baseCol = mix(oceanCol, landCol, landMix);
 
   // ======================== NOISE-FEATHERED ORGANIC FOG OF WAR (ALLSIM DISCOVERY SHROUD) ========================
-  if (uFogEnabled > 0.5) {
+  if (uFogEnabled > 0.5 && uFogEnabled < 1.5) {
     float fogNoise = texture(uNoiseTex, vUv * 2.4 + uWindOffset * 0.45).r;
     float fogFine  = texture(uNoiseTex, vUv * 6.2 - uWindOffset * 0.25).g;
     float warpedFog = clamp(fogVis + (fogNoise - 0.5) * 0.22 + (fogFine - 0.5) * 0.10, 0.0, 1.0);
@@ -6305,6 +6650,7 @@ void main() {
   hazeCol += uSunColor * mie * 0.18;
   baseCol = mix(baseCol, hazeCol, clamp(haze, 0.0, 0.72));
 
+  if (uFogEnabled > 1.5) baseCol *= smoothstep(0.25, 0.45, fogVis);
   fragColor = vec4(baseCol, 1.0);
 }
 `;
@@ -7074,7 +7420,8 @@ class WebGLMapRenderer {
     const light = computeLighting(state.timeOfDay, style);
     const reliefScale = style.reliefScale * (state.reliefMultiplier ?? 1.0);
     const mapModeIdx = MODE_INDEX[state.mapMode] ?? 0;
-    const fogActive = state.mapMode === 'fog' || !!state.fogOfWar ? 1.0 : 0.0;
+    const blackout = this.world.blueprint.visitedOnly;
+    const fogActive = blackout ? 2.0 : state.mapMode === 'fog' || !!state.fogOfWar ? 1.0 : 0.0;
 
     const windAngle = state.windAngle ?? 0.42;
     const windSpeed = (state.windSpeed ?? 1.0) * 0.016;
@@ -7083,7 +7430,8 @@ class WebGLMapRenderer {
     const windX = windDx * state.elapsedSec * windSpeed;
     const windY = windDy * state.elapsedSec * windSpeed;
 
-    gl.clearColor(light.fogColor[0], light.fogColor[1], light.fogColor[2], 1.0);
+    if (blackout) gl.clearColor(0, 0, 0, 1);
+    else gl.clearColor(light.fogColor[0], light.fogColor[1], light.fogColor[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     // 1. PASS 1: Atmospheric Sky & Starfield Backdrop
@@ -7097,7 +7445,7 @@ class WebGLMapRenderer {
     gl.uniform1f(su.uPaperGrain, style.paperGrain);
     gl.uniform1f(su.uTime, state.elapsedSec);
     gl.bindVertexArray(this.emptyVao);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!blackout) gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // Bind World Data Textures + Precomputed Tileable Noise & Mipmapped Detail Atlases
     const tp = this.texPack;
@@ -7131,7 +7479,7 @@ class WebGLMapRenderer {
     gl.uniform1f(sku.uPaperGrain, style.paperGrain);
     gl.uniform1i(sku.uStyleMode, style.shaderMode);
     gl.bindVertexArray(this.skirtMesh.vao);
-    gl.drawElements(gl.TRIANGLES, this.skirtMesh.indexCount, gl.UNSIGNED_SHORT, 0);
+    if (!blackout) gl.drawElements(gl.TRIANGLES, this.skirtMesh.indexCount, gl.UNSIGNED_SHORT, 0);
 
     // 2. PASS 2: Camera-Focused 3D Displaced Relief Terrain + Organic Cities + Voronoi Farmlands + fwidth() Borders
     gl.useProgram(this.terrainProg.prog);
@@ -7226,7 +7574,7 @@ class WebGLMapRenderer {
     }
 
     // 3. PASS 3: Real-Time Volumetric Moving Clouds (Skyrim Dive-Through & Chinese Valley Cloud-Sea!)
-    if (state.showClouds !== false && (effCloudDensity > 0.02 || fogActive > 0.5)) {
+    if (!blackout && state.showClouds !== false && (effCloudDensity > 0.02 || fogActive > 0.5)) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
@@ -7273,7 +7621,7 @@ class WebGLMapRenderer {
     // 4. PASS 4: 3D Atmospheric Weather Particles (Snow, Embers, Storm, Mist, Sand)
     const weatherKey = state.weather ?? this.world.blueprint?.climate?.weather ?? 'clouds';
     const wCfg = WEATHER_CONFIG[weatherKey] || WEATHER_CONFIG.clouds;
-    if (state.showWeather !== false && wCfg.type > 0 && wCfg.opacity > 0.01) {
+    if (!blackout && state.showWeather !== false && wCfg.type > 0 && wCfg.opacity > 0.01) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
@@ -7313,6 +7661,120 @@ class WebGLMapRenderer {
     gl.deleteProgram(this.roadProg.prog);
     gl.deleteProgram(this.cloudProg.prog);
     gl.deleteProgram(this.particleProg.prog);
+  }
+}
+
+
+
+// ======== src/renderer/canvas-renderer.js ========
+
+
+// Indexed by BIOMES. Cache the shaded terrain so camera motion only transforms a bitmap.
+const canvasBiomes = [
+  [15, 54, 80], [41, 111, 130], [178, 212, 219], [207, 183, 130],
+  [101, 138, 108], [150, 162, 95], [80, 120, 78], [64, 101, 91],
+  [150, 159, 138], [195, 154, 96], [49, 111, 76], [134, 128, 94],
+  [136, 129, 121], [227, 233, 234], [92, 83, 80],
+];
+
+class CanvasMapRenderer {
+  constructor(canvas) {
+    this.ctx = canvas.getContext('2d');
+    this.raster = document.createElement('canvas');
+    this.isSoftware = true;
+    this.dpr = 1;
+  }
+
+  resize(w, h, dpr) {
+    this.dpr = dpr;
+    this.ctx.canvas.width = Math.round(w * dpr);
+    this.ctx.canvas.height = Math.round(h * dpr);
+  }
+
+  setWorld(world) {
+    this.world = world;
+    this.highlighted = new Set();
+    this.cacheKey = null;
+  }
+
+  refreshPolitical() { this.cacheKey = null; }
+  refreshDiplomacy() { this.cacheKey = null; }
+  refreshRoutes(routes) { this.highlighted = new Set(routes); }
+  dispose() { this.world = null; }
+
+  paintTerrain(state, style, fog) {
+    const { terrain: t, geopolitics: g, fogField, blueprint } = this.world;
+    const { width: w, height: h, elevation: z } = t;
+    this.raster.width = w;
+    this.raster.height = h;
+    const ctx = this.raster.getContext('2d');
+    const pixels = ctx.createImageData(w, h);
+    const paper = style.uiTheme === 'parchment';
+    const borders = state.showBorders && state.mapMode !== 'terrain';
+    const strength = state.mapMode === 'political' ? 0.62 : 0.23;
+    const water = style.waterTint.map(c => c * 255);
+    for (let i = 0; i < w * h; i++) {
+      const land = t.landMask[i];
+      const color = canvasBiomes[t.biome[i]];
+      const realm = borders && g.realmMap[i];
+      const tint = realm && g.realms[realm - 1]?.rgb;
+      const edge = realm && (g.realmMap[i - 1] !== realm || g.realmMap[i - w] !== realm);
+      const slope = (z[i - 1] ?? z[i]) + (z[i - w] ?? z[i]) - 2 * z[i];
+      const shade = land ? clamp(1 + slope * 8 * state.reliefMultiplier, 0.55, 1.38)
+        : 0.88 + 0.35 * Math.exp(-t.distToLand[i] / 8);
+      const visibility = !fog ? 1 : blueprint.visitedOnly
+        ? clamp((fogField[i] - 0.25) * 5, 0, 1) : 0.09 + 0.91 * fogField[i];
+      for (let c = 0; c < 3; c++) {
+        let v = land ? color[c] : water[c] * 0.78 + color[c] * 0.22;
+        if (land && paper) v = v * 0.45 + (c === 2 ? 80 : 119);
+        if (tint) v = edge ? 45 : v * (1 - strength) + tint[c] * strength;
+        if (land && t.riverFlux[i] > 0.12) v = canvasBiomes[1][c];
+        if (g.urbanCore[i] > 0.24) v = c === 0 ? 168 : 93;
+        pixels.data[4*i + c] = v * shade * visibility;
+      }
+      pixels.data[4*i + 3] = 255;
+    }
+    ctx.putImageData(pixels, 0, 0);
+  }
+
+  render(camera, state) {
+    if (!this.world) return;
+    const { ctx, dpr } = this;
+    const style = MAP_STYLES[state.styleId] || MAP_STYLES.skyrim;
+    const fog = state.mapMode === 'fog' || state.fogOfWar;
+    const key = [style.id, state.mapMode, state.showBorders, state.reliefMultiplier, fog].join('/');
+    if (this.cacheKey !== key) {
+      this.paintTerrain(state, style, fog);
+      this.cacheKey = key;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = fog ? '#000' : style.uiTheme === 'parchment' ? '#bcbba6' : '#102535';
+    ctx.fillRect(0, 0, camera.width, camera.height);
+    const origin = camera.projectWorldToScreen(-1, 0, -1);
+    const east = camera.projectWorldToScreen(1, 0, -1);
+    const south = camera.projectWorldToScreen(-1, 0, 1);
+    const size = Math.hypot(east.x - origin.x, east.y - origin.y);
+    ctx.transform(east.x-origin.x, east.y-origin.y, south.x-origin.x, south.y-origin.y, origin.x, origin.y);
+    ctx.drawImage(this.raster, 0, 0, 1, 1);
+    if (!state.showRoutes) return;
+    const { terrain, fogField, geopolitics } = this.world;
+    for (const route of geopolitics.routes) {
+      if (fog && route.discovered === false) continue;
+      ctx.beginPath();
+      let moving = false;
+      for (const { x, y } of route.points) {
+        const i = Math.round(y * (terrain.height - 1)) * terrain.width + Math.round(x * (terrain.width - 1));
+        if (fog && fogField[i] < 0.45) { moving = false; continue; }
+        if (moving) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+        moving = true;
+      }
+      ctx.strokeStyle = this.highlighted.has(route) ? '#ffd865'
+        : route.kind === 'sea' ? style.overlay.seaLaneColor : style.overlay.roadColor;
+      ctx.lineWidth = (route.tier === 2 ? 1 : 1.8) / size;
+      ctx.setLineDash(route.kind === 'sea' ? [5 / size, 4 / size] : []);
+      ctx.stroke();
+    }
   }
 }
 
@@ -8814,6 +9276,95 @@ function drawHostMarker(ctx, sx, sy, m, ov, elapsedSec) {
   ctx.restore();
 }
 
+// District silhouettes are sorted by depth so near facades cover distant roofs.
+function drawDistrict(ctx, s, project, zoom, camera, fogAtUV) {
+  const { buildings, paths, wall } = s.district;
+  const flat = s.architecture === 'favela';
+  const colors = flat ? ['#cf7353','#50a4a0','#dda955','#92adbf','#e3d3a9','#c87870']
+    : ['#a14b32','#c87546','#76483a','#8e6560','#616f7a','#996046'];
+  const opacity = clamp((zoom - 0.49) * 4, 0, 1);
+  const scale = camera.height / (camera.distance * Math.tan(camera.fov / 2));
+  const visible = p => fogAtUV(p.x, p.y) >= 0.28;
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.lineJoin = 'round';
+  function stroke(line, color, size) {
+    ctx.beginPath();
+    let started = false;
+    for (const p of line) {
+      const q = visible(p) && project(p.x, p.y, 0.0004);
+      if (!q) { started = false; continue; }
+      if (!started) ctx.moveTo(q.x, q.y);
+      else ctx.lineTo(q.x, q.y);
+      started = true;
+    }
+    ctx.lineWidth = size;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+  for (const line of paths) stroke(line, flat ? '#71574a' : '#cbb68c', Math.max(0.85, scale * 0.00036));
+  const lots = [];
+  for (const b of buildings) {
+    if (!visible(b)) continue;
+    const p = project(b.x, b.y, 0.0005);
+    if (p?.visible) lots.push({ b, p });
+  }
+  lots.sort((a,b) => b.p.depth - a.p.depth);
+  for (const { b, p } of lots) {
+    const w = b.width * scale, d = b.depth * scale * 0.78;
+    const h = Math.min(d, 0.00042 * scale * b.floors);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(b.rotation + camera.yaw);
+    ctx.fillStyle = '#37282288';
+    ctx.fillRect(-w/2 + h*0.5, -d/2 + h, w, d);
+    ctx.fillStyle = flat ? colors[b.tone] : '#edcf99';
+    ctx.fillRect(-w/2, -d/2, w, d);
+    if (w > 5) {
+      ctx.fillStyle = '#47362b';
+      ctx.fillRect(-w*0.32, d*0.21, w*0.13, d*0.29);
+      ctx.fillRect(w*0.12, d*0.21, w*0.14, d*0.15);
+    }
+    ctx.translate(0, -h);
+    ctx.fillStyle = flat && b.detail < 0.5 ? '#bcb1a3' : colors[b.tone];
+    ctx.fillRect(-w/2, -d/2, w, d);
+    ctx.fillStyle = flat ? '#fff4dc59' : '#291c195e';
+    ctx.fillRect(-w/2, 0, w, d * (flat ? 0.12 : 0.5));
+    if (!flat && w > 6) {
+      ctx.fillStyle = '#ffcb8977';
+      ctx.beginPath();
+      ctx.moveTo(-w/2, -d/2);
+      ctx.lineTo(-w*0.28, 0);
+      ctx.lineTo(-w/2, d/2);
+      ctx.fill();
+      ctx.fillRect(-w*0.28, -0.5, w*0.56, 1);
+    }
+    ctx.strokeStyle = '#36251d91';
+    ctx.lineWidth = 0.65;
+    ctx.strokeRect(-w/2, -d/2, w, d);
+    if (w > 5 && b.detail > 0.65) {
+      ctx.fillStyle = flat ? '#345970' : '#664437';
+      ctx.fillRect(w*0.15, -d*0.44, w*0.21, d*0.32);
+    }
+    ctx.restore();
+  }
+  if (wall.length) {
+    const ring = [...wall, wall[0]];
+    const weight = Math.max(1.8, scale * 0.0008);
+    stroke(ring, '#504436', weight + 1.8);
+    stroke(ring, '#dfca9e', weight);
+    for (const p of wall) {
+      const q = visible(p) && project(p.x, p.y, 0.0004);
+      if (!q) continue;
+      ctx.fillStyle = '#57483b';
+      ctx.fillRect(q.x-weight, q.y-weight, weight*2, weight*2);
+      ctx.fillStyle = '#f2d594';
+      ctx.fillRect(q.x-weight*0.7, q.y-weight*0.8, weight*1.4, weight*1.3);
+    }
+  }
+  ctx.restore();
+}
+
 class CartographicOverlay2D {
   constructor(canvas) {
     this.canvas = canvas;
@@ -8875,7 +9426,7 @@ class CartographicOverlay2D {
     const ov = style.overlay;
     const isChineseScroll = !!style.isChineseScroll;
     const { terrain, geopolitics, fogField } = world;
-    const reliefScale = style.reliefScale * (state.reliefMultiplier ?? 1.0);
+    const reliefScale = camera.flat ? 0 : style.reliefScale * (state.reliefMultiplier ?? 1.0);
     const zoom = camera.zoomNormalized; // 0 orbital -> 1 tactical
     const fogActive = state.mapMode === 'fog' || !!state.fogOfWar;
     const realmById = new Map(geopolitics.realms.map((r) => [r.id, r]));
@@ -8895,7 +9446,7 @@ class CartographicOverlay2D {
     };
 
     const projectUV = (u, v, lift = 0.004) => {
-      const wy = surfaceY(u, v) + lift;
+      const wy = camera.flat ? 0 : surfaceY(u, v) + lift;
       return camera.projectWorldToScreen(u * 2 - 1, wy, v * 2 - 1);
     };
 
@@ -9049,7 +9600,7 @@ class CartographicOverlay2D {
         const midRoute = state.plannedRoute.routes[Math.floor(state.plannedRoute.routes.length / 2)];
         const midPt = midRoute.points[Math.floor(midRoute.points.length / 2)];
         const sp = projectUV(midPt.x, midPt.y, 0.015);
-        if (sp && sp.visible) {
+        if (sp && sp.visible && fogAtUV(midPt.x, midPt.y) >= 0.28) {
           const txt = `${formatTravelTime(state.plannedRoute.totalMinutes)} · ${state.plannedRoute.totalKm} km`;
           ctx.save();
           ctx.font = '600 11px "JetBrains Mono", monospace';
@@ -9141,7 +9692,7 @@ class CartographicOverlay2D {
     }
 
     // 2b. HOST SDK CUSTOM ZONES & CUSTOM PATHS (Universal Drop-In Project Layer!)
-    if (state.customZones?.length) {
+    if (!world.blueprint.visitedOnly && state.customZones?.length) {
       for (const z of state.customZones) {
         if (z.minZoom !== undefined && zoom < z.minZoom) continue;
         if (z.maxZoom !== undefined && zoom > z.maxZoom) continue;
@@ -9180,7 +9731,7 @@ class CartographicOverlay2D {
       }
     }
 
-    if (state.customPaths?.length) {
+    if (!world.blueprint.visitedOnly && state.customPaths?.length) {
       for (const cp of state.customPaths) {
         if (!cp.points || cp.points.length < 2) continue;
         if (cp.minZoom !== undefined && zoom < cp.minZoom) continue;
@@ -9214,13 +9765,24 @@ class CartographicOverlay2D {
     }
 
     // Run pre-label custom overlay layer plugins (order < 0)
-    const overlayLayers = state.overlayLayers || [];
+    const overlayLayers = world.blueprint.visitedOnly ? [] : state.overlayLayers || [];
     const layerCtx = { ctx, camera, world, state, projectUV, isOccluded, fogAtUV, width: this.width, height: this.height, dpr: this.dpr };
     for (const l of overlayLayers) {
       if ((l.order || 0) < 0) {
         ctx.save();
         l.render(layerCtx);
         ctx.restore();
+      }
+    }
+
+    if (zoom > 0.49) {
+      for (const s of geopolitics.settlements) {
+        if (!s.district || (fogActive && s.discovery === 'unknown')) continue;
+        const center = projectUV(s.x, s.y, 0.001);
+        const margin = 2 * s.district.radius * this.height / (camera.distance * Math.tan(camera.fov / 2));
+        if (!center || center.x < -margin || center.x > this.width + margin ||
+          center.y < -margin || center.y > this.height + margin || isOccluded(s.x, s.y)) continue;
+        drawDistrict(ctx, s, projectUV, zoom, camera, fogAtUV);
       }
     }
 
@@ -9397,16 +9959,25 @@ class CartographicOverlay2D {
         this.projectedSettlements.push({ settlement: s, sx: sp.x, sy: sp.y });
 
         // Tier 2–3 Close-Up Reveal: Bastion towers & harbor piers scaled to world-projected city wall radius!
-        if (!isTier2 && zoom > 0.44 && (s.kind === 'capital' || s.kind === 'city' || s.kind === 'port' || s.kind === 'fortress' || s.kind === 'sanctuary')) {
+        if (!s.district && !isTier2 && zoom > 0.44 && (s.kind === 'capital' || s.kind === 'city' || s.kind === 'port' || s.kind === 'fortress' || s.kind === 'sanctuary')) {
           const edgeSp = projectUV(clamp(s.x + (s.cityRadiusUv || 0.012), 0.01, 0.99), s.y, 0.006);
           const wallPx = edgeSp ? Math.hypot(edgeSp.x - sp.x, edgeSp.y - sp.y) : 18;
           drawArchitecturalCityPlan(ctx, sp.x, sp.y, s, ov, zoom, isChineseScroll, wallPx);
         }
 
         // At deep District zoom (> 0.58), tuck architectural crest slightly so the detailed street plan & City Quarters shine!
-        const districtTuck = !isTier2 && zoom > 0.58 ? clamp(1.0 - (zoom - 0.58) * 0.55, 0.72, 1.0) : 1.0;
+        const districtTuck = s.district && zoom > 0.55 ? 0.54 : !isTier2 && zoom > 0.58 ? clamp(1.0 - (zoom - 0.58) * 0.55, 0.72, 1.0) : 1.0;
         const itemScale = (isTier2 ? emblemScale * 0.84 : emblemScale) * districtTuck;
-        if (iconAlpha < 0.99) {
+        if (s.architecture === 'favela') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, isSelected ? 5 : 3.5, 0, 2 * Math.PI);
+          ctx.fillStyle = '#f9db8a';
+          ctx.fill();
+          ctx.strokeStyle = '#31221b';
+          ctx.stroke();
+          ctx.restore();
+        } else if (iconAlpha < 0.99) {
           ctx.save();
           ctx.globalAlpha = iconAlpha;
           drawIllustratedSettlementAsset(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, styleMode, isChineseScroll, miniature);
@@ -9480,6 +10051,7 @@ class CartographicOverlay2D {
         for (const { s, sp: citySp } of visibleTier1WithQuarters) {
           if (citySp.x < -80 || citySp.x > this.width + 80 || citySp.y < -80 || citySp.y > this.height + 80) continue;
           for (const q of s.quarters) {
+            if (world.blueprint.visitedOnly && !world.blueprint.visitedIds.includes(q.id)) continue;
             if (fogActive && fogAtUV(q.x, q.y) < 0.35) continue;
             if (isOccluded(q.x, q.y, 0.008)) continue;
             const qsp = projectUV(q.x, q.y, 0.006);
@@ -9522,7 +10094,7 @@ class CartographicOverlay2D {
 
             ctx.lineWidth = 2.8;
             ctx.strokeStyle = ov.labelStroke;
-            ctx.fillStyle = isChineseScroll ? '#3b2419' : '#f4e8cc';
+            ctx.fillStyle = isChineseScroll ? '#3b2419' : ov.labelColor;
             ctx.strokeText(q.name, qsp.x, qsp.y - 8.5);
             ctx.fillText(q.name, qsp.x, qsp.y - 8.5);
           }
@@ -9598,7 +10170,7 @@ class CartographicOverlay2D {
         const u = m.u ?? m.x;
         const v = m.v ?? m.y;
         if (u === undefined || v === undefined) continue;
-        if (fogActive && m.respectFog !== false && fogAtUV(u, v) < 0.25) continue;
+        if (fogActive && (world.blueprint.visitedOnly || m.respectFog !== false) && fogAtUV(u, v) < 0.25) continue;
         if (isOccluded(u, v, 0.010)) continue;
         const sp = projectUV(u, v, 0.009);
         if (!sp || !sp.visible) continue;
@@ -9634,15 +10206,33 @@ class CartographicOverlay2D {
 
 
 
+
 function getZoomTierName(z) {
   return z < 0.22 ? 'ORBITAL' : z < 0.50 ? 'REGIONAL' : z < 0.78 ? 'LOCAL' : 'DISTRICT';
+}
+
+function applyVisits(world, ids, playerLocationId) {
+  const { settlements, routes } = world.geopolitics;
+  const visited = new Set(ids);
+  if (playerLocationId) visited.add(playerLocationId);
+  for (const s of settlements) {
+    if (s.children?.some(c => c.id && visited.has(c.id))) visited.add(s.id);
+    s.discovery = visited.has(s.id) ? 'visited' : 'unknown';
+    s.isPlayerHere = s.id === playerLocationId || !!s.children?.some(c => c.id && c.id === playerLocationId);
+  }
+  for (const route of routes) route.discovered = visited.has(route.fromId) && visited.has(route.toId);
+  world.fogEnabled = true;
+  world.fogField = computeFogField(world.terrain, settlements, { visitedOnly: true, visitedIds: visited });
+  world.blueprint = { ...world.blueprint, visitedOnly: true, visitedIds: [...visited], playerLocationId };
 }
 
 function buildWorldFromBlueprint(blueprint, { size = 512, fogOfWar = false } = {}) {
   const terrain = generateTerrain(blueprint, { size });
   const geopolitics = generateGeopolitics(blueprint, terrain);
   const fogField = new Float32Array(size * size).fill(1.0);
-  return { blueprint, terrain, geopolitics, fogField, fogEnabled: fogOfWar };
+  const world = { blueprint, terrain, geopolitics, fogField, fogEnabled: fogOfWar };
+  if (blueprint.visitedOnly) applyVisits(world, blueprint.visitedIds || [], blueprint.playerLocationId);
+  return world;
 }
 
 function generateWorldFromText(text, options = {}) {
@@ -9682,10 +10272,21 @@ class MapEngine {
     container.appendChild(this.ovCanvas);
 
     this.camera = new MapCamera();
-    this.renderer = new WebGLMapRenderer(this.glCanvas, {
-      onContextLost: () => this._emit('contextLost', {}),
-      onContextRestored: () => this._emit('contextRestored', {}),
-    });
+    try {
+      this.renderer = new WebGLMapRenderer(this.glCanvas, {
+        onContextLost: () => this._emit('contextLost', {}),
+        onContextRestored: () => this._emit('contextRestored', {}),
+      });
+    } catch (error) {
+      console.warn('ATLAS is using the 2D map because WebGL2 initialization failed.', error);
+      // A shader failure can leave the canvas bound to a WebGL context.
+      const replacement = this.glCanvas.cloneNode(false);
+      this.glCanvas.replaceWith(replacement);
+      this.glCanvas = replacement;
+      this.renderer = new CanvasMapRenderer(replacement);
+      this.camera.flat = true;
+      this.camera.updateMatrices();
+    }
     this.overlay = new CartographicOverlay2D(this.ovCanvas);
 
     this.world = null;
@@ -9780,7 +10381,9 @@ class MapEngine {
     }
     this.state.fogOfWar = !!world.fogEnabled;
 
-    if (mode) {
+    if (bp.visitedOnly) {
+      this.state.mapMode = 'fog';
+    } else if (mode) {
       this.state.mapMode = mode;
     } else if (world.fogEnabled) {
       this.state.mapMode = 'fog';
@@ -9801,7 +10404,18 @@ class MapEngine {
     this.state.selectedRealmIndex = firstRealm?.index || 0;
 
     this.renderer.setWorld(world, this.state.selectedRealmId);
-    if (resetCamera) this.camera.setViewportDefaults();
+    if (resetCamera) {
+      this.camera.setViewportDefaults();
+      const start = world.geopolitics.settlements.find(s => s.isPlayerHere)
+        || world.geopolitics.settlements.find(s => s.discovery === 'visited' || s.architecture === 'favela');
+      if (world.terrain.islands?.length) this.camera.setState({ distance: 2.55, pitch: 1.36 });
+      if (start && !bp.isAllSim && (bp.visitedOnly || start.architecture === 'favela')) {
+        this.camera.flyToUV(start.x, start.y, {
+          distance: start.architecture === 'favela' ? 0.30 : 0.36,
+          pitch: 0.78, targetY: this._surfaceHeightAtUV(start.x, start.y),
+        });
+      }
+    }
 
     this._emit('worldLoaded', { world, state: { ...this.state } });
     return world;
@@ -9865,6 +10479,7 @@ class MapEngine {
     }
     const res = syncAllSimWorld(this.world, allSimRunState, {
       actorId: options.actorId ?? null,
+      visitedOnly: options.visitedOnly,
       fogOfWar: options.fogOfWar ?? this.state.fogOfWar,
       size: options.size || 512,
       style: options.style || this.state.styleId || 'warroom',
@@ -9885,6 +10500,7 @@ class MapEngine {
     this.state.timeOfDay = res.timeOfDay;
     this.state.fogOfWar = !!this.world.fogEnabled;
     if (res.fogChanged) {
+      if (this.world.blueprint.visitedOnly) this.clearSelection();
       this.renderer.refreshPolitical(this.state.selectedRealmId);
     } else if (res.diplomacyChanged) {
       this.renderer.refreshDiplomacy(this.state.selectedRealmId);
@@ -9937,6 +10553,7 @@ class MapEngine {
   }
 
   setMode(modeId) {
+    if (this.world?.blueprint.visitedOnly) return;
     this.state.mapMode = modeId;
     if (modeId === 'fog') {
       if (this.world && !this.world.blueprint?.isAllSim) {
@@ -9955,7 +10572,26 @@ class MapEngine {
     this._emit('stateChange', { ...this.state });
   }
 
+  setVisitedLocations(visitedIds, playerLocationId = null) {
+    if (!this.world) return;
+    applyVisits(this.world, visitedIds, playerLocationId);
+    this.state.mapMode = 'fog';
+    this.state.fogOfWar = true;
+    this.clearSelection();
+    this.renderer.refreshPolitical(this.state.selectedRealmId);
+    this._emit('stateChange', { ...this.state });
+  }
+
+  visitLocation(id) {
+    const places = this.world?.geopolitics.settlements;
+    if (!id || !places?.some(s => s.id === id || s.children?.some(c => c.id === id))) return false;
+    const history = this.world.blueprint.visitedIds || [];
+    this.setVisitedLocations([...history, ...places.filter(s => s.discovery === 'visited').map(s => s.id)], id);
+    return true;
+  }
+
   setFogOfWar(knownIds, visitedIds = [], playerLocationId = null) {
+    if (this.world?.blueprint.visitedOnly) return this.setVisitedLocations(visitedIds, playerLocationId);
     if (!this.world) return;
     this.world.fogField = computeFogField(this.world.terrain, this.world.geopolitics.settlements, {
       knownIds, visitedIds, playerLocationId,
@@ -10017,7 +10653,7 @@ class MapEngine {
     if (patch.windAngle !== undefined) this.state.windAngle = Number(patch.windAngle) || 0;
     if (patch.reliefMultiplier !== undefined) this.state.reliefMultiplier = clamp(Number(patch.reliefMultiplier), 0.25, 2.0);
     if (patch.weather !== undefined) this.state.weather = patch.weather;
-    if (patch.fogOfWar !== undefined) this.state.fogOfWar = !!patch.fogOfWar;
+    if (patch.fogOfWar !== undefined && !this.world?.blueprint.visitedOnly) this.state.fogOfWar = !!patch.fogOfWar;
     for (const k of ['showClouds', 'showWeather', 'showBorders', 'showLabels', 'showRoutes']) {
       if (patch[k] !== undefined) this.state[k] = !!patch[k];
     }
@@ -10104,7 +10740,7 @@ class MapEngine {
     if (!this.world) return 0.03;
     const { terrain } = this.world;
     const style = MAP_STYLES[this.state.styleId] || MAP_STYLES.skyrim;
-    const reliefScale = style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
+    const reliefScale = this.camera.flat ? 0 : style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
     const e = terrain.sampleElevation(clamp(u, 0, 1), clamp(v, 0, 1));
     const alt = Math.max(0, (e - terrain.seaLevel) / Math.max(0.001, 1 - terrain.seaLevel));
     return (alt > 0 ? Math.pow(alt, 1.22) * reliefScale : 0) + 0.015;
@@ -10153,7 +10789,7 @@ class MapEngine {
       ? Math.round(((elev - terrain.seaLevel) / Math.max(0.001, 1 - terrain.seaLevel)) * 4800)
       : Math.round(((elev - terrain.seaLevel) / Math.max(0.001, terrain.seaLevel)) * 1800);
     const provIdx = geopolitics.provinceMap[idx];
-    const province = provIdx > 0 ? geopolitics.provinces[provIdx - 1] : null;
+    const province = provIdx > 0 && !this.world.blueprint.visitedOnly ? geopolitics.provinces[provIdx - 1] : null;
     const realm = province ? geopolitics.realms.find((r) => r.id === province.realmId) : null;
 
     return {
@@ -10168,7 +10804,7 @@ class MapEngine {
 
   flyToSettlement(settlementId, distance = null) {
     const s = this.world?.geopolitics.settlements.find((x) => x.id === settlementId);
-    if (!s) return;
+    if (!s || (this.world.blueprint.visitedOnly && s.discovery !== 'visited')) return;
     this.selectSettlement(s.id);
     const targetDist = distance ?? (s.tier === 2 ? 0.24 : 0.31);
     const targetPitch = targetDist < 0.36 ? 0.78 : 0.68;
@@ -10177,6 +10813,7 @@ class MapEngine {
   }
 
   flyToRealm(realmId, distance = 0.92) {
+    if (this.world?.blueprint.visitedOnly) return;
     const r = this.world?.geopolitics.realms.find((x) => x.id === realmId);
     if (!r) return;
     this.selectRealm(r.id);
@@ -10198,6 +10835,7 @@ class MapEngine {
   // ======================== SELECTION & ROUTE PLANNER ========================
   selectSettlement(settlementId) {
     const s = this.world?.geopolitics.settlements.find((x) => x.id === settlementId) || null;
+    if (this.world?.blueprint.visitedOnly && s?.discovery !== 'visited') return;
     this.state.selectedSettlementId = s?.id || null;
     this.state.selectedProvinceIndex = s?.provinceIndex || 0;
     const realm = s ? this.world.geopolitics.realms.find((r) => r.id === s.realmId) : null;
@@ -10206,11 +10844,12 @@ class MapEngine {
       this.state.selectedRealmIndex = realm.index;
       this.renderer.refreshDiplomacy(realm.id);
     }
-    const prov = s?.provinceIndex ? this.world.geopolitics.provinces[s.provinceIndex - 1] : null;
+    const prov = s?.provinceIndex && !this.world.blueprint.visitedOnly ? this.world.geopolitics.provinces[s.provinceIndex - 1] : null;
     this._emit('select', { kind: 'settlement', settlement: s, province: prov, realm });
   }
 
   selectProvince(provIndex) {
+    if (this.world?.blueprint.visitedOnly) return;
     if (!this.world || !provIndex) {
       this.clearSelection();
       return;
@@ -10232,6 +10871,7 @@ class MapEngine {
   }
 
   selectRealm(realmId) {
+    if (this.world?.blueprint.visitedOnly) return;
     const realm = this.world?.geopolitics.realms.find((r) => r.id === realmId) || null;
     this.state.selectedRealmId = realm?.id || null;
     this.state.selectedRealmIndex = realm?.index || 0;
@@ -10257,7 +10897,7 @@ class MapEngine {
       this._emit('routePlanned', null);
       return null;
     }
-    const res = this.world.geopolitics.findShortestSettlementPath(fromSettlementId, toSettlementId);
+    const res = this.world.geopolitics.findShortestSettlementPath(fromSettlementId, toSettlementId, this.world.blueprint.visitedOnly);
     this.state.plannedRoute = res;
     this.renderer.refreshRoutes(res?.routes || null);
     this._emit('routePlanned', res);
@@ -10304,7 +10944,7 @@ class MapEngine {
       engine: 'ATLAS Map-Generator v2.0 (Strict Zero-Invention)',
       style: this.state.styleId,
       mode: this.state.mapMode,
-      blueprint,
+      blueprint: { ...blueprint, validation: undefined },
       summary: {
         realms: geopolitics.realms.map((r) => ({
           id: r.id, name: r.name, government: r.government, color: r.color,
@@ -10337,10 +10977,11 @@ class MapEngine {
     const sy = clientY - rect.top;
 
     const marker = this.overlay.hitTestMarker(sx, sy, 20);
-    const settlement = this.overlay.hitTestSettlement(sx, sy, 20);
+    let settlement = this.overlay.hitTestSettlement(sx, sy, 20);
+    if (this.world.blueprint.visitedOnly && settlement?.discovery !== 'visited') settlement = null;
 
     const style = MAP_STYLES[this.state.styleId] || MAP_STYLES.skyrim;
-    const reliefScale = style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
+    const reliefScale = this.camera.flat ? 0 : style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
     const hit = this.camera.screenToTerrain(sx, sy, this.world.terrain, reliefScale);
     if (!hit) return { sx, sy, marker, settlement, hit: null, province: null, realm: null, shrouded: false };
 
@@ -10356,9 +10997,9 @@ class MapEngine {
     if (fogActive && this.world.fogField && this.world.fogField[idx] < 0.25) {
       return {
         sx, sy,
-        marker,
+        marker: null,
         settlement: null,
-        hit,
+        hit: this.world.blueprint.visitedOnly ? null : hit,
         province: null,
         realm: null,
         elevationMeters: 0,
@@ -10370,7 +11011,7 @@ class MapEngine {
     }
 
     const provIdx = geopolitics.provinceMap[idx];
-    const province = provIdx > 0 ? geopolitics.provinces[provIdx - 1] : null;
+    const province = provIdx > 0 && !this.world.blueprint.visitedOnly ? geopolitics.provinces[provIdx - 1] : null;
     const realm = province ? geopolitics.realms.find((r) => r.id === province.realmId) : null;
     const altM = hit.elevation > terrain.seaLevel
       ? Math.round(((hit.elevation - terrain.seaLevel) / Math.max(0.001, 1 - terrain.seaLevel)) * 4800)
@@ -11003,6 +11644,8 @@ class AtlasMapElement extends BaseHTMLElement {
 
   // ======================== DIRECT SDK FORWARDERS ========================
   loadFromText(text, options) { return this._engine?.loadFromText(text, options) ?? null; }
+  setVisitedLocations(ids, playerId) { this._engine?.setVisitedLocations(ids, playerId); }
+  visitLocation(id) { return this._engine?.visitLocation(id) ?? false; }
   loadBlueprint(bp, options) { return this._engine?.loadBlueprint(bp, options) ?? null; }
   loadAllSim(S, options) {
     if (!this._engine) {

@@ -584,6 +584,83 @@ const CHINESE_LOCAL = [
   'Cedar Gate', 'Terrace Bend',
 ];
 
+// Lay out lots in terrain coordinates, once per world. Rows follow a road or
+// the local hillside contour. The same bent lanes shape both the gaps and paths.
+function planDistrict(s, terrain, seed) {
+  const favela = s.architecture === 'favela';
+  const random = createRng(seed + ':' + s.id);
+  const radius = favela ? 0.044 : s.kind === 'capital' ? 0.031 : 0.023;
+  const sample = terrain.sampleElevation;
+  const dx = sample(s.x + radius, s.y) - sample(s.x - radius, s.y);
+  const dy = sample(s.x, s.y + radius) - sample(s.x, s.y - radius);
+  const angle = favela ? Math.atan2(dx, -dy) : s.roadAngles[0] ?? random.range(-1, 1);
+  const ca = Math.cos(angle), sa = Math.sin(angle), phase = random.range(0, 6);
+  const bend = x => Math.sin(x * 3 + phase) * 0.12 + Math.sin(x * 7 - phase) * 0.04;
+  const cross = y => favela ? 0.32 * Math.asin(Math.sin(y * 7)) : 0.13 * Math.sin(y * 5 + phase);
+  const point = (x, y) => ({
+    x: s.x + radius * (x * ca - y * sa),
+    y: s.y + radius * (x * sa + y * ca),
+  });
+  const dry = p => p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1 && sample(p.x, p.y) > terrain.seaLevel;
+  const buildings = [], paths = [], wall = [];
+  const rows = favela ? 12 : 7;
+  const gates = s.roadAngles.length ? s.roadAngles : [angle + 0.9, angle + 3.5];
+  // Leave wedge-shaped greens beside the roads that lead through the walls.
+  const approach = (u, v) => gates.some(a => {
+    const x = Math.cos(a - angle), y = Math.sin(a - angle);
+    return u*x + v*y > 0 && Math.abs(u*y - v*x) < 0.045;
+  });
+  const step = 0.82 / rows;
+  for (let j = -rows; j <= rows; j++) {
+    const row = j * step;
+    const edge = 1 - row * row * 0.85;
+    const start = -edge * random.range(0.7, 1.18), end = edge * random.range(0.8, 1.34);
+    const lane = [];
+    for (let x = start; x < end; x += 0.04) {
+      const p = point(x, row + bend(x));
+      if (dry(p)) lane.push(p);
+      else if (lane.length) { paths.push(lane.splice(0)); }
+    }
+    paths.push(lane);
+    for (let x = start; x < end;) {
+      const width = step * random.range(0.56, 1.38);
+      x += width;
+      const u = x - width / 2, v = row + step * 0.5;
+      if (Math.abs(u - cross(v)) < width * 0.62 || Math.hypot(u, v) < 0.12) continue;
+      if (!favela && (approach(u, v + bend(u)) || random.chance(0.13))) continue;
+      const p = point(u, v + bend(u));
+      if (!dry(p)) continue;
+      const z = sample(p.x, p.y);
+      const slope = Math.abs(sample(p.x + 0.002, p.y) - z) + Math.abs(sample(p.x, p.y + 0.002) - z);
+      if (slope > (favela ? 0.052 : 0.025)) continue;
+      const turn = !favela && Math.sin(u * 7 + phase) + Math.cos(v * 5) > 0.35;
+      const rotation = angle + Math.atan2(bend(x) - bend(x - width), width)
+        + random.range(-0.15, 0.15) + (turn ? Math.PI / 2 : 0);
+      buildings.push({ ...p, rotation, width: radius * width * 0.87, depth: radius * step * random.range(0.48, 0.81),
+        floors: random.int(1, favela ? 4 : 2), tone: random.int(0, 5), detail: random.next() });
+    }
+  }
+  const main = [];
+  for (let y = -0.8; y <= 0.8; y += 0.025) {
+    const x = cross(y);
+    const p = point(x, y + bend(x));
+    if (dry(p)) main.push(p);
+    else if (main.length) paths.push(main.splice(0));
+  }
+  paths.push(main);
+  if (!favela) {
+    // Unequal angled curtain sections, cut back against the shore.
+    for (let i = 0; i < 13; i++) {
+      const a = i * 2 * Math.PI / 13;
+      let r = random.range(0.62, 1);
+      const vertex = () => point(Math.cos(a) * r, Math.sin(a) * r * 0.68);
+      while (r > 0.05 && !dry(vertex())) r -= 0.05;
+      wall.push(vertex());
+    }
+  }
+  return { buildings, paths: paths.filter(line => line.length > 1), wall, radius };
+}
+
 function buildCityQuarters(s, isChinese, terrain) {
   const { width: w, height: h, landMask } = terrain;
   const angles = [-0.6, 1.05, 2.55, -2.25];
@@ -591,13 +668,18 @@ function buildCityQuarters(s, isChinese, terrain) {
 
   // Preserve exact AllSim districts when supplied!
   if (Array.isArray(s.children) && s.children.length > 0) {
-    return s.children.slice(0, 5).map((ch, idx) => {
-      const ang = angles[idx % angles.length];
-      const qx = clamp(s.x + Math.cos(ang) * dist, 0.02, 0.98);
-      const qy = clamp(s.y + Math.sin(ang) * dist, 0.02, 0.98);
-      return { id: ch.id || `${s.id}_q${idx}`, name: ch.name, type: ch.type || 'district', x: qx, y: qy };
+    return s.children.map((ch, idx) => {
+      const angle = idx * 2.4 + (s.px % 9);
+      let reach = dist * (0.74 + 0.54 * Math.sqrt((idx + 1) / s.children.length));
+      const position = () => ({
+        x: clamp(s.x + Math.cos(angle) * reach, 0, 1),
+        y: clamp(s.y + Math.sin(angle) * reach, 0, 1),
+      });
+      while (reach > 0.001 && terrain.sampleElevation(position().x, position().y) <= terrain.seaLevel) reach *= 0.65;
+      return { ...ch, id: ch.id || `${s.id}_q${idx}`, type: ch.type || 'district', ...position() };
     });
   }
+  if (s.architecture === 'favela') return [];
 
   let labels;
   if (isChinese) {
@@ -688,6 +770,8 @@ export function generateGeopolitics(blueprint, terrain) {
     const idx = site.py * w + site.px;
     settlements.push({
       ...s,
+      description: s.description || s.lore || '',
+      children: s.children || s.districts || [],
       tier: 1,
       px: site.px,
       py: site.py,
@@ -712,7 +796,7 @@ export function generateGeopolitics(blueprint, terrain) {
 
   const targetMajor = urbanDensity === 'explicit'
     ? settlements.length
-    : Math.max(settlements.length, requestedCount || 0, densityPlan.major);
+    : Math.max(settlements.length, requestedCount || densityPlan.major);
   const targetLocal = urbanDensity === 'explicit' ? 0 : densityPlan.local;
 
   const pickNextName = (pool, fallbackPrefix, count) => {
@@ -888,6 +972,7 @@ export function generateGeopolitics(blueprint, terrain) {
 
   // Attach zoom-revealed City Quarters (Tier 3: visible ONLY on deep close-up zoom!) to major hubs & AllSim cities
   for (const s of settlements) {
+    s.architecture ??= blueprint.architecture;
     if (s.tier === 1 && (s.kind === 'capital' || s.kind === 'city' || s.kind === 'port' || s.kind === 'fortress' || s.kind === 'sanctuary' || s.children?.length)) {
       s.quarters = buildCityQuarters(s, isChinese, terrain);
     } else {
@@ -1181,9 +1266,15 @@ export function generateGeopolitics(blueprint, terrain) {
       || settlements.find((s) => s.name.toLowerCase().includes(low) || low.includes(s.name.toLowerCase()));
   };
   for (const er of blueprint.explicitRoutes || []) {
-    const a = findSettlementByName(er.fromName);
-    const b = findSettlementByName(er.toName);
-    if (a && b) addRoute(a, b, er.kind || 'auto', 1);
+    const a = er.fromId ? settlements.find(s => s.id === er.fromId) : findSettlementByName(er.fromName);
+    const b = er.toId ? settlements.find(s => s.id === er.toId) : findSettlementByName(er.toName);
+    if (a && b) {
+      const index = routes.length;
+      addRoute(a, b, er.kind || 'auto', 1);
+      if (routes[index] && Number.isFinite(er.travelMinutes) && er.travelMinutes >= 0) {
+        routes[index].travelMinutes = er.travelMinutes;
+      }
+    }
   }
 
   const tier1 = settlements.filter((s) => s.tier === 1);
@@ -1379,6 +1470,16 @@ export function generateGeopolitics(blueprint, terrain) {
     // Build ASYMMETRIC MULTI-NUCLEUS + ROAD-RIBBON ARM lobes (zero circular cookies!)
     const incomingAngs = roadAngles.get(s.id) || [];
     s.roadAngles = incomingAngs;
+    if (isMajor && (s.architecture === 'favela' || (s.architecture === 'medieval' && ['capital', 'city', 'town', 'port', 'fortress'].includes(s.kind)))) {
+      s.district = planDistrict(s, terrain, blueprint.seed);
+      // Rasterize the actual blocks for distant views instead of a concentric heat map.
+      for (const b of s.district.buildings) {
+        const i = Math.round(b.y * (h - 1)) * w + Math.round(b.x * (w - 1));
+        if (!landMask[i]) continue;
+        urbanCore[i] = Math.min(0.45, urbanCore[i] + 0.26);
+        settlementHeat[i] = Math.min(1, settlementHeat[i] + 0.42);
+      }
+    }
     const subNuclei = [
       // Main walled historic core (slightly elongated & offset, never symmetric disk!)
       { ox: 0, oy: 0, rx: baseCorePx * 0.92, ry: baseCorePx * (s.kind === 'port' ? 0.56 : 0.72), ang: (si * 1.17 + s.px * 0.05) % Math.PI, wgt: 1.0 },
@@ -1412,6 +1513,7 @@ export function generateGeopolitics(blueprint, terrain) {
       }
     }
 
+    if (s.architecture === 'favela' && s.district) continue;
     for (let dy = -sprawlRad; dy <= sprawlRad; dy++) {
       const sy = s.py + dy;
       if (sy < 1 || sy >= h - 1) continue;
@@ -1466,7 +1568,7 @@ export function generateGeopolitics(blueprint, terrain) {
         const slopeKeep = 1.0 - clamp((sl - 0.022) / 0.038, 0, 1);
 
         const core = clamp(Math.pow(raw, 0.72) * outerBreakup * strength * (0.20 + 0.80 * slopeKeep), 0, 1);
-        if (core > urbanCore[i]) urbanCore[i] = core;
+        if (!s.district && core > urbanCore[i]) urbanCore[i] = core;
       }
     }
 
@@ -1513,9 +1615,10 @@ export function generateGeopolitics(blueprint, terrain) {
     realmBorderNorm: null,
     provBorderNorm: null,
     warMaskNorm: null,
-    findShortestSettlementPath(fromId, toId) {
+    findShortestSettlementPath(fromId, toId, discoveredOnly = false) {
       const adj = new Map();
       for (const r of routes) {
+        if (discoveredOnly && r.discovered !== true) continue;
         if (!adj.has(r.fromId)) adj.set(r.fromId, []);
         if (!adj.has(r.toId)) adj.set(r.toId, []);
         adj.get(r.fromId).push({ to: r.toId, route: r, cost: r.travelMinutes });

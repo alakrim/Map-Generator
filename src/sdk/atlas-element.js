@@ -327,6 +327,8 @@ export class AtlasMapElement extends BaseHTMLElement {
 
   // ======================== DIRECT SDK FORWARDERS ========================
   loadFromText(text, options) { return this._engine?.loadFromText(text, options) ?? null; }
+  setVisitedLocations(ids, playerId) { this._engine?.setVisitedLocations(ids, playerId); }
+  visitLocation(id) { return this._engine?.visitLocation(id) ?? false; }
   loadBlueprint(bp, options) { return this._engine?.loadBlueprint(bp, options) ?? null; }
   loadAllSim(S, options) {
     if (!this._engine) {

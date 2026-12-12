@@ -386,6 +386,8 @@ export class MapCamera {
   }
 
   updateMatrices() {
+    // A perpendicular view gives the Canvas renderer an affine map projection.
+    if (this.flat) this.pitch = this.goalPitch = Math.PI / 2 - 0.000001;
     const cosP = Math.cos(this.pitch);
     const sinP = Math.sin(this.pitch);
     const sinY = Math.sin(this.yaw);

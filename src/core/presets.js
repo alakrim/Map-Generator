@@ -120,6 +120,68 @@ Sea lanes connect Ironhaven and Port Aurelia.`,
     isAllSimDemo: true,
     prompt: 'Direct ingestion of an AllSim Run state (geography.json, settlements.json, factions.json, clock.json, and places_known.json Fog of War). Zero invented entities.',
   },
+  {
+    id: 'salt_chain', name: 'The Salt Chain', badge: 'Pirate islands',
+    seed: 3871, landform: 'archipelago', climateId: 'tropical_lush', scope: 'physical', style: 'parchment',
+    prompt: JSON.stringify({
+      title: 'The Salt Chain',
+      islands: [
+        { name: 'Sable Cay', anchor: { x: 0.23, y: 0.33 }, radius: 0.18 },
+        { name: 'The Lantern', anchor: { x: 0.51, y: 0.44 }, radius: 0.09 },
+        { name: 'Red Mangrove', anchor: { x: 0.75, y: 0.67 }, radius: 0.21 },
+        { anchor: { x: 0.67, y: 0.22 }, radius: 0.13 },
+        { anchor: { x: 0.38, y: 0.70 }, radius: 0.11 },
+        { anchor: { x: 0.84, y: 0.38 }, radius: 0.065 },
+        { anchor: { x: 0.23, y: 0.62 }, radius: 0.045 },
+      ],
+      settlements: [
+        { id: 'hook', name: 'Hook Quay', kind: 'port', anchor: { x: 0.32, y: 0.39 }, lore: 'The tide exposes a wreck below the customs house.' },
+        { id: 'red', name: 'Redwater', kind: 'port', anchor: { x: 0.65, y: 0.58 } },
+      ],
+      explicitRoutes: [{ fromId: 'hook', toId: 'red', kind: 'sea' }],
+    }, null, 2),
+  },
+  {
+    id: 'last_bell', name: 'The Last Bell', badge: 'Mystery · Black fog',
+    seed: 1918, landform: 'plains_heartland', climateId: 'misty_highland', scope: 'physical', style: 'warroom',
+    prompt: JSON.stringify({
+      title: 'The Last Bell', visitedOnly: true, playerLocationId: 'inn',
+      settlements: [
+        { id: 'inn', name: 'The Lamplighter', kind: 'inn', direction: 'central', lore: 'A guest signed the ledger three days after her funeral.' },
+        { id: 'mill', name: 'Hollow Mill', kind: 'mill', direction: 'east', lore: 'A bell rope trails into the water.' },
+        { id: 'abbey', name: 'Silent Abbey', kind: 'abbey', direction: 'northwest', lore: 'The bell tower has been empty since midsummer.' },
+      ],
+    }, null, 2),
+  },
+  {
+    id: 'ash_crown', name: 'Crown of Ash', badge: 'Medieval · Lore',
+    seed: 933, landform: 'plains_heartland', climateId: 'temperate', scope: 'political', style: 'parchment',
+    prompt: JSON.stringify({
+      title: 'Crown of Ash', architecture: 'medieval', connectSettlements: true,
+      realms: [{ id: 'vale', name: 'The Ember Vale', lore: 'The crown passes to the keeper of the last hearth.' }],
+      settlements: [
+        { id: 'hearth', name: 'Hearthwick', realmId: 'vale', kind: 'capital', direction: 'central',
+          lore: 'After the river changed course, the old quays became a market.',
+          districts: [
+            { name: 'Dry Docks', type: 'market', lore: 'Guilds trade beneath the ribs of stranded ships.' },
+            { name: 'Kiln Hill', type: 'ward', lore: 'Blue tiles mark the houses of the oathkeepers.' },
+            { name: 'Warden’s Seat', type: 'keep', lore: 'Its gate opens only at noon.' },
+          ] },
+        { id: 'port', name: 'Brinewatch', realmId: 'vale', kind: 'port', direction: 'west' },
+        { id: 'ridge', name: 'Stonefold', realmId: 'vale', kind: 'fortress', direction: 'northeast' },
+      ],
+    }, null, 2),
+  },
+  {
+    id: 'morro', name: 'Morro do Sol', badge: 'Favela · Hillside',
+    seed: 218, reliefProfile: 'lowland', landform: 'continent', climateId: 'tropical_lush', scope: 'physical', style: 'skyrim',
+    prompt: JSON.stringify({
+      title: 'Morro do Sol', architecture: 'favela',
+      settlements: [{ id: 'morro', name: 'Morro do Sol', kind: 'city', mountain: true,
+        lore: 'Stairways painted by local artists connect the terraces.',
+        districts: [{ name: 'Praça da Feira', type: 'square' }, { name: 'Mirante', type: 'lookout' }, { name: 'Rua das Cores', type: 'street' }] }],
+    }, null, 2),
+  },
 ];
 
 // Realistic AllSim Run fixture matching AllSim/www/js/run/template.js schema

@@ -278,6 +278,95 @@ function drawHostMarker(ctx, sx, sy, m, ov, elapsedSec) {
   ctx.restore();
 }
 
+// District silhouettes are sorted by depth so near facades cover distant roofs.
+function drawDistrict(ctx, s, project, zoom, camera, fogAtUV) {
+  const { buildings, paths, wall } = s.district;
+  const flat = s.architecture === 'favela';
+  const colors = flat ? ['#cf7353','#50a4a0','#dda955','#92adbf','#e3d3a9','#c87870']
+    : ['#a14b32','#c87546','#76483a','#8e6560','#616f7a','#996046'];
+  const opacity = clamp((zoom - 0.49) * 4, 0, 1);
+  const scale = camera.height / (camera.distance * Math.tan(camera.fov / 2));
+  const visible = p => fogAtUV(p.x, p.y) >= 0.28;
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.lineJoin = 'round';
+  function stroke(line, color, size) {
+    ctx.beginPath();
+    let started = false;
+    for (const p of line) {
+      const q = visible(p) && project(p.x, p.y, 0.0004);
+      if (!q) { started = false; continue; }
+      if (!started) ctx.moveTo(q.x, q.y);
+      else ctx.lineTo(q.x, q.y);
+      started = true;
+    }
+    ctx.lineWidth = size;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+  for (const line of paths) stroke(line, flat ? '#71574a' : '#cbb68c', Math.max(0.85, scale * 0.00036));
+  const lots = [];
+  for (const b of buildings) {
+    if (!visible(b)) continue;
+    const p = project(b.x, b.y, 0.0005);
+    if (p?.visible) lots.push({ b, p });
+  }
+  lots.sort((a,b) => b.p.depth - a.p.depth);
+  for (const { b, p } of lots) {
+    const w = b.width * scale, d = b.depth * scale * 0.78;
+    const h = Math.min(d, 0.00042 * scale * b.floors);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(b.rotation + camera.yaw);
+    ctx.fillStyle = '#37282288';
+    ctx.fillRect(-w/2 + h*0.5, -d/2 + h, w, d);
+    ctx.fillStyle = flat ? colors[b.tone] : '#edcf99';
+    ctx.fillRect(-w/2, -d/2, w, d);
+    if (w > 5) {
+      ctx.fillStyle = '#47362b';
+      ctx.fillRect(-w*0.32, d*0.21, w*0.13, d*0.29);
+      ctx.fillRect(w*0.12, d*0.21, w*0.14, d*0.15);
+    }
+    ctx.translate(0, -h);
+    ctx.fillStyle = flat && b.detail < 0.5 ? '#bcb1a3' : colors[b.tone];
+    ctx.fillRect(-w/2, -d/2, w, d);
+    ctx.fillStyle = flat ? '#fff4dc59' : '#291c195e';
+    ctx.fillRect(-w/2, 0, w, d * (flat ? 0.12 : 0.5));
+    if (!flat && w > 6) {
+      ctx.fillStyle = '#ffcb8977';
+      ctx.beginPath();
+      ctx.moveTo(-w/2, -d/2);
+      ctx.lineTo(-w*0.28, 0);
+      ctx.lineTo(-w/2, d/2);
+      ctx.fill();
+      ctx.fillRect(-w*0.28, -0.5, w*0.56, 1);
+    }
+    ctx.strokeStyle = '#36251d91';
+    ctx.lineWidth = 0.65;
+    ctx.strokeRect(-w/2, -d/2, w, d);
+    if (w > 5 && b.detail > 0.65) {
+      ctx.fillStyle = flat ? '#345970' : '#664437';
+      ctx.fillRect(w*0.15, -d*0.44, w*0.21, d*0.32);
+    }
+    ctx.restore();
+  }
+  if (wall.length) {
+    const ring = [...wall, wall[0]];
+    const weight = Math.max(1.8, scale * 0.0008);
+    stroke(ring, '#504436', weight + 1.8);
+    stroke(ring, '#dfca9e', weight);
+    for (const p of wall) {
+      const q = visible(p) && project(p.x, p.y, 0.0004);
+      if (!q) continue;
+      ctx.fillStyle = '#57483b';
+      ctx.fillRect(q.x-weight, q.y-weight, weight*2, weight*2);
+      ctx.fillStyle = '#f2d594';
+      ctx.fillRect(q.x-weight*0.7, q.y-weight*0.8, weight*1.4, weight*1.3);
+    }
+  }
+  ctx.restore();
+}
+
 export class CartographicOverlay2D {
   constructor(canvas) {
     this.canvas = canvas;
@@ -339,7 +428,7 @@ export class CartographicOverlay2D {
     const ov = style.overlay;
     const isChineseScroll = !!style.isChineseScroll;
     const { terrain, geopolitics, fogField } = world;
-    const reliefScale = style.reliefScale * (state.reliefMultiplier ?? 1.0);
+    const reliefScale = camera.flat ? 0 : style.reliefScale * (state.reliefMultiplier ?? 1.0);
     const zoom = camera.zoomNormalized; // 0 orbital -> 1 tactical
     const fogActive = state.mapMode === 'fog' || !!state.fogOfWar;
     const realmById = new Map(geopolitics.realms.map((r) => [r.id, r]));
@@ -359,7 +448,7 @@ export class CartographicOverlay2D {
     };
 
     const projectUV = (u, v, lift = 0.004) => {
-      const wy = surfaceY(u, v) + lift;
+      const wy = camera.flat ? 0 : surfaceY(u, v) + lift;
       return camera.projectWorldToScreen(u * 2 - 1, wy, v * 2 - 1);
     };
 
@@ -513,7 +602,7 @@ export class CartographicOverlay2D {
         const midRoute = state.plannedRoute.routes[Math.floor(state.plannedRoute.routes.length / 2)];
         const midPt = midRoute.points[Math.floor(midRoute.points.length / 2)];
         const sp = projectUV(midPt.x, midPt.y, 0.015);
-        if (sp && sp.visible) {
+        if (sp && sp.visible && fogAtUV(midPt.x, midPt.y) >= 0.28) {
           const txt = `${formatTravelTime(state.plannedRoute.totalMinutes)} · ${state.plannedRoute.totalKm} km`;
           ctx.save();
           ctx.font = '600 11px "JetBrains Mono", monospace';
@@ -605,7 +694,7 @@ export class CartographicOverlay2D {
     }
 
     // 2b. HOST SDK CUSTOM ZONES & CUSTOM PATHS (Universal Drop-In Project Layer!)
-    if (state.customZones?.length) {
+    if (!world.blueprint.visitedOnly && state.customZones?.length) {
       for (const z of state.customZones) {
         if (z.minZoom !== undefined && zoom < z.minZoom) continue;
         if (z.maxZoom !== undefined && zoom > z.maxZoom) continue;
@@ -644,7 +733,7 @@ export class CartographicOverlay2D {
       }
     }
 
-    if (state.customPaths?.length) {
+    if (!world.blueprint.visitedOnly && state.customPaths?.length) {
       for (const cp of state.customPaths) {
         if (!cp.points || cp.points.length < 2) continue;
         if (cp.minZoom !== undefined && zoom < cp.minZoom) continue;
@@ -678,13 +767,24 @@ export class CartographicOverlay2D {
     }
 
     // Run pre-label custom overlay layer plugins (order < 0)
-    const overlayLayers = state.overlayLayers || [];
+    const overlayLayers = world.blueprint.visitedOnly ? [] : state.overlayLayers || [];
     const layerCtx = { ctx, camera, world, state, projectUV, isOccluded, fogAtUV, width: this.width, height: this.height, dpr: this.dpr };
     for (const l of overlayLayers) {
       if ((l.order || 0) < 0) {
         ctx.save();
         l.render(layerCtx);
         ctx.restore();
+      }
+    }
+
+    if (zoom > 0.49) {
+      for (const s of geopolitics.settlements) {
+        if (!s.district || (fogActive && s.discovery === 'unknown')) continue;
+        const center = projectUV(s.x, s.y, 0.001);
+        const margin = 2 * s.district.radius * this.height / (camera.distance * Math.tan(camera.fov / 2));
+        if (!center || center.x < -margin || center.x > this.width + margin ||
+          center.y < -margin || center.y > this.height + margin || isOccluded(s.x, s.y)) continue;
+        drawDistrict(ctx, s, projectUV, zoom, camera, fogAtUV);
       }
     }
 
@@ -861,16 +961,25 @@ export class CartographicOverlay2D {
         this.projectedSettlements.push({ settlement: s, sx: sp.x, sy: sp.y });
 
         // Tier 2–3 Close-Up Reveal: Bastion towers & harbor piers scaled to world-projected city wall radius!
-        if (!isTier2 && zoom > 0.44 && (s.kind === 'capital' || s.kind === 'city' || s.kind === 'port' || s.kind === 'fortress' || s.kind === 'sanctuary')) {
+        if (!s.district && !isTier2 && zoom > 0.44 && (s.kind === 'capital' || s.kind === 'city' || s.kind === 'port' || s.kind === 'fortress' || s.kind === 'sanctuary')) {
           const edgeSp = projectUV(clamp(s.x + (s.cityRadiusUv || 0.012), 0.01, 0.99), s.y, 0.006);
           const wallPx = edgeSp ? Math.hypot(edgeSp.x - sp.x, edgeSp.y - sp.y) : 18;
           drawArchitecturalCityPlan(ctx, sp.x, sp.y, s, ov, zoom, isChineseScroll, wallPx);
         }
 
         // At deep District zoom (> 0.58), tuck architectural crest slightly so the detailed street plan & City Quarters shine!
-        const districtTuck = !isTier2 && zoom > 0.58 ? clamp(1.0 - (zoom - 0.58) * 0.55, 0.72, 1.0) : 1.0;
+        const districtTuck = s.district && zoom > 0.55 ? 0.54 : !isTier2 && zoom > 0.58 ? clamp(1.0 - (zoom - 0.58) * 0.55, 0.72, 1.0) : 1.0;
         const itemScale = (isTier2 ? emblemScale * 0.84 : emblemScale) * districtTuck;
-        if (iconAlpha < 0.99) {
+        if (s.architecture === 'favela') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, isSelected ? 5 : 3.5, 0, 2 * Math.PI);
+          ctx.fillStyle = '#f9db8a';
+          ctx.fill();
+          ctx.strokeStyle = '#31221b';
+          ctx.stroke();
+          ctx.restore();
+        } else if (iconAlpha < 0.99) {
           ctx.save();
           ctx.globalAlpha = iconAlpha;
           drawIllustratedSettlementAsset(ctx, sp.x, sp.y, s, realm?.color, ov, itemScale, isSelected, isHovered, state.elapsedSec, styleMode, isChineseScroll, miniature);
@@ -944,6 +1053,7 @@ export class CartographicOverlay2D {
         for (const { s, sp: citySp } of visibleTier1WithQuarters) {
           if (citySp.x < -80 || citySp.x > this.width + 80 || citySp.y < -80 || citySp.y > this.height + 80) continue;
           for (const q of s.quarters) {
+            if (world.blueprint.visitedOnly && !world.blueprint.visitedIds.includes(q.id)) continue;
             if (fogActive && fogAtUV(q.x, q.y) < 0.35) continue;
             if (isOccluded(q.x, q.y, 0.008)) continue;
             const qsp = projectUV(q.x, q.y, 0.006);
@@ -986,7 +1096,7 @@ export class CartographicOverlay2D {
 
             ctx.lineWidth = 2.8;
             ctx.strokeStyle = ov.labelStroke;
-            ctx.fillStyle = isChineseScroll ? '#3b2419' : '#f4e8cc';
+            ctx.fillStyle = isChineseScroll ? '#3b2419' : ov.labelColor;
             ctx.strokeText(q.name, qsp.x, qsp.y - 8.5);
             ctx.fillText(q.name, qsp.x, qsp.y - 8.5);
           }
@@ -1062,7 +1172,7 @@ export class CartographicOverlay2D {
         const u = m.u ?? m.x;
         const v = m.v ?? m.y;
         if (u === undefined || v === undefined) continue;
-        if (fogActive && m.respectFog !== false && fogAtUV(u, v) < 0.25) continue;
+        if (fogActive && (world.blueprint.visitedOnly || m.respectFog !== false) && fogAtUV(u, v) < 0.25) continue;
         if (isOccluded(u, v, 0.010)) continue;
         const sp = projectUV(u, v, 0.009);
         if (!sp || !sp.visible) continue;

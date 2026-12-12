@@ -23,7 +23,7 @@
       </button>
       <div class="brand-titles">
         <h1>ATLAS</h1>
-        <span id="world-title-badge" class="world-subtitle">Loading Cartography…</span>
+        <span id="world-title-badge" class="world-subtitle">Loading… If the menus stay empty, save atlas-standalone.html and open it in a browser with JavaScript enabled.</span>
       </div>
     </div>
 
@@ -56,16 +56,19 @@
     <!-- TAB 1: STRICT SPECIFICATION & TEXT FORGE -->
     <section id="tab-forge" class="drawer-pane active">
       <div class="charter-banner">
-        <strong>Zero-Invention Spec Engine</strong> — Draws strictly what you specify. Missing mandatory parameters are always asked, never guessed.
+        <strong>Game maps</strong> · Try “seven pirate islands” or “a medieval kingdom with 5 cities”. Change the suggested settings below or paste a JSON spec.
       </div>
 
       <div class="field-block">
         <div class="field-header">
-          <label for="prompt-input">Map Instructions</label>
+          <label for="prompt-input">Map Instructions · Text or JSON</label>
           <button id="btn-clear-spec" class="link-btn" type="button" title="Start a blank map specification">New Blank</button>
         </div>
         <textarea id="prompt-input" rows="5" spellcheck="false" placeholder="Describe landform, climate, artistic style, and optional explicit territories, settlements, or routes. ATLAS never fabricates factions or alliances."></textarea>
       </div>
+
+      <p class="small-copy" id="game-hint">Try “seven pirate islands” or paste a JSON map spec. Use New Blank to clear preset overrides.</p>
+      <button id="btn-visit" class="btn-secondary full-w" type="button" hidden>Simulate next visit</button>
 
       <!-- Mandatory Map Specification Controls -->
       <div class="spec-grid">
@@ -296,7 +299,7 @@
         <h2 id="export-modal-title">Export &amp; Embed Map</h2>
         <button id="btn-export-close" class="icon-btn small" aria-label="Close Export Modal">✕</button>
       </div>
-      <p class="small-copy">Export a crisp live PNG snapshot, save the reproducible world spec JSON, or embed the zero-dependency ES module directly into AllSim or any web app.</p>
+      <p class="small-copy">Export a crisp live PNG snapshot, save the full world JSON (including hidden places), or embed the zero-dependency ES module directly into AllSim or any web app.</p>
       <div class="export-actions">
         <button id="btn-dl-png" class="btn-primary">Download PNG Snapshot</button>
         <button id="btn-dl-json" class="btn-secondary">Download Spec JSON</button>

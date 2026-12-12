@@ -9,6 +9,7 @@ import { generateGeopolitics, recomputeBorderFields } from '../core/geopolitics.
 import { fromAllSimState, syncAllSimWorld, computeFogField } from '../core/allsim-adapter.js';
 import { MAP_STYLES, registerStyle } from '../styles/themes.js';
 import { MapCamera } from '../renderer/camera.js';
+import { CanvasMapRenderer } from '../renderer/canvas-renderer.js';
 import { WebGLMapRenderer } from '../renderer/webgl-renderer.js';
 import { CartographicOverlay2D } from '../renderer/overlay-2d.js';
 import { clamp } from '../core/rng.js';
@@ -17,11 +18,28 @@ function getZoomTierName(z) {
   return z < 0.22 ? 'ORBITAL' : z < 0.50 ? 'REGIONAL' : z < 0.78 ? 'LOCAL' : 'DISTRICT';
 }
 
+function applyVisits(world, ids, playerLocationId) {
+  const { settlements, routes } = world.geopolitics;
+  const visited = new Set(ids);
+  if (playerLocationId) visited.add(playerLocationId);
+  for (const s of settlements) {
+    if (s.children?.some(c => c.id && visited.has(c.id))) visited.add(s.id);
+    s.discovery = visited.has(s.id) ? 'visited' : 'unknown';
+    s.isPlayerHere = s.id === playerLocationId || !!s.children?.some(c => c.id && c.id === playerLocationId);
+  }
+  for (const route of routes) route.discovered = visited.has(route.fromId) && visited.has(route.toId);
+  world.fogEnabled = true;
+  world.fogField = computeFogField(world.terrain, settlements, { visitedOnly: true, visitedIds: visited });
+  world.blueprint = { ...world.blueprint, visitedOnly: true, visitedIds: [...visited], playerLocationId };
+}
+
 export function buildWorldFromBlueprint(blueprint, { size = 512, fogOfWar = false } = {}) {
   const terrain = generateTerrain(blueprint, { size });
   const geopolitics = generateGeopolitics(blueprint, terrain);
   const fogField = new Float32Array(size * size).fill(1.0);
-  return { blueprint, terrain, geopolitics, fogField, fogEnabled: fogOfWar };
+  const world = { blueprint, terrain, geopolitics, fogField, fogEnabled: fogOfWar };
+  if (blueprint.visitedOnly) applyVisits(world, blueprint.visitedIds || [], blueprint.playerLocationId);
+  return world;
 }
 
 export function generateWorldFromText(text, options = {}) {
@@ -61,10 +79,21 @@ export class MapEngine {
     container.appendChild(this.ovCanvas);
 
     this.camera = new MapCamera();
-    this.renderer = new WebGLMapRenderer(this.glCanvas, {
-      onContextLost: () => this._emit('contextLost', {}),
-      onContextRestored: () => this._emit('contextRestored', {}),
-    });
+    try {
+      this.renderer = new WebGLMapRenderer(this.glCanvas, {
+        onContextLost: () => this._emit('contextLost', {}),
+        onContextRestored: () => this._emit('contextRestored', {}),
+      });
+    } catch (error) {
+      console.warn('ATLAS is using the 2D map because WebGL2 initialization failed.', error);
+      // A shader failure can leave the canvas bound to a WebGL context.
+      const replacement = this.glCanvas.cloneNode(false);
+      this.glCanvas.replaceWith(replacement);
+      this.glCanvas = replacement;
+      this.renderer = new CanvasMapRenderer(replacement);
+      this.camera.flat = true;
+      this.camera.updateMatrices();
+    }
     this.overlay = new CartographicOverlay2D(this.ovCanvas);
 
     this.world = null;
@@ -159,7 +188,9 @@ export class MapEngine {
     }
     this.state.fogOfWar = !!world.fogEnabled;
 
-    if (mode) {
+    if (bp.visitedOnly) {
+      this.state.mapMode = 'fog';
+    } else if (mode) {
       this.state.mapMode = mode;
     } else if (world.fogEnabled) {
       this.state.mapMode = 'fog';
@@ -180,7 +211,18 @@ export class MapEngine {
     this.state.selectedRealmIndex = firstRealm?.index || 0;
 
     this.renderer.setWorld(world, this.state.selectedRealmId);
-    if (resetCamera) this.camera.setViewportDefaults();
+    if (resetCamera) {
+      this.camera.setViewportDefaults();
+      const start = world.geopolitics.settlements.find(s => s.isPlayerHere)
+        || world.geopolitics.settlements.find(s => s.discovery === 'visited' || s.architecture === 'favela');
+      if (world.terrain.islands?.length) this.camera.setState({ distance: 2.55, pitch: 1.36 });
+      if (start && !bp.isAllSim && (bp.visitedOnly || start.architecture === 'favela')) {
+        this.camera.flyToUV(start.x, start.y, {
+          distance: start.architecture === 'favela' ? 0.30 : 0.36,
+          pitch: 0.78, targetY: this._surfaceHeightAtUV(start.x, start.y),
+        });
+      }
+    }
 
     this._emit('worldLoaded', { world, state: { ...this.state } });
     return world;
@@ -244,6 +286,7 @@ export class MapEngine {
     }
     const res = syncAllSimWorld(this.world, allSimRunState, {
       actorId: options.actorId ?? null,
+      visitedOnly: options.visitedOnly,
       fogOfWar: options.fogOfWar ?? this.state.fogOfWar,
       size: options.size || 512,
       style: options.style || this.state.styleId || 'warroom',
@@ -264,6 +307,7 @@ export class MapEngine {
     this.state.timeOfDay = res.timeOfDay;
     this.state.fogOfWar = !!this.world.fogEnabled;
     if (res.fogChanged) {
+      if (this.world.blueprint.visitedOnly) this.clearSelection();
       this.renderer.refreshPolitical(this.state.selectedRealmId);
     } else if (res.diplomacyChanged) {
       this.renderer.refreshDiplomacy(this.state.selectedRealmId);
@@ -316,6 +360,7 @@ export class MapEngine {
   }
 
   setMode(modeId) {
+    if (this.world?.blueprint.visitedOnly) return;
     this.state.mapMode = modeId;
     if (modeId === 'fog') {
       if (this.world && !this.world.blueprint?.isAllSim) {
@@ -334,7 +379,26 @@ export class MapEngine {
     this._emit('stateChange', { ...this.state });
   }
 
+  setVisitedLocations(visitedIds, playerLocationId = null) {
+    if (!this.world) return;
+    applyVisits(this.world, visitedIds, playerLocationId);
+    this.state.mapMode = 'fog';
+    this.state.fogOfWar = true;
+    this.clearSelection();
+    this.renderer.refreshPolitical(this.state.selectedRealmId);
+    this._emit('stateChange', { ...this.state });
+  }
+
+  visitLocation(id) {
+    const places = this.world?.geopolitics.settlements;
+    if (!id || !places?.some(s => s.id === id || s.children?.some(c => c.id === id))) return false;
+    const history = this.world.blueprint.visitedIds || [];
+    this.setVisitedLocations([...history, ...places.filter(s => s.discovery === 'visited').map(s => s.id)], id);
+    return true;
+  }
+
   setFogOfWar(knownIds, visitedIds = [], playerLocationId = null) {
+    if (this.world?.blueprint.visitedOnly) return this.setVisitedLocations(visitedIds, playerLocationId);
     if (!this.world) return;
     this.world.fogField = computeFogField(this.world.terrain, this.world.geopolitics.settlements, {
       knownIds, visitedIds, playerLocationId,
@@ -396,7 +460,7 @@ export class MapEngine {
     if (patch.windAngle !== undefined) this.state.windAngle = Number(patch.windAngle) || 0;
     if (patch.reliefMultiplier !== undefined) this.state.reliefMultiplier = clamp(Number(patch.reliefMultiplier), 0.25, 2.0);
     if (patch.weather !== undefined) this.state.weather = patch.weather;
-    if (patch.fogOfWar !== undefined) this.state.fogOfWar = !!patch.fogOfWar;
+    if (patch.fogOfWar !== undefined && !this.world?.blueprint.visitedOnly) this.state.fogOfWar = !!patch.fogOfWar;
     for (const k of ['showClouds', 'showWeather', 'showBorders', 'showLabels', 'showRoutes']) {
       if (patch[k] !== undefined) this.state[k] = !!patch[k];
     }
@@ -483,7 +547,7 @@ export class MapEngine {
     if (!this.world) return 0.03;
     const { terrain } = this.world;
     const style = MAP_STYLES[this.state.styleId] || MAP_STYLES.skyrim;
-    const reliefScale = style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
+    const reliefScale = this.camera.flat ? 0 : style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
     const e = terrain.sampleElevation(clamp(u, 0, 1), clamp(v, 0, 1));
     const alt = Math.max(0, (e - terrain.seaLevel) / Math.max(0.001, 1 - terrain.seaLevel));
     return (alt > 0 ? Math.pow(alt, 1.22) * reliefScale : 0) + 0.015;
@@ -532,7 +596,7 @@ export class MapEngine {
       ? Math.round(((elev - terrain.seaLevel) / Math.max(0.001, 1 - terrain.seaLevel)) * 4800)
       : Math.round(((elev - terrain.seaLevel) / Math.max(0.001, terrain.seaLevel)) * 1800);
     const provIdx = geopolitics.provinceMap[idx];
-    const province = provIdx > 0 ? geopolitics.provinces[provIdx - 1] : null;
+    const province = provIdx > 0 && !this.world.blueprint.visitedOnly ? geopolitics.provinces[provIdx - 1] : null;
     const realm = province ? geopolitics.realms.find((r) => r.id === province.realmId) : null;
 
     return {
@@ -547,7 +611,7 @@ export class MapEngine {
 
   flyToSettlement(settlementId, distance = null) {
     const s = this.world?.geopolitics.settlements.find((x) => x.id === settlementId);
-    if (!s) return;
+    if (!s || (this.world.blueprint.visitedOnly && s.discovery !== 'visited')) return;
     this.selectSettlement(s.id);
     const targetDist = distance ?? (s.tier === 2 ? 0.24 : 0.31);
     const targetPitch = targetDist < 0.36 ? 0.78 : 0.68;
@@ -556,6 +620,7 @@ export class MapEngine {
   }
 
   flyToRealm(realmId, distance = 0.92) {
+    if (this.world?.blueprint.visitedOnly) return;
     const r = this.world?.geopolitics.realms.find((x) => x.id === realmId);
     if (!r) return;
     this.selectRealm(r.id);
@@ -577,6 +642,7 @@ export class MapEngine {
   // ======================== SELECTION & ROUTE PLANNER ========================
   selectSettlement(settlementId) {
     const s = this.world?.geopolitics.settlements.find((x) => x.id === settlementId) || null;
+    if (this.world?.blueprint.visitedOnly && s?.discovery !== 'visited') return;
     this.state.selectedSettlementId = s?.id || null;
     this.state.selectedProvinceIndex = s?.provinceIndex || 0;
     const realm = s ? this.world.geopolitics.realms.find((r) => r.id === s.realmId) : null;
@@ -585,11 +651,12 @@ export class MapEngine {
       this.state.selectedRealmIndex = realm.index;
       this.renderer.refreshDiplomacy(realm.id);
     }
-    const prov = s?.provinceIndex ? this.world.geopolitics.provinces[s.provinceIndex - 1] : null;
+    const prov = s?.provinceIndex && !this.world.blueprint.visitedOnly ? this.world.geopolitics.provinces[s.provinceIndex - 1] : null;
     this._emit('select', { kind: 'settlement', settlement: s, province: prov, realm });
   }
 
   selectProvince(provIndex) {
+    if (this.world?.blueprint.visitedOnly) return;
     if (!this.world || !provIndex) {
       this.clearSelection();
       return;
@@ -611,6 +678,7 @@ export class MapEngine {
   }
 
   selectRealm(realmId) {
+    if (this.world?.blueprint.visitedOnly) return;
     const realm = this.world?.geopolitics.realms.find((r) => r.id === realmId) || null;
     this.state.selectedRealmId = realm?.id || null;
     this.state.selectedRealmIndex = realm?.index || 0;
@@ -636,7 +704,7 @@ export class MapEngine {
       this._emit('routePlanned', null);
       return null;
     }
-    const res = this.world.geopolitics.findShortestSettlementPath(fromSettlementId, toSettlementId);
+    const res = this.world.geopolitics.findShortestSettlementPath(fromSettlementId, toSettlementId, this.world.blueprint.visitedOnly);
     this.state.plannedRoute = res;
     this.renderer.refreshRoutes(res?.routes || null);
     this._emit('routePlanned', res);
@@ -683,7 +751,7 @@ export class MapEngine {
       engine: 'ATLAS Map-Generator v2.0 (Strict Zero-Invention)',
       style: this.state.styleId,
       mode: this.state.mapMode,
-      blueprint,
+      blueprint: { ...blueprint, validation: undefined },
       summary: {
         realms: geopolitics.realms.map((r) => ({
           id: r.id, name: r.name, government: r.government, color: r.color,
@@ -716,10 +784,11 @@ export class MapEngine {
     const sy = clientY - rect.top;
 
     const marker = this.overlay.hitTestMarker(sx, sy, 20);
-    const settlement = this.overlay.hitTestSettlement(sx, sy, 20);
+    let settlement = this.overlay.hitTestSettlement(sx, sy, 20);
+    if (this.world.blueprint.visitedOnly && settlement?.discovery !== 'visited') settlement = null;
 
     const style = MAP_STYLES[this.state.styleId] || MAP_STYLES.skyrim;
-    const reliefScale = style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
+    const reliefScale = this.camera.flat ? 0 : style.reliefScale * (this.state.reliefMultiplier ?? 1.0);
     const hit = this.camera.screenToTerrain(sx, sy, this.world.terrain, reliefScale);
     if (!hit) return { sx, sy, marker, settlement, hit: null, province: null, realm: null, shrouded: false };
 
@@ -735,9 +804,9 @@ export class MapEngine {
     if (fogActive && this.world.fogField && this.world.fogField[idx] < 0.25) {
       return {
         sx, sy,
-        marker,
+        marker: null,
         settlement: null,
-        hit,
+        hit: this.world.blueprint.visitedOnly ? null : hit,
         province: null,
         realm: null,
         elevationMeters: 0,
@@ -749,7 +818,7 @@ export class MapEngine {
     }
 
     const provIdx = geopolitics.provinceMap[idx];
-    const province = provIdx > 0 ? geopolitics.provinces[provIdx - 1] : null;
+    const province = provIdx > 0 && !this.world.blueprint.visitedOnly ? geopolitics.provinces[provIdx - 1] : null;
     const realm = province ? geopolitics.realms.find((r) => r.id === province.realmId) : null;
     const altM = hit.elevation > terrain.seaLevel
       ? Math.round(((hit.elevation - terrain.seaLevel) / Math.max(0.001, 1 - terrain.seaLevel)) * 4800)

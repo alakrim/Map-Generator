@@ -505,7 +505,8 @@ export class WebGLMapRenderer {
     const light = computeLighting(state.timeOfDay, style);
     const reliefScale = style.reliefScale * (state.reliefMultiplier ?? 1.0);
     const mapModeIdx = MODE_INDEX[state.mapMode] ?? 0;
-    const fogActive = state.mapMode === 'fog' || !!state.fogOfWar ? 1.0 : 0.0;
+    const blackout = this.world.blueprint.visitedOnly;
+    const fogActive = blackout ? 2.0 : state.mapMode === 'fog' || !!state.fogOfWar ? 1.0 : 0.0;
 
     const windAngle = state.windAngle ?? 0.42;
     const windSpeed = (state.windSpeed ?? 1.0) * 0.016;
@@ -514,7 +515,8 @@ export class WebGLMapRenderer {
     const windX = windDx * state.elapsedSec * windSpeed;
     const windY = windDy * state.elapsedSec * windSpeed;
 
-    gl.clearColor(light.fogColor[0], light.fogColor[1], light.fogColor[2], 1.0);
+    if (blackout) gl.clearColor(0, 0, 0, 1);
+    else gl.clearColor(light.fogColor[0], light.fogColor[1], light.fogColor[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     // 1. PASS 1: Atmospheric Sky & Starfield Backdrop
@@ -528,7 +530,7 @@ export class WebGLMapRenderer {
     gl.uniform1f(su.uPaperGrain, style.paperGrain);
     gl.uniform1f(su.uTime, state.elapsedSec);
     gl.bindVertexArray(this.emptyVao);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!blackout) gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // Bind World Data Textures + Precomputed Tileable Noise & Mipmapped Detail Atlases
     const tp = this.texPack;
@@ -562,7 +564,7 @@ export class WebGLMapRenderer {
     gl.uniform1f(sku.uPaperGrain, style.paperGrain);
     gl.uniform1i(sku.uStyleMode, style.shaderMode);
     gl.bindVertexArray(this.skirtMesh.vao);
-    gl.drawElements(gl.TRIANGLES, this.skirtMesh.indexCount, gl.UNSIGNED_SHORT, 0);
+    if (!blackout) gl.drawElements(gl.TRIANGLES, this.skirtMesh.indexCount, gl.UNSIGNED_SHORT, 0);
 
     // 2. PASS 2: Camera-Focused 3D Displaced Relief Terrain + Organic Cities + Voronoi Farmlands + fwidth() Borders
     gl.useProgram(this.terrainProg.prog);
@@ -657,7 +659,7 @@ export class WebGLMapRenderer {
     }
 
     // 3. PASS 3: Real-Time Volumetric Moving Clouds (Skyrim Dive-Through & Chinese Valley Cloud-Sea!)
-    if (state.showClouds !== false && (effCloudDensity > 0.02 || fogActive > 0.5)) {
+    if (!blackout && state.showClouds !== false && (effCloudDensity > 0.02 || fogActive > 0.5)) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
@@ -704,7 +706,7 @@ export class WebGLMapRenderer {
     // 4. PASS 4: 3D Atmospheric Weather Particles (Snow, Embers, Storm, Mist, Sand)
     const weatherKey = state.weather ?? this.world.blueprint?.climate?.weather ?? 'clouds';
     const wCfg = WEATHER_CONFIG[weatherKey] || WEATHER_CONFIG.clouds;
-    if (state.showWeather !== false && wCfg.type > 0 && wCfg.opacity > 0.01) {
+    if (!blackout && state.showWeather !== false && wCfg.type > 0 && wCfg.opacity > 0.01) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);

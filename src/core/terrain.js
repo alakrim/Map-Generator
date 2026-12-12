@@ -171,6 +171,55 @@ function archetypeHeight(landform, nx, ny, noiseA, noiseB) {
   }
 }
 
+// Best-candidate sampling keeps open channels between the main islands.
+// Authored anchors and radii override the procedural layout.
+function planIslands(bp) {
+  const sources = bp.islands || [];
+  const count = sources.length || bp.islandCount;
+  if (count == null) return [];
+  if (!Number.isInteger(count) || count < 1 || count > 32) throw new RangeError('Choose 1–32 islands.');
+  const random = createRng(bp.seed ^ 0x7f45a);
+  const plan = [];
+  for (let i = 0; i < count; i++) {
+    const source = sources[i] || {};
+    let anchor = source.anchor;
+    if (!anchor) {
+      let best = -1;
+      for (let j = 0; j < 72; j++) {
+        const x = random.range(0.10, 0.90), y = random.range(0.10, 0.90);
+        const gap = Math.min(1.9 * Math.min(x, y, 1 - x, 1 - y),
+          ...plan.map(p => Math.hypot(x - p.x, y - p.y)));
+        if (gap > best) { anchor = { x, y }; best = gap; }
+      }
+    }
+    const { x, y } = anchor;
+    if (![x, y].every(v => Number.isFinite(v) && v > 0 && v < 1)) throw new RangeError('Island anchors must be inside the map.');
+    plan.push({ x, y, name: source.name, radius: source.radius, phase: random.range(0, Math.PI * 2) });
+  }
+  for (const p of plan) {
+    const gap = Math.min(...plan.filter(q => q !== p).map(q => Math.hypot(p.x - q.x, p.y - q.y)));
+    p.radius ??= Math.min(p.x, p.y, 1-p.x, 1-p.y, gap * 0.49) * random.range(0.68, 0.96);
+    if (!(p.radius > 0 && p.radius <= 0.5)) throw new RangeError('Island radius must be positive and at most 0.5.');
+  }
+  return plan;
+}
+
+function islandHeight(plan, u, v, sea, relief, detail) {
+  let height = sea - 0.39;
+  for (const p of plan) {
+    const dx = (u - p.x) / p.radius, dy = (v - p.y) / p.radius;
+    const d = Math.hypot(dx, dy);
+    if (d > 1.65) continue;
+    const a = Math.atan2(dy, dx);
+    const coast = clamp(0.79 + 0.13 * Math.sin(2*a + p.phase) + 0.085 * Math.sin(5*a - p.phase)
+      + 0.06 * Math.sin(9*a + p.phase) + 0.13 * detail, 0.42, 1);
+    // Keep the coastline independent of inland peaks and climate.
+    const slope = d < coast ? clamp(0.12 + relief * 0.54, 0.12, 0.64) : 0.42;
+    height = Math.max(height, sea + (coast - d) * slope);
+  }
+  return height;
+}
+
 export function generateTerrain(blueprint, { size = 512 } = {}) {
   const w = size;
   const h = size;
@@ -201,6 +250,7 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
   const features = blueprint.terrainFeatures || [];
   const realms = blueprint.realms || [];
 
+  const islands = landform === 'archipelago' ? planIslands(blueprint) : [];
   const ridgeAngle = rng.range(0, Math.PI);
   const cosA = Math.cos(ridgeAngle);
   const sinA = Math.sin(ridgeAngle);
@@ -304,6 +354,7 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
         elev = lerp(elev, seaLevel * 0.28, t);
       }
 
+      if (islands.length) elev = islandHeight(islands, uvX, uvY, seaLevel, elev, fine);
       elevation[idx] = Math.max(0.02, elev);
     }
   }
@@ -314,7 +365,7 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
   const landRatio = landCount / n;
   const targetMin = landform === 'archipelago' ? 0.24 : landform === 'plains_heartland' ? 0.44 : 0.34;
   const targetMax = landform === 'pangaea' || landform === 'mountain_basin' || landform === 'karst_peaks' || landform === 'plains_heartland' ? 0.60 : 0.49;
-  if (landRatio < targetMin || landRatio > targetMax) {
+  if (!islands.length && (landRatio < targetMin || landRatio > targetMax)) {
     const sorted = Float32Array.from(elevation).sort();
     const desiredRatio = clamp(landRatio, targetMin + 0.04, targetMax - 0.03);
     const pivot = sorted[Math.floor((1 - desiredRatio) * (n - 1))];
@@ -744,7 +795,9 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
   }
 
   // Place ONLY explicitly named geographic features & water bodies from user instructions
-  const geographicLabels = [];
+  const geographicLabels = islands.filter(p => p.name).map(({ name, x, y }) => ({
+    name, x, y, kind: 'island', elevation: elevation[Math.round(y*(h-1))*w + Math.round(x*(w-1))],
+  }));
   for (const f of features) {
     if (!f.name || !f.anchor) continue;
     if (f.kind === 'sea' || f.kind === 'bay') continue;
@@ -944,6 +997,7 @@ export function generateTerrain(blueprint, { size = 512 } = {}) {
     waterfalls,
     wildLandmarks,
     seaOrnaments,
+    islands,
     geographicLabels,
     waterLabels,
     sampleElevation,

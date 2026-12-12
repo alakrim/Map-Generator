@@ -18,6 +18,12 @@ import {
 
 const $ = (id) => document.getElementById(id);
 
+// Escape authored names, IDs and lore wherever Studio uses HTML templates.
+function escapeHtml(value) {
+  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+
 function formatHour(h) {
   const norm = ((h % 24) + 24) % 24;
   const hh = Math.floor(norm);
@@ -75,6 +81,7 @@ function buildCurrentSpecOptions({ randomizeSeed = false } = {}) {
     $('seed-input').value = seed;
   }
   const opts = {
+    gameDefaults: true,
     seed: seed ? (Number(seed) || seed) : undefined,
     landform: $('spec-landform').value || undefined,
     climateId: $('spec-climate').value || undefined,
@@ -92,8 +99,21 @@ function buildCurrentSpecOptions({ randomizeSeed = false } = {}) {
 function updateSpecStatusHints() {
   const prompt = $('prompt-input').value.trim();
   const opts = buildCurrentSpecOptions();
-  const res = engine.validateTextSpec(prompt, opts);
+  let res;
+  try {
+    res = engine.validateTextSpec(prompt, opts);
+  } catch (error) {
+    $('game-hint').textContent = error.message;
+    return;
+  }
+  $('game-hint').textContent = prompt
+    ? [res.blueprint.landform, res.blueprint.climateId, res.blueprint.style, res.blueprint.architecture,
+       res.blueprint.visitedOnly && 'Visited only'].filter(Boolean).join(' · ') || 'Choose the required fields below.'
+    : 'Try “seven pirate islands” or paste a JSON map spec. New Blank clears preset overrides.';
   const bp = res.blueprint;
+  if (bp.visitedOnly && !bp.settlements.length && !bp.requestedCityCount) {
+    $('game-hint').textContent = 'Name a starting place, for example “A mystery in the town of Greyhaven”.';
+  }
 
   const updateHint = (hintId, selectedVal, detectedVal, optional = false) => {
     const el = $(hintId);
@@ -212,7 +232,7 @@ function renderExplicitRealms() {
     const r = explicitRealms[i];
     const tag = document.createElement('span');
     tag.className = 'realm-tag';
-    tag.innerHTML = `<span>${r.name}${r.direction ? ` (${r.direction})` : ''}</span><button type="button" aria-label="Remove ${r.name}">✕</button>`;
+    tag.innerHTML = `<span>${escapeHtml(r.name)}${r.direction ? ` (${escapeHtml(r.direction)})` : ''}</span><button type="button" aria-label="Remove ${escapeHtml(r.name)}">✕</button>`;
     tag.querySelector('button').addEventListener('click', () => {
       explicitRealms.splice(i, 1);
       renderExplicitRealms();
@@ -258,7 +278,7 @@ function renderStyleGallery() {
     btn.dataset.style = s.id;
     btn.innerHTML = `
       <div class="style-swatches">${s.swatch.map((c) => `<span style="background:${c}"></span>`).join('')}</div>
-      <div class="style-card-name">${s.name}</div>
+      <div class="style-card-name">${escapeHtml(s.name)}</div>
       <div class="style-card-tag">${s.tagline}</div>
     `;
     btn.addEventListener('click', () => engine.setStyle(s.id));
@@ -269,7 +289,8 @@ function renderStyleGallery() {
 function renderPresets() {
   const wrap = $('preset-list');
   wrap.innerHTML = '';
-  for (const p of WORLD_PRESETS) {
+  const examples = WORLD_PRESETS.slice().sort((a, b) => Number(b.prompt.startsWith('{')) - Number(a.prompt.startsWith('{')));
+  for (const p of examples) {
     const btn = document.createElement('button');
     btn.className = `preset-card${p.id === activePresetId ? ' active' : ''}`;
     btn.dataset.presetId = p.id;
@@ -317,7 +338,7 @@ function loadPreset(preset) {
       scope: preset.scope,
       urbanDensity: preset.urbanDensity || undefined,
       reliefProfile: preset.reliefProfile || undefined,
-      connectSettlements: !!preset.connectSettlements,
+      connectSettlements: preset.connectSettlements,
       autoStyle: true,
       mode: preset.mode || null,
     });
@@ -332,6 +353,8 @@ function loadPreset(preset) {
 
 function syncUIState() {
   const st = engine.state;
+  const mystery = engine.world?.blueprint.visitedOnly;
+  $('btn-visit').hidden = !mystery || !engine.world.geopolitics.settlements.some(s => s.discovery === 'unknown');
   const style = MAP_STYLES[st.styleId] || MAP_STYLES.skyrim;
   document.body.dataset.uiTheme = style.uiTheme || 'dark';
 
@@ -339,6 +362,7 @@ function syncUIState() {
     el.classList.toggle('active', el.dataset.style === st.styleId);
   });
   document.querySelectorAll('#quick-modes .pill-btn').forEach((el) => {
+    el.disabled = !!mystery && el.dataset.mode !== 'fog';
     el.classList.toggle('active', el.dataset.mode === st.mapMode);
   });
 
@@ -376,7 +400,9 @@ function renderAtlasIndex(filter = '') {
 
   const rWrap = $('realm-index');
   rWrap.innerHTML = '';
-  if (realms.length === 0) {
+  if (engine.world.blueprint.visitedOnly) {
+    rWrap.textContent = 'Visited places only';
+  } else if (realms.length === 0) {
     rWrap.innerHTML = '<p class="small-copy">Pure physical map — 0 territories declared.</p>';
   } else {
     for (const r of realms) {
@@ -390,10 +416,10 @@ function renderAtlasIndex(filter = '') {
       btn.className = 'index-row';
       btn.innerHTML = `
         <span class="index-left">
-          <span class="swatch-dot" style="background:${r.color}"></span>
-          <strong>${r.name}</strong>
+          <span class="swatch-dot" style="background:${escapeHtml(r.color)}"></span>
+          <strong>${escapeHtml(r.name)}</strong>
         </span>
-        <span class="index-meta">${meta}</span>
+        <span class="index-meta">${escapeHtml(meta)}</span>
       `;
       btn.addEventListener('click', () => engine.flyToRealm(r.id));
       rWrap.appendChild(btn);
@@ -430,10 +456,10 @@ function renderAtlasIndex(filter = '') {
         btn.className = 'index-row';
         btn.innerHTML = `
           <span class="index-left">
-            <span class="swatch-dot" style="background:${r?.color || '#d7a64a'}"></span>
-            <strong>${s.isPlayerHere ? '★ ' : ''}${s.name}</strong>
+            <span class="swatch-dot" style="background:${escapeHtml(r?.color || '#d7a64a')}"></span>
+            <strong>${s.isPlayerHere ? '★ ' : ''}${escapeHtml(s.name)}</strong>
           </span>
-          <span class="index-meta">${meta}</span>
+          <span class="index-meta">${escapeHtml(meta)}</span>
         `;
         btn.addEventListener('click', () => engine.flyToSettlement(s.id));
         sWrap.appendChild(btn);
@@ -461,7 +487,7 @@ function renderDossier(payload) {
 
   $('dossier-swatch').style.background = realm?.color || '#d7a64a';
 
-  const makeMetric = (label, val) => `<div class="metric-box"><span class="metric-label">${label}</span><span class="metric-val">${val}</span></div>`;
+  const makeMetric = (label, val) => `<div class="metric-box"><span class="metric-label">${label}</span><span class="metric-val">${escapeHtml(val)}</span></div>`;
 
   if (settlement) {
     $('dossier-kind').textContent = `${settlement.kind.toUpperCase()}${settlement.isPlayerHere ? ' · YOU ARE HERE' : ''}${settlement.discovery === 'known' ? ' · RUMORED' : ''}`;
@@ -517,7 +543,7 @@ function renderDossier(payload) {
   const extra = $('dossier-extra');
   extra.innerHTML = '';
 
-  if (realm) {
+  if (realm && !engine.world.blueprint.visitedOnly) {
     const relEntries = Object.entries(realm.relations || {}).filter(([, v]) => v && v !== 'neutral');
     if (relEntries.length) {
       const h = document.createElement('div');
@@ -532,7 +558,7 @@ function renderDossier(payload) {
         if (!other) continue;
         const chip = document.createElement('button');
         chip.className = `diplo-chip ${rel}`;
-        chip.innerHTML = `<span class="swatch-dot" style="background:${other.color}"></span>${other.name} · ${rel.toUpperCase()}`;
+        chip.innerHTML = `<span class="swatch-dot" style="background:${escapeHtml(other.color)}"></span>${escapeHtml(other.name)} · ${escapeHtml(rel.toUpperCase())}`;
         chip.addEventListener('click', () => {
           engine.setMode('diplomacy');
           engine.flyToRealm(other.id);
@@ -554,7 +580,7 @@ function renderDossier(payload) {
     const sel = document.createElement('select');
     sel.innerHTML = `<option value="">Measure route to…</option>` + settlements
       .filter((x) => x.id !== settlement.id && (!engine.state.fogOfWar || x.discovery !== 'unknown'))
-      .map((x) => `<option value="${x.id}"${engine.state.plannedRoute?.toId === x.id ? ' selected' : ''}>${x.name} (${x.kind})</option>`)
+      .map((x) => `<option value="${escapeHtml(x.id)}"${engine.state.plannedRoute?.toId === x.id ? ' selected' : ''}>${escapeHtml(x.name)} (${escapeHtml(x.kind)})</option>`)
       .join('');
     sel.addEventListener('change', () => {
       if (!sel.value) engine.clearRoute();
@@ -586,7 +612,7 @@ function renderDossier(payload) {
         if (!other || (engine.state.fogOfWar && other.discovery === 'unknown')) continue;
         const b = document.createElement('button');
         b.className = 'index-row';
-        b.innerHTML = `<strong>${other.name}</strong><span class="index-meta">${r.kind} · ${formatTravelTime(r.travelMinutes)}</span>`;
+        b.innerHTML = `<strong>${escapeHtml(other.name)}</strong><span class="index-meta">${escapeHtml(r.kind)} · ${formatTravelTime(r.travelMinutes)}</span>`;
         b.addEventListener('click', () => {
           engine.planRoute(settlement.id, other.id);
           engine.flyToSettlement(other.id, 0.58);
@@ -597,19 +623,27 @@ function renderDossier(payload) {
     }
   }
 
-  const districts = settlement?.children?.length ? settlement.children : settlement?.quarters;
+  const allDistricts = settlement?.children?.length ? settlement.children : settlement?.quarters;
+  const districts = engine.world.blueprint.visitedOnly
+    ? allDistricts?.filter(d => engine.world.blueprint.visitedIds.includes(d.id)) : allDistricts;
   if (districts?.length) {
     const ih = document.createElement('div');
     ih.className = 'section-heading';
-    ih.textContent = settlement.children?.length ? 'Local Districts (AllSim)' : 'City Quarters (Close-Up Detail)';
+    ih.textContent = settlement.children?.length ? 'Local Districts' : 'City Quarters (Close-Up Detail)';
     extra.appendChild(ih);
     const ul = document.createElement('div');
     ul.className = 'index-list';
     for (const child of districts) {
       const div = document.createElement('div');
       div.className = 'index-row';
-      div.innerHTML = `<strong>${child.name}</strong><span class="index-meta">${child.type || 'quarter'}</span>`;
+      div.innerHTML = `<strong>${escapeHtml(child.name)}</strong><span class="index-meta">${escapeHtml(child.type || 'quarter')}</span>`;
       ul.appendChild(div);
+      if (child.lore || child.description) {
+        const lore = document.createElement('p');
+        lore.className = 'small-copy';
+        lore.textContent = child.lore || child.description;
+        ul.appendChild(lore);
+      }
     }
     extra.appendChild(ul);
     const zoomBtn = document.createElement('button');
@@ -623,9 +657,10 @@ function renderDossier(payload) {
 
 // ---------------- ENGINE EVENTS ----------------
 engine.on('worldLoaded', ({ world }) => {
-  $('world-title-badge').textContent = `${world.blueprint.title}${world.blueprint.subtitle ? ` · ${world.blueprint.subtitle}` : ''}`;
+  $('world-title-badge').textContent = `${engine.camera.flat ? '2D · ' : ''}${world.blueprint.title}${world.blueprint.subtitle ? ` · ${world.blueprint.subtitle}` : ''}`;
   syncUIState();
   renderAtlasIndex($('atlas-search').value);
+  selectedTarget = null;
   $('dossier-card').hidden = true;
 });
 
@@ -676,6 +711,7 @@ engine.glCanvas.addEventListener('pointerleave', () => {
 
 engine.on('hover', (info) => {
   isCursorOverMap = true;
+  if (info?.shrouded) return updateTelemetryUI(info);
   if (!info || !info.hit) {
     updateTelemetryUI(engine.getCenterTelemetry());
     return;
@@ -753,7 +789,14 @@ function triggerForge({ randomizeSeed = false } = {}) {
   activePresetId = null;
   renderPresets();
 
-  const res = engine.loadFromText(prompt, opts);
+  let res;
+  try {
+    res = engine.loadFromText(prompt, opts);
+  } catch (error) {
+    $('game-hint').textContent = error.message;
+    showToast('Check the map instructions');
+    return;
+  }
   if (!res.ok) {
     renderValidationErrors(res.missing);
     showToast(`Missing ${res.missing.length} mandatory parameter${res.missing.length === 1 ? '' : 's'}`);
@@ -764,6 +807,11 @@ function triggerForge({ randomizeSeed = false } = {}) {
   showToast(`Forged ${res.world.blueprint.title}`);
 }
 
+$('btn-visit').addEventListener('click', () => {
+  const next = engine.world?.geopolitics.settlements.find(s => s.discovery === 'unknown');
+  if (next && engine.visitLocation(next.id)) engine.flyToSettlement(next.id, 0.36);
+});
+
 $('btn-forge').addEventListener('click', () => triggerForge({ randomizeSeed: false }));
 $('btn-variant').addEventListener('click', () => triggerForge({ randomizeSeed: true }));
 $('prompt-input').addEventListener('keydown', (e) => {
@@ -773,8 +821,7 @@ $('prompt-input').addEventListener('keydown', (e) => {
   }
 });
 
-$('btn-clear-spec').addEventListener('click', () => {
-  $('prompt-input').value = '';
+function resetOverrides() {
   $('seed-input').value = '';
   $('spec-landform').value = '';
   $('spec-climate').value = '';
@@ -788,6 +835,16 @@ $('btn-clear-spec').addEventListener('click', () => {
   renderExplicitRealms();
   renderPresets();
   clearValidationErrors();
+}
+
+$('prompt-input').addEventListener('beforeinput', ({ target }) => {
+  // Replacing an entire example should not silently reuse its climate, style or density.
+  if (activePresetId && target.selectionStart === 0 && target.selectionEnd === target.value.length) resetOverrides();
+});
+
+$('btn-clear-spec').addEventListener('click', () => {
+  $('prompt-input').value = '';
+  resetOverrides();
   updateSpecStatusHints();
   $('prompt-input').focus();
   showToast('Blank spec ready — mandatory fields will be verified before forging');
@@ -897,6 +954,7 @@ $('btn-dl-png').addEventListener('click', () => {
 $('btn-dl-json').addEventListener('click', () => {
   const blob = new Blob([engine.exportBlueprintJSON()], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
   a.href = url;
   a.download = `${(engine.world?.blueprint?.title || 'atlas-world').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
   a.click();

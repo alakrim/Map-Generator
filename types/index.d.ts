@@ -56,7 +56,34 @@ export interface RealmSpec {
   mountainPreference?: boolean;
 }
 
+export type Architecture = 'medieval' | 'favela';
+export interface DistrictSpec {
+  id?: string;
+  name: string;
+  type?: string;
+  lore?: string;
+  description?: string;
+}
+
+export interface IslandSpec {
+  name?: string;
+  anchor?: { x: number; y: number };
+  radius?: number;
+}
+
+export interface DistrictPlan {
+  radius: number;
+  buildings: Array<{ x: number; y: number; rotation: number; width: number; depth: number; floors: number; tone: number; detail: number }>;
+  paths: Array<Array<{ x: number; y: number }>>;
+  wall: Array<{ x: number; y: number }>;
+}
+
 export interface SettlementSpec {
+  architecture?: Architecture;
+  mountain?: boolean;
+  direction?: string;
+  lore?: string;
+  districts?: DistrictSpec[];
   id: string;
   name: string;
   kind?: 'capital' | 'city' | 'port' | 'fortress' | 'citadel' | 'sanctuary' | 'abbey' | 'town' | 'village' | 'hamlet' | 'mill' | 'watchtower' | 'mine' | 'inn' | 'ruin';
@@ -77,6 +104,14 @@ export interface SettlementSpec {
 }
 
 export interface MapBlueprint {
+  architecture?: Architecture | null;
+  visitedOnly?: boolean;
+  visitedIds?: string[];
+  playerLocationId?: string | null;
+  islandCount?: number | null;
+  islands?: IslandSpec[];
+  connectSettlements?: boolean;
+  requestedCityCount?: number;
   title: string;
   prompt?: string;
   seed: number;
@@ -119,6 +154,7 @@ export interface MapBlueprint {
 }
 
 export interface TerrainData {
+  islands: Array<{ name?: string; x: number; y: number; radius: number; phase: number }>;
   width: number;
   height: number;
   seaLevel: number;
@@ -144,7 +180,7 @@ export interface GeopoliticsData {
   height: number;
   realms: Array<RealmSpec & { index: number; provinceCount: number; label?: { x: number; y: number; points?: Array<{ x: number; y: number }> } }>;
   provinces: Array<{ index: number; name: string; realmId: string | null; realmIndex: number; area: number; cx: number; cy: number; capitalSettlementId: string | null }>;
-  settlements: Array<SettlementSpec & { x: number; y: number; tier: number; provinceIndex: number; cityRadiusUv?: number; roadAngles?: number[]; quarters?: Array<{ name: string; x: number; y: number; kind?: string }> }>;
+  settlements: Array<SettlementSpec & { x: number; y: number; tier: number; provinceIndex: number; district?: DistrictPlan; cityRadiusUv?: number; roadAngles?: number[]; quarters?: Array<DistrictSpec & { x: number; y: number; kind?: string }> }>;
   routes: Array<{ id: string; fromId: string; toId: string; kind: 'road' | 'sea' | 'pass' | 'lane'; tier: number; travelMinutes: number; discovered?: boolean; points: Array<{ x: number; y: number }> }>;
   bridges?: Array<{ x: number; y: number; angle: number; routeKind: string }>;
   provinceMap: Uint16Array;
@@ -155,7 +191,7 @@ export interface GeopoliticsData {
   urbanCore: Float32Array;
   farmField: Float32Array;
   roadMask: Float32Array;
-  findShortestSettlementPath(fromId: string, toId: string): { path: string[]; routes: GeopoliticsData['routes']; totalMinutes: number } | null;
+  findShortestSettlementPath(fromId: string, toId: string, discoveredOnly?: boolean): { path: string[]; routes: GeopoliticsData['routes']; totalMinutes: number } | null;
 }
 
 export interface WorldData {
@@ -385,8 +421,8 @@ export declare class MapEngine {
   loadWorld(world: WorldData, options?: { applySuggestedStyle?: boolean; resetCamera?: boolean; mode?: MapModeId | null }): WorldData;
   loadBlueprint(blueprint: MapBlueprint, options?: Record<string, unknown>): { ok: boolean; world?: WorldData; missing?: MissingFieldSpec[]; blueprint: MapBlueprint };
   loadFromText(text: string, options?: Record<string, unknown>): { ok: boolean; world?: WorldData; missing?: MissingFieldSpec[]; blueprint: MapBlueprint };
-  loadAllSim(allSimRunState: AllSimRunState, options?: { actorId?: string | null; fogOfWar?: boolean; size?: number; style?: MapStyleId; autoStyle?: boolean; focusPlayer?: boolean }): WorldData;
-  syncAllSim(allSimRunState: AllSimRunState, options?: { actorId?: string | null; fogOfWar?: boolean; size?: number; style?: MapStyleId; autoStyle?: boolean; resetCamera?: boolean; focusPlayer?: boolean; focusDistance?: number }): SyncAllSimResult;
+  loadAllSim(allSimRunState: AllSimRunState, options?: { actorId?: string | null; visitedOnly?: boolean; fogOfWar?: boolean; size?: number; style?: MapStyleId; autoStyle?: boolean; focusPlayer?: boolean }): WorldData;
+  syncAllSim(allSimRunState: AllSimRunState, options?: { actorId?: string | null; visitedOnly?: boolean; fogOfWar?: boolean; size?: number; style?: MapStyleId; autoStyle?: boolean; resetCamera?: boolean; focusPlayer?: boolean; focusDistance?: number }): SyncAllSimResult;
 
   updateTerritories(mutatorFn: (geopolitics: GeopoliticsData, terrain: TerrainData) => void): void;
   updateRelations(realmId: string, relationsMap?: Record<string, string>): void;
@@ -394,6 +430,8 @@ export declare class MapEngine {
   registerStyle(styleDef: MapStyleDefinition): MapStyleDefinition;
   setStyle(styleId: MapStyleId): void;
   setMode(modeId: MapModeId): void;
+  visitLocation(id: string): boolean;
+  setVisitedLocations(visitedIds: string[], playerLocationId?: string | null): void;
   setFogOfWar(knownIds: string[], visitedIds?: string[], playerLocationId?: string | null): void;
   setTimeOfDay(hours: number): void;
   setCloudDensity(val: number): void;
@@ -447,6 +485,8 @@ export declare class AtlasMapElement extends HTMLElement {
   customPaths: CustomPath[];
   customZones: CustomZone[];
 
+  visitLocation: MapEngine['visitLocation'];
+  setVisitedLocations: MapEngine['setVisitedLocations'];
   loadFromText: MapEngine['loadFromText'];
   loadBlueprint: MapEngine['loadBlueprint'];
   loadAllSim: MapEngine['loadAllSim'];
@@ -478,10 +518,10 @@ export declare function validateMapSpec(blueprint: Partial<MapBlueprint>): SpecV
 export declare function generateTerrain(blueprint: MapBlueprint, options?: { size?: number }): TerrainData;
 export declare function generateGeopolitics(blueprint: MapBlueprint, terrain: TerrainData): GeopoliticsData;
 export declare function recomputeBorderFields(geopolitics: GeopoliticsData, terrain: TerrainData): void;
-export declare function fromAllSimState(S: AllSimRunState, options?: { actorId?: string | null; fogOfWar?: boolean; size?: number; style?: MapStyleId }): WorldData;
-export declare function syncAllSimWorld(world: WorldData, S: AllSimRunState, options?: { actorId?: string | null; fogOfWar?: boolean; size?: number; style?: MapStyleId }): SyncAllSimResult;
+export declare function fromAllSimState(S: AllSimRunState, options?: { actorId?: string | null; visitedOnly?: boolean; fogOfWar?: boolean; size?: number; style?: MapStyleId }): WorldData;
+export declare function syncAllSimWorld(world: WorldData, S: AllSimRunState, options?: { actorId?: string | null; visitedOnly?: boolean; fogOfWar?: boolean; size?: number; style?: MapStyleId }): SyncAllSimResult;
 export declare function resolveTopLocationId(locId: string, allLocs: Record<string, { parentId?: string | null }>): string | null;
-export declare function computeFogField(terrain: TerrainData, settlements: GeopoliticsData['settlements'], options?: { knownIds?: string[]; visitedIds?: string[]; playerLocationId?: string | null }): Float32Array;
+export declare function computeFogField(terrain: TerrainData, settlements: GeopoliticsData['settlements'], options?: { visitedOnly?: boolean; knownIds?: string[]; visitedIds?: string[]; playerLocationId?: string | null }): Float32Array;
 export declare function registerStyle(styleDef: MapStyleDefinition): MapStyleDefinition;
 export declare function registerAtlasElement(tagName?: string): boolean;
 export declare function formatTravelTime(minutes: number | null | undefined): string;

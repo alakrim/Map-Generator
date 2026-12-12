@@ -95,11 +95,11 @@ function embedAllSimLocations(topLocations, seed) {
  *   0.52 = heard of / rumored outline
  *   0.0 = Terra Incognita (covered in drifting fog/clouds)
  */
-export function computeFogField(terrain, settlements, { knownIds = null, visitedIds = null, playerLocationId = null } = {}) {
+export function computeFogField(terrain, settlements, { knownIds = null, visitedIds = null, playerLocationId = null, visitedOnly = false } = {}) {
   const { width: w, height: h } = terrain;
   const fog = new Float32Array(w * h);
 
-  if (!knownIds && !visitedIds) {
+  if (!visitedOnly && !knownIds && !visitedIds) {
     fog.fill(1.0);
     return fog;
   }
@@ -114,10 +114,19 @@ export function computeFogField(terrain, settlements, { knownIds = null, visited
   for (const s of settlements) {
     const isVisited = visited.has(s.id) || visited.has(s.allSimLocationId);
     const isKnown = known.has(s.id) || known.has(s.allSimLocationId);
-    if (!isKnown) continue;
+    if (visitedOnly ? !isVisited : !isKnown) continue;
 
     const peakVal = isVisited ? 1.0 : 0.58;
-    const rad = isVisited ? w * 0.20 : w * 0.13;
+    let rad = isVisited ? w * 0.20 : w * 0.13;
+    if (visitedOnly) {
+      rad = w * 0.06;
+      // Do not uncover an adjacent unvisited site, even on dense maps.
+      for (const other of settlements) {
+        if (visited.has(other.id) || visited.has(other.allSimLocationId)) continue;
+        rad = Math.min(rad, Math.hypot(s.px - other.px, s.py - other.py) * 0.60);
+      }
+      rad = Math.max(1, rad);
+    }
     const r2 = rad * rad;
     const cx = s.px;
     const cy = s.py;
@@ -191,7 +200,8 @@ function collectAllSimKnowledge(S, actorId, allLocs, topLocations) {
 /**
  * Convert an AllSim Run state (`S`) into a complete ATLAS World ready for WebGL rendering!
  */
-export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512, style = 'warroom' } = {}) {
+export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512, style = 'warroom', visitedOnly = false } = {}) {
+  if (visitedOnly) fogOfWar = true;
   const seed = Number(S?.meta?.seed) || hashString(S?.meta?.id || S?.overview?.title || 'allsim');
   const allLocs = S?.geography?.locations || {};
   const tagBlob = Object.values(allLocs).flatMap((l) => l.tags || []).join(' ');
@@ -295,6 +305,7 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
 
   // Map AllSim top-level locations into ATLAS settlements (resolving multi-level player location & discovery!)
   const { activeActorId, playerTopLoc, knownSet, visitedSet } = collectAllSimKnowledge(S, actorId, allLocs, topLocations);
+  if (visitedOnly) for (const id of knownSet) if (!visitedSet.has(id)) knownSet.delete(id);
 
   const settlements = Object.entries(topLocations).map(([locId, loc], idx) => {
     const stRec = settlementByLocId.get(locId);
@@ -352,6 +363,9 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
   // Build customized AllSim Blueprint (strictly explicit settlements — zero non-AllSim additions!)
   const blueprint = {
     ...baseBlueprint,
+    visitedOnly,
+    visitedIds: [...visitedSet],
+    playerLocationId: playerTopLoc,
     title: S?.overview?.title || S?.meta?.name || baseBlueprint.title,
     subtitle: `${S?.overview?.era || 'AllSim World'} · ${settlements.length} Places · ${realms.length} Factions`,
     style,
@@ -396,7 +410,7 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
 
   const fogField = fogOfWar
     ? computeFogField(terrain, geopolitics.settlements, {
-      knownIds: [...knownSet],
+      visitedOnly, knownIds: [...knownSet],
       visitedIds: [...visitedSet],
       playerLocationId: playerTopLoc,
     })
@@ -417,7 +431,8 @@ export function fromAllSimState(S, { actorId = null, fogOfWar = true, size = 512
  * faction diplomacy relations, and settlement ambient metrics WITHOUT regenerating terrain!
  * Falls back to a full rebuild only when the run ID changes or new top-level locations appear.
  */
-export function syncAllSimWorld(world, S, { actorId = null, fogOfWar = true, size = 512, style = 'warroom' } = {}) {
+export function syncAllSimWorld(world, S, { actorId = null, fogOfWar = true, size = 512, style = 'warroom', visitedOnly = !!world?.blueprint?.visitedOnly } = {}) {
+  if (visitedOnly) fogOfWar = true;
   const allLocs = S?.geography?.locations || {};
   const topIds = [];
   for (const id of Object.keys(allLocs)) {
@@ -432,14 +447,15 @@ export function syncAllSimWorld(world, S, { actorId = null, fogOfWar = true, siz
     && prevMeta.topLocationIds.length === topIds.length
     && prevMeta.topLocationIds.every((id, i) => id === topIds[i]);
 
-  if (!sameTopology) {
-    const fresh = fromAllSimState(S, { actorId, fogOfWar, size, style });
+  if (!sameTopology || visitedOnly !== world.blueprint.visitedOnly) {
+    const fresh = fromAllSimState(S, { actorId, fogOfWar, size, style, visitedOnly });
     return { rebuilt: true, world: fresh, fogChanged: true, diplomacyChanged: true, timeOfDay: fresh.blueprint.climate.timeOfDay };
   }
 
   const topLocations = {};
   for (const id of topIds) topLocations[id] = allLocs[id];
   const { activeActorId, playerTopLoc, knownSet, visitedSet } = collectAllSimKnowledge(S, actorId, allLocs, topLocations);
+  if (visitedOnly) for (const id of knownSet) if (!visitedSet.has(id)) knownSet.delete(id);
 
   const settlementByLocId = new Map();
   for (const [sid, st] of Object.entries(S?.settlements || {})) {
@@ -490,7 +506,7 @@ export function syncAllSimWorld(world, S, { actorId = null, fogOfWar = true, siz
     world.fogEnabled = fogOfWar;
     world.fogField = fogOfWar
       ? computeFogField(world.terrain, world.geopolitics.settlements, {
-        knownIds: [...knownSet],
+        visitedOnly, knownIds: [...knownSet],
         visitedIds: [...visitedSet],
         playerLocationId: playerTopLoc,
       })
@@ -499,6 +515,8 @@ export function syncAllSimWorld(world, S, { actorId = null, fogOfWar = true, siz
 
   const timeOfDay = computeAllSimTimeOfDay(S);
   world.blueprint.climate.timeOfDay = timeOfDay;
+  world.blueprint.visitedIds = [...visitedSet];
+  world.blueprint.playerLocationId = playerTopLoc;
   prevMeta.actorId = activeActorId;
   prevMeta.actorName = activeActorId ? S?.characters?.[activeActorId]?.name : null;
   prevMeta.playerLocationId = playerTopLoc;

@@ -830,7 +830,7 @@ void main() {
   vec3 baseCol = mix(oceanCol, landCol, landMix);
 
   // ======================== NOISE-FEATHERED ORGANIC FOG OF WAR (ALLSIM DISCOVERY SHROUD) ========================
-  if (uFogEnabled > 0.5) {
+  if (uFogEnabled > 0.5 && uFogEnabled < 1.5) {
     float fogNoise = texture(uNoiseTex, vUv * 2.4 + uWindOffset * 0.45).r;
     float fogFine  = texture(uNoiseTex, vUv * 6.2 - uWindOffset * 0.25).g;
     float warpedFog = clamp(fogVis + (fogNoise - 0.5) * 0.22 + (fogFine - 0.5) * 0.10, 0.0, 1.0);
@@ -855,6 +855,7 @@ void main() {
   hazeCol += uSunColor * mie * 0.18;
   baseCol = mix(baseCol, hazeCol, clamp(haze, 0.0, 0.72));
 
+  if (uFogEnabled > 1.5) baseCol *= smoothstep(0.25, 0.45, fogVis);
   fragColor = vec4(baseCol, 1.0);
 }
 `;

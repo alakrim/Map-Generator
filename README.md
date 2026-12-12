@@ -6,13 +6,65 @@ Zero build step. Zero external runtime dependencies. Offline-first for desktop b
 
 ---
 
+## Game maps in Studio and the SDK
+
+Choose **New Blank**, enter a prompt under **Map Spec**, then click **Forge Map**. Try “seven pirate islands”, “a medieval kingdom with 5 cities”, or “a hillside favela”. The Studio suggests missing terrain, climate, visual style and scope for these game prompts. Its selectors override suggestions. The SDK keeps strict validation by default. Pass `{ gameDefaults: true }` to opt in.
+
+The four editable examples are **The Salt Chain**, **The Last Bell**, **Crown of Ash** and **Morro do Sol**. Use **Atlas Index** to fly to a city, inspect its story and zoom to street level. In The Last Bell, **Simulate next visit** advances through the declared places in order.
+
+### Writing prompts
+
+The parser uses keywords and named places. No external model or account is required. Add one line per story detail after the geography. Lore text does not influence the climate, geography or seed.
+
+```text
+A medieval kingdom with the city of Greyhaven.
+Lore: Greyhaven | The old market floods with every spring tide.
+District: Greyhaven | Ropewalk | The sailmakers keep a record of every ship.
+```
+
+Add `Visited: Greyhaven` to enable black fog. List multiple visited names separated by commas. With game defaults, a mystery prompt starts at its first named settlement when no history is specified. A JSON map with `visitedOnly: true` starts black until a visit or player location is provided.
+
+### Structured input for game hosts and AI authors
+
+Paste JSON in the same box or pass a JSON string to `loadFromText`. This example also works as the second argument of `generateWorldFromText('', spec)`.
+
+```json
+{
+  "title": "The Grey Tide",
+  "seed": 981,
+  "landform": "archipelago",
+  "climateId": "tropical_lush",
+  "style": "parchment",
+  "scope": "physical",
+  "islands": [
+    { "name": "Lantern Cay", "anchor": { "x": 0.28, "y": 0.4 }, "radius": 0.21 },
+    { "name": "High Reef", "anchor": { "x": 0.74, "y": 0.65 }, "radius": 0.17 }
+  ],
+  "settlements": [
+    { "id": "quay", "name": "Old Quay", "kind": "port", "direction": "west",
+      "architecture": "medieval", "lore": "The stones came from a sunken fortress.",
+      "districts": [{ "id": "arch", "name": "Salt Arch", "type": "gate", "lore": "A tide mark runs above the arch." }] },
+    { "id": "hill", "name": "Alto", "kind": "city", "direction": "east", "architecture": "favela" }
+  ],
+  "explicitRoutes": [{ "fromId": "quay", "toId": "hill", "kind": "sea", "travelMinutes": 85 }],
+  "visitedOnly": true,
+  "playerLocationId": "quay",
+  "visitedIds": ["quay", "arch"]
+}
+```
+
+- Coordinates run from 0 to 1 from the upper left. Settlement anchors are preferences adjusted for terrain and spacing. Island anchors are fixed. Use `islandCount` from 1 to 32 instead of `islands` for seeded placement. Overlapping authored radii can merge landmasses.
+- Set `architecture` globally or per settlement. Medieval districts have angled walls and road approaches. Favela districts have dense stepped blocks and winding lanes. Buildings are projected cartographic details, with lot data available on `settlement.district`. They represent building exteriors only.
+- Use `engine.visitLocation('hill')` to accumulate a visit, or `engine.setVisitedLocations(['quay'], 'quay')` to restore a save. These methods enable visited-only mode. A district ID also reveals its parent. Use `engine.loadAllSim(run, { visitedOnly: true })` for discovery driven by actor data. Standard fog still supports rumors.
+- Visited-only mode locks the view to fog, hides custom paths, zones and overlay plugins, and suppresses weather. It is a display filter. The authoring prompt, SDK world and JSON export still contain the full story. Keep secrets server-side if players must never receive them.
+
 ## Strict Zero-Invention Charter
 
 ATLAS is strictly a **map renderer and spatial generator**—it **never** fabricates factions, alliances, wars, settlements, populations, or historical conquests on its own:
 
 - If your instructions specify **0 factions** (`scope: 'physical'`), ATLAS renders pure physical terrain with zero borders.
 - Only explicitly declared territories, settlements, relations, and routes appear on the map.
-- Mandatory map parameters (`landform`, `climateId`, `style`, `scope`, and at least 1 explicit territory when `scope === 'political'`) are enforced via [`validateMapSpec`](src/core/spec.js). Missing mandatory information raises [`MissingMapSpecError`](src/core/spec.js) in the SDK and opens an interactive prompt in the Studio UI instead of guessing.
+- Mandatory map parameters (`landform`, `climateId`, `style`, `scope`, and at least 1 explicit territory when `scope === 'political'`) are enforced via [`validateMapSpec`](src/core/spec.js). Missing mandatory information raises [`MissingMapSpecError`](src/core/spec.js) in the SDK and opens an interactive prompt in the Studio UI when no game shortcut applies.
 
 ---
 

@@ -25,7 +25,7 @@ const LANDFORM_DETECT = [
   { id: 'fjordland',        re: /\b(fjords?|nordic|glacier|glacial|viking|ice\s+coast|frozen\s+north|northern\s+fjords?)\b/gi, weight: 1.6 },
   { id: 'twin_continents',  re: /\b(twin\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?continents?|two\s+(?:\w+\s+)?lands|eastern\s+continent|western\s+continent|sundered\s+continents?)\b/gi, weight: 1.75 },
   { id: 'inland_sea',       re: /\b(inland\s+sea|mediterranean|ringed\s+sea|inner\s+sea|mare\s+\w+|surrounding\s+the\s+(?:great\s+)?sea)\b/gi, weight: 1.6 },
-  { id: 'archipelago',      re: /\b(archipelago|chain\s+of\s+islands?|shattered\s+isles?|island\s+chain|atolls?|islands?\s+of)\b/gi, weight: 1.5 },
+  { id: 'archipelago',      re: /\b(archipelago|islands|isles|chain\s+of\s+islands?|shattered\s+isles?|island\s+chain|atolls?|islands?\s+of)\b/gi, weight: 1.5 },
   { id: 'river_delta',      re: /\b(river\s+delta|estuary|alluvial|great\s+river|floodplain|marsh\s+delta)\b/gi, weight: 1.5 },
   { id: 'plains_heartland', re: /\b(fertile\s+plains?|river\s+plains?|imperial\s+heartland|vast\s+plains?|rolling\s+hills?|farmlands?|lowlands?|grassland\s+empire|plains\s+empire|breadbasket)\b/gi, weight: 1.7 },
   { id: 'mountain_basin',   re: /\b(mountain\s+basin|highland\s+basin|alpine\s+basin|ringed\s+valley|plateau)\b/gi, weight: 1.45 },
@@ -186,6 +186,44 @@ function detectBest(text, rules) {
   return bestId;
 }
 
+// Treat JSON as structured data. It must never be scanned as narrative prose.
+function readGameSpec(text) {
+  const input = JSON.parse(text);
+  const spec = input.blueprint ?? input;
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new TypeError('Expected a map specification object.');
+  for (const key of ['realms', 'settlements', 'islands', 'explicitRoutes', 'terrainFeatures', 'waterNames', 'visitedIds']) {
+    if (spec[key] !== undefined && !Array.isArray(spec[key])) throw new TypeError(`${key} must be an array.`);
+  }
+  for (const key of ['realms', 'settlements', 'terrainFeatures', 'waterNames', 'islands']) {
+    for (const item of spec[key] || []) {
+      if (!item || typeof item !== 'object') throw new TypeError(`Expected an object in ${key}.`);
+      if (item.anchor && ![item.anchor.x, item.anchor.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)) {
+        throw new RangeError(`Use x and y between 0 and 1 for ${key} anchors.`);
+      }
+      if (item.radius != null && !(Number.isFinite(item.radius) && item.radius > 0 && item.radius <= 1)) {
+        throw new RangeError(`Use a positive radius up to 1 for ${key}.`);
+      }
+    }
+  }
+  for (const key of ['realms', 'settlements']) {
+    const ids = new Set(), names = new Set();
+    for (const item of spec[key] || []) {
+      if (typeof item?.name !== 'string' || !item.name.trim()) throw new TypeError(`Each entry in ${key} needs a name.`);
+      const name = item.name.toLowerCase();
+      if (names.has(name) || (item.id && ids.has(item.id))) throw new Error(`Duplicate name or ID in ${key}.`);
+      names.add(name);
+      if (item.id) ids.add(item.id);
+      if (item.color && !/^#[0-9a-f]{6}$/i.test(item.color)) throw new Error('Use #rrggbb for realm colors.');
+      const children = item.children ?? item.districts ?? [];
+      if (!Array.isArray(children) || children.some(c => typeof c?.name !== 'string')) throw new Error('Each district needs a name.');
+      for (const field of ['kind', 'id', 'government']) {
+        if (item[field] != null && typeof item[field] !== 'string') throw new TypeError(`${field} must be a string.`);
+      }
+    }
+  }
+  return spec;
+}
+
 function deriveTitle(text, explicitTitle, realms, landform) {
   if (explicitTitle) return String(explicitTitle).trim();
   const titleMatch = text.match(/^(?:title|world|map)\s*:\s*([^\n.]{2,60})/im);
@@ -203,26 +241,52 @@ function deriveTitle(text, explicitTitle, realms, landform) {
  * ZERO INVENTION: Never invents factions, alliances, wars, settlements, or missing mandatory fields.
  */
 export function parseTextToBlueprint(rawText, options = {}) {
-  const text = String(rawText || '').trim();
+  let text = String(rawText || '').trim();
+  const structured = text.startsWith('{');
+  if (structured) {
+    const spec = readGameSpec(text);
+    const overrides = Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
+    options = { ...spec, ...overrides };
+    text = String(spec.prompt || '').trim();
+  }
+  // Keep story text out of geographic keyword matching.
+  const notes = [];
+  text = text.replace(/^(Lore|District|Visited):[ \t]*(.*)$/gim, (_, kind, value) => {
+    notes.push([kind.toLowerCase(), value.trim()]);
+    return '';
+  }).trim();
   const seed = options.seed !== undefined && options.seed !== null && options.seed !== ''
     ? (typeof options.seed === 'number' ? options.seed >>> 0 : hashString(options.seed))
     : hashString(`${text}|${options.landform || ''}|${options.climateId || ''}|${options.style || ''}`);
 
-  // 1. Detect ONLY explicitly indicated core fields (no silent guessing when absent!)
+  // Game shortcuts are opt-in. Strict callers still get the normal missing-field questions.
+  const hillside = /\bfavelas?\b/i.test(text) || options.architecture === 'favela';
+  const medieval = /\bmedieval\b/i.test(text) || options.architecture === 'medieval';
+  const mystery = /\b(mystery|black fog|visited[- ]only)\b/i.test(text);
+  const pirate = /\b(pirates?|privateers?|buccaneers?)\b/i.test(text);
+  const architecture = options.architecture || (hillside ? 'favela' : medieval ? 'medieval' : null);
+  const visitedOnly = options.visitedOnly ?? (mystery || notes.some(([kind]) => kind === 'visited'));
+  const count = text.match(/\b(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\s+(?:(?:pirate|tropical|volcanic|small|large)\s+)*(?:islands|isles)\b/i)?.[1];
+  const numberWords = 'zero one two three four five six seven eight nine ten'.split(' ');
+  const requestedIslands = options.islandCount ?? (count ? Number(count) || numberWords.indexOf(count.toLowerCase()) : null);
+  const islandWorld = pirate || requestedIslands || options.islands?.length;
+  const shortcut = options.gameDefaults && (hillside || medieval || visitedOnly || islandWorld
+    || /\b(islands|archipelago|isles)\b/i.test(text));
+
   const detectedLandform = detectBest(text, LANDFORM_DETECT);
   const detectedClimate = detectBest(text, CLIMATE_DETECT);
   const detectedStyle = detectBest(text, STYLE_DETECT);
 
-  const landform = options.landform || options.archetype || detectedLandform || null;
-  const climateId = options.climateId || detectedClimate || null;
-  const style = (options.style && VALID_STYLE_IDS.has(options.style)) ? options.style : (detectedStyle || null);
+  const landform = options.landform || options.archetype || detectedLandform || (islandWorld ? 'archipelago' : shortcut ? 'plains_heartland' : null);
+  const climateId = options.climateId || detectedClimate || (shortcut ? (hillside || landform === 'archipelago' ? 'tropical_lush' : 'temperate') : null);
+  const style = (options.style && VALID_STYLE_IDS.has(options.style)) ? options.style : (detectedStyle || (shortcut ? (hillside ? 'skyrim' : visitedOnly ? 'warroom' : 'parchment') : null));
 
   // 2. Parse sentences strictly for explicitly named entities (split reliably on bare newlines too!)
   const sentences = text.split(/(?:\n+|(?<=[.!?;])\s+)/).map((s) => s.trim()).filter(Boolean);
   const realmsMap = new Map();
   const settlementsMap = new Map();
-  const terrainFeatures = [];
-  const waterNames = [];
+  const terrainFeatures = [...(options.terrainFeatures || [])];
+  const waterNames = [...(options.waterNames || [])];
   const explicitRoutes = [];
   const rawRelations = [];
 
@@ -260,7 +324,10 @@ export function parseTextToBlueprint(rawText, options = {}) {
         coastal: extra.coastal ?? (kind === 'port' || /\b(port|harbor|bay|coast|shore|sea|island|fjord)\b/i.test(sentence)),
         mountain: extra.mountain ?? (kind === 'fortress' || kind === 'pass' || kind === 'sanctuary' || /\b(mountain|peak|ridge|crag|high|pass|spire|citadel|sect)\b/i.test(`${name} ${sentence}`)),
         population: extra.population ?? null,
-        description: extra.description || sentence.slice(0, 180),
+        description: extra.description || extra.lore || sentence.slice(0, 180),
+        discovery: extra.discovery,
+        children: [...(extra.children || extra.districts || [])],
+        architecture: extra.architecture || architecture,
       });
     } else {
       const existing = settlementsMap.get(key);
@@ -270,6 +337,14 @@ export function parseTextToBlueprint(rawText, options = {}) {
     }
     return settlementsMap.get(key);
   };
+
+  // Register authored IDs first so prose references, routes and visits use the same keys.
+  for (const r of options.realms || []) {
+    if (r?.name) registerRealm(r.name, r.lore || '', r.anchor || detectCompassAnchor(r.direction || ''), r);
+  }
+  for (const s of options.settlements || []) {
+    if (s?.name) registerSettlement(s.name, s.kind || 'town', s.description || '', s.anchor || detectCompassAnchor(s.direction || ''), s.realmId, s);
+  }
 
   let lastRealmId = null;
 
@@ -319,7 +394,7 @@ export function parseTextToBlueprint(rawText, options = {}) {
           strength: 0.85,
         });
       } else if (cls.category === 'terrain') {
-        if (!terrainFeatures.some((f) => f.name.toLowerCase() === p.name.toLowerCase())) {
+        if (!terrainFeatures.some((f) => (f.name || '').toLowerCase() === p.name.toLowerCase())) {
           terrainFeatures.push({
             kind: cls.kind,
             name: p.name,
@@ -376,19 +451,11 @@ export function parseTextToBlueprint(rawText, options = {}) {
     }
   }
 
-  // Merge explicitly supplied structured territories / settlements / relations / routes (e.g. from UI editor or host engine)
-  for (const r of options.realms || []) {
-    if (!r?.name) continue;
-    const anchor = r.anchor || (r.direction ? detectCompassAnchor(r.direction) : null);
-    registerRealm(r.name, r.lore || '', anchor, r);
-  }
-  for (const s of options.settlements || []) {
-    if (!s?.name) continue;
-    const anchor = s.anchor || (s.direction ? detectCompassAnchor(s.direction) : null);
-    registerSettlement(s.name, s.kind || 'town', s.description || '', anchor, s.realmId || null, s);
-  }
   for (const er of options.explicitRoutes || []) {
-    if (er?.fromName && er?.toName) explicitRoutes.push(er);
+    if ((er?.fromId && er.toId) || (er?.fromName && er.toName)) explicitRoutes.push(er);
+  }
+  if (hillside && !settlementsMap.size && /\bfavela\b/i.test(text)) {
+    registerSettlement(options.title || 'Favela', 'city', '', { x: 0.5, y: 0.5 }, null, { mountain: true });
   }
 
   // If the user explicitly asked for a single unnamed empire/kingdom/dynasty/republic in lowercase prose
@@ -396,7 +463,7 @@ export function parseTextToBlueprint(rawText, options = {}) {
   // NEVER fabricating rival factions, alliances, or wars!
   const explicitPhysicalText = /\b(no\s+factions?|no\s+borders?|physical\s+only|uncharted\s+wilderness|pure\s+terrain|unclaimed\s+lands?)\b/i.test(text);
   if (realmsMap.size === 0 && !explicitPhysicalText && options.scope !== 'physical') {
-    const singlePolityMatch = text.match(/\b(?:a|an|one|the)\s+(?:(?:busy|bustling|vast|great|rich|prosperous|ancient|sprawling|fertile|coastal|northern|southern|eastern|western|central|grand|golden|jade|celestial|imperial|merchant|trading|temperate|crowded|thriving|populated)\s+){0,3}(empire|kingdom|dynasty|republic|sultanate|realm|principality|duchy|commonwealth|federation|sect|dominion)\b/i);
+    const singlePolityMatch = text.replace(/^medieval kingdom\b/i, 'a medieval kingdom').match(/\b(?:a|an|one|the)\s+(?:(?:medieval|busy|bustling|vast|great|rich|prosperous|ancient|sprawling|fertile|coastal|northern|southern|eastern|western|central|grand|golden|jade|celestial|imperial|merchant|trading|temperate|crowded|thriving|populated)\s+){0,3}(empire|kingdom|dynasty|republic|sultanate|realm|principality|duchy|commonwealth|federation|sect|dominion)\b/i);
     if (singlePolityMatch) {
       const polityNoun = singlePolityMatch[1];
       const titleMatch = text.match(/^(?:title|world|map)\s*:\s*([^\n.]{2,60})/im);
@@ -411,6 +478,27 @@ export function parseTextToBlueprint(rawText, options = {}) {
 
   const realms = [...realmsMap.values()];
   const settlements = [...settlementsMap.values()];
+
+  const notedVisits = [];
+  for (const [kind, value] of notes) {
+    if (kind === 'visited') {
+      for (const name of value.split(',')) {
+        const site = settlementsMap.get(name.trim().toLowerCase());
+        if (!site) throw new Error(`Declare the visited place “${name.trim()}” first.`);
+        notedVisits.push(site.id);
+      }
+      continue;
+    }
+    const [name, detail, ...story] = value.split('|').map(v => v.trim());
+    const site = settlementsMap.get(name.toLowerCase());
+    const realm = realmsMap.get(name.toLowerCase());
+    if (!detail || (!site && (!realm || kind === 'district'))) {
+      throw new Error(`Use ${kind}: existing name | ${kind === 'district' ? 'district name | ' : ''}story`);
+    }
+    if (kind === 'district') site.children.push({ name: detail, lore: story.join('|') });
+    else if (site) site.description = detail;
+    else realm.lore = detail;
+  }
 
   // Apply ONLY explicit relations (NEVER fabricate random wars or alliances!)
   for (const rel of rawRelations) {
@@ -457,6 +545,7 @@ export function parseTextToBlueprint(rawText, options = {}) {
   if (!scope) {
     if (explicitPhysicalText) scope = 'physical';
     else if (realms.length > 0) scope = 'political';
+    else if (shortcut) scope = 'physical';
   }
   const finalRealms = scope === 'physical' ? [] : realms;
 
@@ -491,7 +580,7 @@ export function parseTextToBlueprint(rawText, options = {}) {
   let detectedRelief = 'balanced';
   if (landform === 'karst_peaks' || landform === 'fjordland' || landform === 'mountain_basin' || wantsMountains) {
     detectedRelief = 'mountainous';
-  } else if (landform === 'plains_heartland' || landform === 'river_delta' || wantsLowlands || ((urbanDensity === 'busy' || urbanDensity === 'metropolis') && !wantsMountains)) {
+  } else if (hillside || landform === 'plains_heartland' || landform === 'river_delta' || wantsLowlands || ((urbanDensity === 'busy' || urbanDensity === 'metropolis') && !wantsMountains)) {
     detectedRelief = 'lowland';
   }
 
@@ -544,7 +633,7 @@ export function parseTextToBlueprint(rawText, options = {}) {
     title,
     subtitle,
     seed,
-    sourceText: text,
+    sourceText: structured ? options.sourceText || text : String(rawText || '').trim(),
     landform,
     archetype: landform,
     climateId,
@@ -553,6 +642,13 @@ export function parseTextToBlueprint(rawText, options = {}) {
     scope,
     urbanDensity,
     requestedCityCount,
+    architecture,
+    visitedOnly,
+    visitedIds: options.visitedIds ?? [...notedVisits, ...settlements.filter(s => s.discovery === 'visited').map(s => s.id)],
+    playerLocationId: options.playerLocationId ?? (!structured && shortcut && visitedOnly && !notedVisits.length && !options.visitedIds
+      && !settlements.some(s => s.discovery) ? settlements[0]?.id : null),
+    islands: options.islands || [],
+    islandCount: options.islands?.length || (requestedIslands ?? (shortcut && landform === 'archipelago' ? 7 : null)),
     reliefProfile,
     connectSettlements,
     climate,
@@ -563,6 +659,16 @@ export function parseTextToBlueprint(rawText, options = {}) {
     waterNames,
   };
 
-  blueprint.validation = validateMapSpec(blueprint);
+  if (structured) {
+    const ids = new Set(settlements.map(s => s.id));
+    if (ids.size !== settlements.length) throw new Error('Use unique settlement IDs.');
+    for (const route of explicitRoutes) {
+      if (route.fromId && (!ids.has(route.fromId) || !ids.has(route.toId))) {
+        throw new Error('Route endpoints must reference declared settlement IDs.');
+      }
+    }
+  }
+  const { valid, missing } = validateMapSpec(blueprint);
+  blueprint.validation = { valid, missing };
   return blueprint;
 }
