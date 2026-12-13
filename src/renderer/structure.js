@@ -3,6 +3,17 @@ import { createRng } from '../core/rng.js';
 // A host supplies dimensions in its local units. Y is up, the entrance faces
 // +Z. One unindexed buffer can be batched, exported or drawn without WebGL.
 export function buildStructure(spec = {}) {
+  return assembleStructure(spec);
+}
+
+// Optional window ranges let hosts relight individual rooms without guessing
+// from paint colours. Positions, including side screens, are in model space.
+export function buildStructureWithWindows(spec = {}) {
+  const windows = [];
+  const mesh = assembleStructure(spec, windows);
+  return { mesh, windows };
+}
+function assembleStructure(spec, windows) {
   const num = (key, fallback, min, max, integer = false) => {
     const n = spec[key] === undefined ? fallback : spec[key];
     if (!Number.isFinite(n) || n < min || n > max || (integer && !Number.isInteger(n)))
@@ -30,6 +41,7 @@ export function buildStructure(spec = {}) {
   const trim = num('trim', 0xc89b59, 0, 0xffffff, true),
     screen = num('window', 0x584436, 0, 0xffffff, true);
   const wear = num('wear', 0.2, 0, 1);
+  const finishRng = createRng(rng.seed ^ 0x96a71235);
   const data = [];
   function tri(a, b, c, col, k = 1) {
     const r = Math.min(1, ((col >> 16) * k) / 255),
@@ -62,6 +74,22 @@ export function buildStructure(spec = {}) {
     quad(cap[0], cap[1], cap[2], cap[3], col, gain * 1.04);
     quad(ring[3], ring[2], ring[1], ring[0], col, gain * 0.65);
   }
+  function windowPanel(x, y, z, width, height, depth, nx, nz, brightness) {
+    const first = data.length / 6;
+    block(x, y, z, width, height, depth, screen, brightness);
+    if (windows)
+      windows.push({
+        first,
+        count: data.length / 6 - first,
+        x,
+        y: y + height / 2,
+        z,
+        nx,
+        nz,
+        width: nx ? depth : width,
+        height,
+      });
+  }
   const thick = Math.min(h * 0.074, (w / bays) * 0.14, d * 0.1);
   function roof(y, width, depth, top) {
     const a = width / 2,
@@ -80,12 +108,16 @@ export function buildStructure(spec = {}) {
       const arc = 1 - t - (tile ? 0.54 : 0.14) * t * (1 - t);
       return [x, y + peak * (arc + sweep * t * u ** 4) + dy, side * b * t];
     }
+    // Curl or lose the ends of small bundles while keeping adjacent edges
+    // welded. A separate stream preserves the roof shape across repaints.
+    const fringe = Array.from({ length: strips + 1 }, () => finishRng.range(0.21, 0.98) * wear);
     const below = ([x, p, z]) => [x, p - rim, z];
     for (const side of [-1, 1]) {
       for (let i = 0; i < strips; i++) {
         const l = (i * 2) / strips - 1,
           r = ((i + 1) * 2) / strips - 1;
         const tint = 1 + rng.range(-0.1, 0.07) * (1 + wear);
+        const scuff = finishRng.range(0, 1) * wear;
         for (let j = 0; j < rings; j++) {
           const t = j / rings,
             v = (j + 1) / rings;
@@ -93,7 +125,20 @@ export function buildStructure(spec = {}) {
             q = at(side, r, t),
             s = at(side, l, v),
             u = at(side, r, v);
-          quad(p, q, u, s, cover, tint * (0.89 + 0.21 * t) * (j % 2 ? 0.97 : 1));
+          const band = (j % 2 ? 0.92 : 1) * (1 - 0.18 * scuff * finishRng.next());
+          quad(p, q, u, s, cover, tint * (0.83 + 0.28 * t) * band);
+          if (near && tile) {
+            // Thin dark joint below each course. Offset above the slope.
+            const gap = (v - t) * 0.085;
+            quad(
+              at(side, l, v - gap, rim * 0.052),
+              at(side, r, v - gap, rim * 0.052),
+              at(side, r, v, rim * 0.052),
+              at(side, l, v, rim * 0.052),
+              cover,
+              0.56,
+            );
+          }
           if (near) {
             quad(below(p), below(q), below(u), below(s), wood, 0.62);
             if (tile) {
@@ -112,7 +157,16 @@ export function buildStructure(spec = {}) {
               quad(p, at(side, l + 0.24 / strips, t), at(side, l + 0.24 / strips, v), s, cover, 0.59);
             } else if (straw) {
               const lip = rim * rng.range(0.24, 0.63);
-              quad(s, u, at(side, r, v + 0.04, -lip), at(side, l, v + 0.04, -lip), cover, tint * 1.09);
+              const edge = (u, k) => at(side, u, v + 0.028 + 0.039 * fringe[k], -lip * (1 + fringe[k]));
+              quad(s, u, edge(r, i + 1), edge(l, i), cover, tint * 1.16);
+              const tip = (l + r) / 2;
+              tri(
+                at(side, tip, t, rim * 0.09),
+                edge(l, i),
+                at(side, tip, v + 0.04, -lip),
+                cover,
+                tint * 0.81,
+              );
             }
           }
         }
@@ -224,7 +278,7 @@ export function buildStructure(spec = {}) {
       for (const side of [-1, 1]) {
         const x = side * W * 0.5;
         block(x, y + H * 0.84, 0, T, T * 1.6, D * 0.98, wood);
-        block(x, y + H * 0.27, 0, T * 0.6, H * 0.47, D * 0.38, screen, 0.85);
+        windowPanel(x, y + H * 0.27, 0, T * 0.6, H * 0.47, D * 0.38, side, 0, 0.85);
         for (const s of [-1, 1]) {
           block(x, y, s * D * 0.34, T, H, T, wood);
           block(x + side * T * 0.32, y + H * 0.27, s * D * 0.18, T * 0.24, H * 0.47, T * 0.44, wood);
@@ -239,7 +293,28 @@ export function buildStructure(spec = {}) {
         const start = door ? 0 : 0.26 * H,
           span = bay * (door ? 0.73 : 0.68),
           z = side * (F + T * 0.18);
-        block(x, y + start, z, span, H * 0.78 - start, T * 0.48, door ? wood : screen, rng.range(0.89, 1.04));
+        const value = rng.range(0.89, 1.04);
+        if (door) {
+          block(x, y, z, span, H * 0.78, T * 0.48, wood, value);
+          // Broad vertical planks, narrow seams and two iron cross rails.
+          if (near) {
+            for (let k = 0; k < 6; k++) {
+              const u = x + span * ((k + 0.5) / 6 - 0.5);
+              block(
+                u,
+                y,
+                z + side * T * 0.255,
+                span * 0.155,
+                H * 0.77,
+                T * 0.09,
+                wood,
+                finishRng.range(0.78, 1.18),
+              );
+            }
+            for (const t of [0.11, 0.54])
+              block(x, y + t * H, z + side * T * 0.327, span, T * 0.32, T * 0.14, wood, 0.59);
+          }
+        } else windowPanel(x, y + start, z, span, H * 0.78 - start, T * 0.48, 0, side, value);
         if (near) {
           const front = z + side * T * 0.32;
           const bars = door ? 2 : 4;
@@ -284,6 +359,34 @@ export function buildStructure(spec = {}) {
       }
       if (floor) block(0, y + H * 0.31, z + side * T, W, T * 0.46, T * 0.65, wood);
     }
+    // Water marks and joints at the foot of the wall. Low-cost angled
+    // quads keep the perimeter irregular without increasing the footprint.
+    if (near && floor === 0)
+      for (const side of [-1, 1]) {
+        const n = bays * 3;
+        for (let j = 0; j < n; j++) {
+          const a = W * (j / n - 0.5),
+            b = W * ((j + 1) / n - 0.5),
+            z = side * (F + T * 0.04);
+          const patina = 0.81 - wear * finishRng.range(0.06, 0.27);
+          const height = H * wear * finishRng.range(0.05, 0.21);
+          if (height > 0)
+            quad([a, y, z], [b, y, z], [b, y + height, z], [a, y + 0.62 * height, z], plaster, patina);
+          if (base > 0 && base <= h * 0.25) {
+            const x = W * 1.03 * ((j + 0.5) / n - 0.5);
+            block(
+              x,
+              base * 0.03,
+              side * D * 0.52,
+              W / n,
+              base * 0.76,
+              T * 0.18,
+              0x948677,
+              finishRng.range(0.71, 1.12),
+            );
+          }
+        }
+      }
     const last = floor === levels - 1;
     if (near && last) {
       // Projecting rafters tie the columns into the eaves.
@@ -370,4 +473,38 @@ export function bakeHeightShadow(mesh, { size = 512, span = 32, dx = 0.74, dz = 
     }
   }
   return { size, span, dx, dz, heights };
+}
+
+// A compact light mask for a settlement. Each window can illuminate a half
+// space along its outward normal. Free-standing lamps radiate in all directions.
+export function bakeLightField(lights, { size = 512, span = 32 } = {}) {
+  if (!Number.isInteger(size) || size < 1 || size > 2048 || !Number.isFinite(span) || span <= 0)
+    throw new RangeError('Invalid light field dimensions');
+  const intensity = new Uint8Array(size * size);
+  const scale = size / span,
+    centre = (size - 1) / 2;
+  for (const { x, z, radius, power = 1, nx = 0, nz = 0 } of lights) {
+    if (![x, z, radius, power, nx, nz].every(Number.isFinite) || radius <= 0 || power < 0)
+      throw new RangeError('Invalid lamp');
+    const cx = centre + scale * x,
+      cz = centre + scale * z,
+      r = scale * radius;
+    const direction = Math.hypot(nx, nz);
+    const left = Math.max(0, Math.ceil(cx - r)),
+      right = Math.min(size - 1, Math.floor(cx + r));
+    const top = Math.max(0, Math.ceil(cz - r)),
+      bottom = Math.min(size - 1, Math.floor(cz + r));
+    for (let j = top; j <= bottom; j++)
+      for (let i = left; i <= right; i++) {
+        const u = (i - cx) / r,
+          v = (j - cz) / r,
+          d = u * u + v * v;
+        if (d >= 1) continue;
+        const cone = direction ? Math.min(1, Math.max(0, 0.32 + (4 * (nx * u + nz * v)) / direction)) : 1;
+        const strength = (power * cone * (1 - d) ** 2) / (1 + 3 * d);
+        const k = j * size + i;
+        intensity[k] = Math.min(255, intensity[k] + Math.round(255 * strength));
+      }
+  }
+  return { size, span, intensity };
 }

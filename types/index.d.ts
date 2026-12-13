@@ -580,3 +580,26 @@ export interface HeightShadow {
   heights: Float32Array;
 }
 export function bakeHeightShadow(mesh: Float32Array, options?: Partial<Omit<HeightShadow, 'heights'>>): HeightShadow;
+
+export interface StructureWindow {
+  first: number;
+  count: number;
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  nz: number;
+  width: number;
+  height: number;
+}
+export interface Lamp {
+  x: number;
+  z: number;
+  radius: number;
+  power?: number;
+  nx?: number;
+  nz?: number;
+}
+export function buildStructureWithWindows(spec?: StructureSpec): {mesh: Float32Array; windows: StructureWindow[]};
+export function bakeLightField(lights: Iterable<Lamp>, options?: {size?: number; span?: number}):
+  {size: number; span: number; intensity: Uint8Array};

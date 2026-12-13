@@ -62,6 +62,8 @@ const footer = `
 export {
   MapEngine,
   buildStructure,
+  buildStructureWithWindows,
+  bakeLightField,
   bakeHeightShadow,
   createMapEngine,
   generateWorldFromText,

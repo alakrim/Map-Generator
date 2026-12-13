@@ -58,3 +58,27 @@ assert.deepEqual(
 );
 assert.throws(() => bakeHeightShadow(plane, { size: 5000 }), RangeError);
 assert.throws(() => bakeHeightShadow(new Float32Array(2)), TypeError);
+
+const { buildStructureWithWindows, bakeLightField } = await import('../src/index.js');
+const spec = { seed: 3, storeys: 2, window: 0x111111, frame: 0x111111, wear: 0.92 };
+const detailed = buildStructureWithWindows(spec);
+assert.deepEqual(detailed.mesh, buildStructure(spec));
+assert.deepEqual(detailed, (await import('../dist/atlas-sdk.js')).buildStructureWithWindows(spec));
+assert.equal(detailed.windows.length, 15);
+assert.deepEqual(buildStructureWithWindows({ roofOnly: true }).windows, []);
+let end = 0;
+for (const pane of detailed.windows) {
+  assert.ok(pane.first >= end && pane.count > 0 && pane.count % 3 === 0);
+  end = pane.first + pane.count;
+  assert.ok(end <= detailed.mesh.length / 6);
+  assert.equal(Math.hypot(pane.nx, pane.nz), 1);
+  assert.ok(pane.x * pane.nx + pane.z * pane.nz > 0);
+}
+const lamp = { x: 0, z: 0, radius: 3 };
+const field = bakeLightField([{ ...lamp, nx: 1 }], { size: 9, span: 9 });
+assert.equal(field.intensity[4 * 9 + 3], 0);
+assert.ok(field.intensity[4 * 9 + 5] > field.intensity[4 * 9 + 6]);
+assert.equal(field.intensity[4 * 9 + 7], 0);
+assert.equal(bakeLightField([lamp, lamp], { size: 9, span: 9 }).intensity[40], 255);
+assert.throws(() => bakeLightField([{ ...lamp, radius: -1 }]), RangeError);
+assert.throws(() => bakeLightField([], { size: 2049 }), RangeError);

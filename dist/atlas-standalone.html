@@ -7482,6 +7482,7 @@ void main() {
     col = mix(col, uFogColor * 1.10, fresnel * 0.22);
   }
 
+  if (uStyleMode == 4) col = mix(col, col * vec3(0.18, 0.30, 0.46) + vec3(0.012, 0.042, 0.073), uNightFactor);
   float camDist = length(uCameraPos - vWorldPos);
   float haze = smoothstep(1.85, 4.4, camDist) * 0.44;
   vec3 hazeCol = mix(uFogColor, uSkyHorizon, 0.45);
@@ -7555,6 +7556,7 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uAmbientColor;
 uniform float uNightFactor;
+uniform float uGoldenFactor;
 
 uniform float uTime;
 uniform float uSeaLevel;
@@ -7846,6 +7848,8 @@ void main() {
     ? shadeOcean(coastDist, temp, crag, grit, hatch, nSample, L, V, wrapLight, totalShadow, cloudShadow)
     : vec3(0.0);
 
+  if (uStyleMode == 4)
+    oceanCol = mix(oceanCol, oceanCol * vec3(0.18, 0.30, 0.46) + vec3(0.012, 0.042, 0.073), uNightFactor);
   vec3 landCol = vec3(0.0);
 
   // ======================== LAND / HIGH-DETAIL RELIEF SHADING ========================
@@ -8162,6 +8166,14 @@ void main() {
           landCol = mix(landCol, vec3(1.0, 0.96, 0.84), 0.11 + provLine * 0.26);
         }
       }
+    }
+
+    // Wash the pigment before city lights, shroud and selection overlays.
+    if (uStyleMode == 4 && uMapMode == 1) {
+      vec3 gold = mix(vec3(0.71,0.66,0.75),vec3(1.26,0.93,0.63),wrapLight*totalShadow);
+      landCol *= mix(vec3(1.),gold,uGoldenFactor);
+      vec3 ink = landCol * vec3(0.24,0.36,0.56) + vec3(0.012,0.042,0.08);
+      landCol = mix(landCol, ink, uNightFactor);
     }
 
     // ======================== TWINKLING LANTERN-LIT NIGHT CITY CONSTELLATIONS ========================
@@ -8779,7 +8791,7 @@ function computeLighting(timeOfDay, style) {
   const sunElevSin = Math.sin(sunArc);
   const isPaper = style.paperGrain > 0.5;
 
-  const nightFactor = isPaper ? clamp((-sunElevSin + 0.1) * 0.25, 0, 0.25) : clamp((-sunElevSin + 0.12) * 1.35, 0, 1);
+  const nightFactor = isPaper && style.shaderMode !== 4 ? clamp((-sunElevSin + 0.1) * 0.25, 0, 0.25) : clamp((-sunElevSin + 0.12) * 1.35, 0, 1);
   const goldenFactor = Math.exp(-Math.pow((h - 6.8) / 1.4, 2)) + Math.exp(-Math.pow((h - 17.6) / 1.5, 2));
 
   const az = sunElevSin >= -0.08 ? sunArc : sunArc + Math.PI;
@@ -8841,7 +8853,7 @@ function computeLighting(timeOfDay, style) {
     lerp(style.cloudShadowColor[2], 0.18, nightFactor * 0.65),
   ];
 
-  return { sunDir, sunColor, ambientColor, nightFactor, skyTop, skyHorizon, fogColor, cloudColor, cloudShadowColor };
+  return { sunDir, sunColor, ambientColor, nightFactor, goldenFactor, skyTop, skyHorizon, fogColor, cloudColor, cloudShadowColor };
 }
 
 class WebGLMapRenderer {
@@ -9052,6 +9064,7 @@ class WebGLMapRenderer {
     gl.uniform3fv(tu.uSunColor, light.sunColor);
     gl.uniform3fv(tu.uAmbientColor, light.ambientColor);
     gl.uniform1f(tu.uNightFactor, light.nightFactor);
+    gl.uniform1f(tu.uGoldenFactor, light.goldenFactor);
 
     gl.uniform1f(tu.uTime, state.elapsedSec);
     gl.uniform1f(tu.uSeaLevel, this.world.terrain.seaLevel);

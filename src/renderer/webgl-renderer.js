@@ -312,7 +312,7 @@ function computeLighting(timeOfDay, style) {
   const sunElevSin = Math.sin(sunArc);
   const isPaper = style.paperGrain > 0.5;
 
-  const nightFactor = isPaper ? clamp((-sunElevSin + 0.1) * 0.25, 0, 0.25) : clamp((-sunElevSin + 0.12) * 1.35, 0, 1);
+  const nightFactor = isPaper && style.shaderMode !== 4 ? clamp((-sunElevSin + 0.1) * 0.25, 0, 0.25) : clamp((-sunElevSin + 0.12) * 1.35, 0, 1);
   const goldenFactor = Math.exp(-Math.pow((h - 6.8) / 1.4, 2)) + Math.exp(-Math.pow((h - 17.6) / 1.5, 2));
 
   const az = sunElevSin >= -0.08 ? sunArc : sunArc + Math.PI;
@@ -374,7 +374,7 @@ function computeLighting(timeOfDay, style) {
     lerp(style.cloudShadowColor[2], 0.18, nightFactor * 0.65),
   ];
 
-  return { sunDir, sunColor, ambientColor, nightFactor, skyTop, skyHorizon, fogColor, cloudColor, cloudShadowColor };
+  return { sunDir, sunColor, ambientColor, nightFactor, goldenFactor, skyTop, skyHorizon, fogColor, cloudColor, cloudShadowColor };
 }
 
 export class WebGLMapRenderer {
@@ -585,6 +585,7 @@ export class WebGLMapRenderer {
     gl.uniform3fv(tu.uSunColor, light.sunColor);
     gl.uniform3fv(tu.uAmbientColor, light.ambientColor);
     gl.uniform1f(tu.uNightFactor, light.nightFactor);
+    gl.uniform1f(tu.uGoldenFactor, light.goldenFactor);
 
     gl.uniform1f(tu.uTime, state.elapsedSec);
     gl.uniform1f(tu.uSeaLevel, this.world.terrain.seaLevel);

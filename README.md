@@ -196,3 +196,15 @@ Each triangle occupies 18 floats. Each vertex contains local X, Y, Z followed by
 - Foundation height is a multiple of wall height (0–1.5). Values above 0.25 select piles. Wear (0–1) varies finish. Override frame, wall, surface, trim and window colours with 24-bit RGB integers. Out-of-range numeric inputs throw a RangeError.
 
 For static lighting, call `bakeHeightShadow(vertices, {span: 32, size: 512, dx: 0.74, dz: -0.48})` once after combining triangles into a shared coordinate frame. It returns the settings and a row-major `heights` Float32Array that can be used as a single-channel float texture. Texel centres cover a square of side `span` centred on the origin. A point projects to UV (0.5 + (x + y × dx) / span, 0.5 + (z + y × dz) / span). Compare the stored height with the point's Y plus a small bias. Empty texels and ground have height zero. Out-of-bounds samples receive light. Resolution is limited to 2048 per side.
+
+### Window lighting and weathering
+
+`buildStructureWithWindows(spec)` returns the identical mesh as `buildStructure` plus a `windows` array. Each opening has model-space coordinates, dimensions, an outward XZ normal and a contiguous range in **vertices** (`first`, `count`). This keeps a paper screen distinct from its frame even if they share a paint colour. Detailed buildings show door planks, worn lower walls, a fitted stone base and individual courses of tiles or thatch.
+
+```js
+const { mesh, windows } = buildStructureWithWindows({ seed: 230, wear: 0.7 });
+const lamps = windows.map(pane => ({ ...pane, radius: 5, power: 0.75 }));
+const { intensity } = bakeLightField(lamps, { span: 32, size: 512 });
+```
+
+Transform both centres and normals when placing a building. The field stores additive ground illumination in a row-major, saturated R8 texture. Sampling uses UV (0.5 + x / span, 0.5 + z / span). Omit the normal for free-standing lanterns. Use positive radii, nonnegative power and resolutions up to 2048. The mask is a local falloff approximation and does not trace through walls. It can be reused while changing the ambient light. The Cultivation Scroll WebGL terrain also uses the selected time of day to shift from gold to indigo before the city lights and fog passes.
