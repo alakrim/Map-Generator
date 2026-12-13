@@ -98,7 +98,7 @@ function assembleStructure(spec, windows) {
     const ridge = form === 'hip' ? a - Math.min(b * 0.78, a * 0.72) : a;
     const straw = finish === 'thatch',
       tile = finish === 'tile';
-    const strips = near ? Math.min(56, Math.max(14, Math.round((width / h) * 14))) : 6;
+    const strips = near ? Math.min(48, Math.max(14, Math.round((width / h) * 12))) : 6;
     const rings = near ? 6 : 2;
     const rim = Math.min(depth * 0.056, thick * (straw ? 1.7 : 0.95));
     // The four faces share hip lines. t is distance down the slope. A
@@ -300,16 +300,9 @@ function assembleStructure(spec, windows) {
           if (near) {
             for (let k = 0; k < 6; k++) {
               const u = x + span * ((k + 0.5) / 6 - 0.5);
-              block(
-                u,
-                y,
-                z + side * T * 0.255,
-                span * 0.155,
-                H * 0.77,
-                T * 0.09,
-                wood,
-                finishRng.range(0.78, 1.18),
-              );
+              // A thin finish on an already solid door only needs its front face.
+              const at = (sign, t) => [u + sign * span * 0.0775, y + t * H, z + side * T * 0.29];
+              quad(at(-1, 0), at(1, 0), at(1, 0.77), at(-1, 0.77), wood, finishRng.range(0.78, 1.18));
             }
             for (const t of [0.11, 0.54])
               block(x, y + t * H, z + side * T * 0.327, span, T * 0.32, T * 0.14, wood, 0.59);
