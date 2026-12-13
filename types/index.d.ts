@@ -547,3 +547,28 @@ declare global {
     'atlas-map': AtlasMapElement;
   }
 }
+
+/** Local Y-up triangles in XYZ RGB order. The entrance faces +Z. */
+export interface StructureSpec {
+  seed?: number;
+  width?: number;
+  depth?: number;
+  height?: number;
+  bays?: number;
+  storeys?: number;
+  roof?: 'hip' | 'gable';
+  cover?: 'tile' | 'board' | 'thatch';
+  sweep?: number;
+  pitch?: number;
+  overhang?: number;
+  foundation?: number;
+  wear?: number;
+  surface?: number;
+  trim?: number;
+  frame?: number;
+  wall?: number;
+  window?: number;
+  detail?: 0 | 1;
+  roofOnly?: boolean;
+}
+export function buildStructure(spec?: StructureSpec): Float32Array;

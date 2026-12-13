@@ -25,6 +25,7 @@ const SDK_MODULES = [
   'src/renderer/shaders.js',
   'src/renderer/webgl-renderer.js',
   'src/renderer/canvas-renderer.js',
+  'src/renderer/structure.js',
   'src/renderer/assets.js',
   'src/renderer/overlay-2d.js',
   'src/engine/map-engine.js',
@@ -60,6 +61,7 @@ const footer = `
 // ======== Public SDK Exports ========
 export {
   MapEngine,
+  buildStructure,
   createMapEngine,
   generateWorldFromText,
   buildWorldFromBlueprint,

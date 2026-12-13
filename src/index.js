@@ -12,3 +12,4 @@ export { WORLD_PRESETS, createSampleAllSimRun } from './core/presets.js';
 export { formatTravelTime } from './renderer/overlay-2d.js';
 export { AtlasMapElement, registerAtlasElement } from './sdk/atlas-element.js';
 
+export { buildStructure } from './renderer/structure.js';

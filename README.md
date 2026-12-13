@@ -175,3 +175,22 @@ Full strict TypeScript declarations ship in [`types/index.d.ts`](types/index.d.t
 | Inspect Territory / Place | Click | Tap |
 | Fly to Location | Double-click | Double-tap or Atlas Index |
 | Reset View / True North | `R` or Click Compass Rose | Reset / Compass button |
+
+### Generating 3D buildings
+
+Use `buildStructure` from the SDK or package root to generate local triangles for a game renderer, an editor or an offline export. It works headlessly. Hosts control placement, batching and visibility. Studio's existing map markers are unchanged.
+
+```js
+import { buildStructure } from './dist/atlas-sdk.js';
+const vertices = buildStructure({
+  seed: 230, width: 14, depth: 8, height: 5, bays: 5, storeys: 2,
+  roof: 'hip', cover: 'tile', pitch: 0.32, sweep: 0.21, overhang: 0.15,
+  surface: 0x375661, frame: 0x753924, detail: 1
+});
+```
+
+Each triangle occupies 18 floats. Each vertex contains local X, Y, Z followed by normalized RGB. Draw both sides. Y points up and the front faces +Z. The origin is at ground level beneath the centre. Use a stable unsigned 32-bit seed per plot. Dimensions refer to the first storey walls before eaves, base and roof. The upper floors step inward. Detailed meshes include lattice screens, braces, eave details and raised tile seams. Use `detail: 0` for distant buildings.
+
+- Width, depth and storey height accept 0.01 to 100000 local units. Use 1–9 bays and 1–4 storeys.
+- Choose hip or gable roofs with tile, board or thatch. Pitch is rise divided by full roof depth (0.06–0.85). Sweep lifts corners by a fraction of that rise (0–0.4). Overhang is a fraction of the smaller plan dimension (0–0.4). With `roofOnly: true`, width and depth give the full roof span at eave height zero.
+- Foundation height is a multiple of wall height (0–1.5). Values above 0.25 select piles. Wear (0–1) varies finish. Override frame, wall, surface, trim and window colours with 24-bit RGB integers. Out-of-range numeric inputs throw a RangeError.

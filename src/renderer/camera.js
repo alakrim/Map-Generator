@@ -397,7 +397,9 @@ export class MapCamera {
     this.eye[1] = this.targetY + this.distance * sinP;
     this.eye[2] = this.targetZ + this.distance * cosP * cosY;
 
-    const near = Math.max(0.012, Math.min(0.04, this.distance * 0.05));
+    // Detail views can be closer than the normal world near plane. Keep
+    // the original depth precision at all standard camera distances.
+    const near = Math.max(Math.min(0.012, this.distance * 0.16), Math.min(0.04, this.distance * 0.05));
     this.proj = mat4Perspective(this.fov, this.width / this.height, near, 18.0);
     this.view = mat4LookAt(this.eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
     this.viewProj = mat4Multiply(this.proj, this.view);
