@@ -319,3 +319,55 @@ export function buildStructure(spec = {}) {
   }
   return new Float32Array(data);
 }
+
+// Orthographic projection along a directional light. Store the highest
+// occluder at each ground texel in model units. Reuse across camera moves.
+export function bakeHeightShadow(mesh, { size = 512, span = 32, dx = 0.74, dz = -0.48 } = {}) {
+  if (!(mesh instanceof Float32Array) || mesh.length % 18 !== 0)
+    throw new TypeError('Expected XYZ RGB triangles');
+  if (
+    !Number.isInteger(size) ||
+    size < 1 ||
+    size > 2048 ||
+    !Number.isFinite(span) ||
+    span <= 0 ||
+    !Number.isFinite(dx) ||
+    !Number.isFinite(dz)
+  )
+    throw new RangeError('Invalid shadow projection');
+  const heights = new Float32Array(size * size);
+  const mid = (size - 1) / 2,
+    scale = size / span;
+  for (let i = 0; i < mesh.length; i += 18) {
+    const ay = mesh[i + 1],
+      by = mesh[i + 7],
+      cy = mesh[i + 13];
+    if (Math.max(ay, by, cy) <= 0) continue;
+    const ax = (mesh[i] + ay * dx) * scale + mid,
+      az = (mesh[i + 2] + ay * dz) * scale + mid;
+    const bx = (mesh[i + 6] + by * dx) * scale + mid,
+      bz = (mesh[i + 8] + by * dz) * scale + mid;
+    const cx = (mesh[i + 12] + cy * dx) * scale + mid,
+      cz = (mesh[i + 14] + cy * dz) * scale + mid;
+    const ux = bx - ax,
+      uz = bz - az,
+      vx = cx - ax,
+      vz = cz - az;
+    const area = ux * vz - uz * vx;
+    if (Math.abs(area) < 1e-8) continue;
+    const left = Math.max(0, Math.ceil(Math.min(ax, bx, cx))),
+      right = Math.min(size - 1, Math.floor(Math.max(ax, bx, cx)));
+    const top = Math.max(0, Math.ceil(Math.min(az, bz, cz))),
+      bottom = Math.min(size - 1, Math.floor(Math.max(az, bz, cz)));
+    for (let z = top; z <= bottom; z++) {
+      for (let x = left; x <= right; x++) {
+        const s = ((x - ax) * vz - (z - az) * vx) / area,
+          t = ((z - az) * ux - (x - ax) * uz) / area;
+        if (s < 0 || t < 0 || s + t > 1) continue;
+        const index = z * size + x;
+        heights[index] = Math.max(heights[index], ay + (by - ay) * s + (cy - ay) * t);
+      }
+    }
+  }
+  return { size, span, dx, dz, heights };
+}

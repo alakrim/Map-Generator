@@ -1,6 +1,6 @@
 import { MapCamera } from '../src/renderer/camera.js';
 import assert from 'node:assert/strict';
-import { buildStructure } from '../src/index.js';
+import { buildStructure, bakeHeightShadow } from '../src/index.js';
 import { buildStructure as bundled } from '../dist/atlas-sdk.js';
 
 for (const roof of ['hip', 'gable'])
@@ -47,3 +47,14 @@ assert.ok(near > 0 && near < camera.distance * 0.2);
 camera.distance = 0.13;
 camera.updateMatrices();
 assert.ok(Math.abs(camera.proj[14] / (camera.proj[10] - 1) - 0.012) < 1e-6);
+const vertices = (y) => [-1, y, -1, 1, 1, 1, 1, y, -1, 1, 1, 1, 0, y, 1, 1, 1, 1];
+const plane = new Float32Array([...vertices(2), ...vertices(1)]);
+const shadow = bakeHeightShadow(plane, { span: 9, size: 9, dx: 1, dz: 0 });
+assert.equal(shadow.heights[4 * 9 + 6], 2);
+assert.equal(shadow.heights[4 * 9 + 4], 0);
+assert.deepEqual(
+  shadow,
+  bakeHeightShadow(new Float32Array([...vertices(1), ...vertices(2)]), { span: 9, size: 9, dx: 1, dz: 0 }),
+);
+assert.throws(() => bakeHeightShadow(plane, { size: 5000 }), RangeError);
+assert.throws(() => bakeHeightShadow(new Float32Array(2)), TypeError);

@@ -572,3 +572,11 @@ export interface StructureSpec {
   roofOnly?: boolean;
 }
 export function buildStructure(spec?: StructureSpec): Float32Array;
+export interface HeightShadow {
+  size: number;
+  span: number;
+  dx: number;
+  dz: number;
+  heights: Float32Array;
+}
+export function bakeHeightShadow(mesh: Float32Array, options?: Partial<Omit<HeightShadow, 'heights'>>): HeightShadow;
