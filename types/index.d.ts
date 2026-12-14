@@ -603,3 +603,9 @@ export interface Lamp {
 export function buildStructureWithWindows(spec?: StructureSpec): {mesh: Float32Array; windows: StructureWindow[]};
 export function bakeLightField(lights: Iterable<Lamp>, options?: {size?: number; span?: number}):
   {size: number; span: number; intensity: Uint8Array};
+
+/** Grid cell indices in travel order. On sea links departure/arrival index the two dry landing cells. */
+export function traceCorridors(grid: {
+  width: number; height: number; raster: ArrayLike<number>; centres: number[];
+  links: {a:number;b:number;sea?:boolean}[]; cost?:ArrayLike<number>; altitude?:ArrayLike<number>;
+}): ({cells:Uint32Array; departure:number; arrival:number} | null)[];

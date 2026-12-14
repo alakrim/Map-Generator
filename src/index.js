@@ -13,3 +13,5 @@ export { formatTravelTime } from './renderer/overlay-2d.js';
 export { AtlasMapElement, registerAtlasElement } from './sdk/atlas-element.js';
 
 export { buildStructure, buildStructureWithWindows, bakeLightField, bakeHeightShadow } from './renderer/structure.js';
+
+export { traceCorridors } from './core/corridors.js';

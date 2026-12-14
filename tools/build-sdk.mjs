@@ -18,6 +18,7 @@ const SDK_MODULES = [
   'src/core/parser.js',
   'src/core/presets.js',
   'src/core/terrain.js',
+  'src/core/corridors.js',
   'src/core/geopolitics.js',
   'src/core/allsim-adapter.js',
   'src/renderer/camera.js',
@@ -61,6 +62,7 @@ const footer = `
 // ======== Public SDK Exports ========
 export {
   MapEngine,
+  traceCorridors,
   buildStructure,
   buildStructureWithWindows,
   bakeLightField,

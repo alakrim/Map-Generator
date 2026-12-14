@@ -208,3 +208,9 @@ const { intensity } = bakeLightField(lamps, { span: 32, size: 512 });
 ```
 
 Transform both centres and normals when placing a building. The field stores additive ground illumination in a row-major, saturated R8 texture. Sampling uses UV (0.5 + x / span, 0.5 + z / span). Omit the normal for free-standing lanterns. Use positive radii, nonnegative power and resolutions up to 2048. The mask is a local falloff approximation and does not trace through walls. It can be reused while changing the ambient light. The Cultivation Scroll WebGL terrain also uses the selected time of day to shift from gold to indigo before the city lights and fog passes.
+
+### Roads over a fixed county graph
+
+`traceCorridors({ width, height, raster, centres, links, cost, altitude })` finds a shared network without changing borders. Raster entries are zero-based county IDs or -1 for water. Centres are row-major cell indices in county order. Links use `{ a, b, sea? }`. Optional integer cell costs (1–65535) and elevations (metres) bias the network away from steep or expensive ground.
+
+Each result contains a typed `cells` path and indices `departure` and `arrival` into that path. These bracket the county boundary or the dry landings of a ferry. Missing crossings return null. Paths remain in the two named counties except on the water portion of a ferry. Shared approaches follow a deterministic shortest-path tree. Hosts own travel times, access, knowledge and presentation.

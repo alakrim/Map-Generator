@@ -10,6 +10,7 @@ const suites = [
   'allsim-adapter.test.mjs',
   'sdk.test.mjs',
   'structure.test.mjs',
+  'corridors.test.mjs',
   'game-maps.test.mjs',
 ];
 
