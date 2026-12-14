@@ -196,6 +196,10 @@ in vec3 vWorldPos;
 in float vElevation;
 
 uniform sampler2D uTerrainTex;
+#ifdef ATLAS_BAKED
+uniform sampler2D uSurfaceTex;
+uniform sampler2D uMineralTex;
+#endif
 uniform sampler2D uReliefTex;
 uniform sampler2D uBorderTex;
 uniform sampler2D uIdTex;
@@ -204,6 +208,7 @@ uniform sampler2D uNoiseTex;  // Cloud & silk/water atlas
 uniform sampler2D uDetailTex; // Mipmapped high-frequency rock crag / tree canopy / eroded grit / ink hatch atlas!
 uniform sampler2D uUrbanTex;  // R=urbanCore, G=farmField, B=roadMask, A=settlementHeat
 
+uniform vec2 uFocusUv;
 uniform vec3 uCameraPos;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
@@ -439,8 +444,13 @@ void main() {
   vec4 bData = texture(uBorderTex, vUv);
   vec4 idData = texture(uIdTex, vUv);
 
+#ifdef ATLAS_LOW
+  vec4 detCoarse = texture(uDetailTex, vUv * 18.);
+  vec4 detFine = detCoarse;
+#else
   vec4 detCoarse = texture(uDetailTex, vUv * 9.5);
   vec4 detFine   = texture(uDetailTex, vUv * 24.0);
+#endif
   vec4 nSample   = texture(uNoiseTex, vUv * 4.5);
 
   float crag   = clamp(detCoarse.r * 0.58 + detFine.r * 0.42, 0.0, 1.0);
@@ -490,6 +500,13 @@ void main() {
   float landMix = smoothstep(-shoreAA, shoreAA, shoreDelta);
 
   float alt = max(0.0, shoreDelta / max(0.001, 1.0 - uSeaLevel));
+#ifdef ATLAS_BAKED
+  vec4 surface = texture(uSurfaceTex,vUv);
+  vec4 mineral = texture(uMineralTex,vUv);
+  vec2 slopeXZ = (surface.rg*255.-128.)*(uReliefScale/3.1);
+  vec3 N = normalize(vec3(slopeXZ.x,1.,slopeXZ.y));
+  float macroSlope = 1.-N.y;
+#else
   float hCenter = alt > 0.0 ? pow(alt, 1.22) * uReliefScale : 0.0;
 
   // High-resolution terrain normal + micro-relief normal perturbation!
@@ -518,6 +535,7 @@ void main() {
     N = normalize(N + vec3((m0 - mx) * bumpStrength, 0.0, (m0 - my) * bumpStrength));
   }
 
+#endif
   float slope = clamp(1.0 - N.y, 0.0, 1.0);
   vec3 V = normalize(uCameraPos - vWorldPos);
   vec3 L = normalize(uSunDir);
@@ -525,9 +543,19 @@ void main() {
   float ndl = max(0.0, dot(N, L));
   float wrapLight = clamp((dot(N, L) + 0.30) / 1.30, 0.0, 1.0);
 
+#ifdef ATLAS_BAKED
+  float side = L.x>0. ? mineral.a : surface.b;
+  float horizon = mix(surface.a,side,smoothstep(.03,.85,abs(L.x))) * (31.875*uReliefScale);
+  float occlusion = horizon*length(L.xz)-L.y;
+  float terrainShadow = 1.-.66*smoothstep(-.12,.22,occlusion);
+  vec2 cloudUV = vUv*2.2+uWindOffset*.55;
+  vec2 vapour = texture(uNoiseTex,cloudUV).rg;
+  float cloudShadow = smoothstep(.49,.75,vapour.x)*uCloudDensity;
+#else
   float terrainShadow = landMix > 0.01 ? computeTerrainShadow(vUv, hCenter, L) : 1.0;
   vec2 shadowUv = vUv - L.xz * (0.045 / max(0.28, L.y));
   float cloudShadow = uCloudDensity > 0.01 ? sampleCloudShadow(shadowUv) * clamp(uCloudDensity * 1.15, 0.0, 0.92) : 0.0;
+#endif
   float totalShadow = terrainShadow * mix(1.0, 0.42, cloudShadow * (1.0 - uNightFactor * 0.65));
 
   vec3 oceanCol = (landMix < 0.99)
@@ -583,9 +611,13 @@ void main() {
       vec3 azurite   = mix(vec3(0.10, 0.28, 0.42), vec3(0.18, 0.44, 0.58), crag);
       vec3 goldCrest = vec3(0.88, 0.74, 0.42);
 
+#ifdef ATLAS_BAKED
+      vec3 pigment = mineral.rgb + (grit-.5)*.10 + (crag-.5)*.08;
+#else
       vec3 pigment = mix(silk, ochre, smoothstep(0.0, 0.14, alt + (grit - 0.5) * 0.05));
       pigment = mix(pigment, malachite, smoothstep(0.08, 0.34, alt + veg * 0.14));
       pigment = mix(pigment, azurite, smoothstep(0.36, 0.68, alt + (crag - 0.4) * 0.12));
+#endif
       pigment = mix(pigment, goldCrest, smoothstep(0.72, 0.94, alt) * ndl * 0.42);
 
       float taidian = smoothstep(0.32, 0.68, veg) * smoothstep(0.54, 0.90, canopy) * (1.0 - smoothstep(0.42, 0.68, alt));
@@ -602,7 +634,11 @@ void main() {
       float exposure = clamp(dot(N,L)*0.54+0.46,0.,1.);
       vec2 faceUV = vec2((vUv.x*0.81 + vUv.y*0.59)*20.0,
                           (vUv.y*0.81 - vUv.x*0.59)*5.0 + alt*0.79);
+#ifdef ATLAS_LOW
+      vec4 brush = detFine;
+#else
       vec4 brush = texture(uDetailTex,faceUV);
+#endif
       float fissure = smoothstep(0.13,0.40,brush.r*0.67+crag*0.33);
       float ledge = smoothstep(0.55,0.77,brush.r*0.7+crag*0.3);
       float vein = (brush.a-0.5)*0.15 + (grit-0.5)*0.26;
@@ -629,7 +665,11 @@ void main() {
       float strand = (1.0-smoothstep(0.001,0.035,alt+0.012*(grit-0.5)))*nearInk;
       pigment = mix(pigment, mix(vec3(0.86,0.75,0.53),vec3(0.50,0.50,0.38),cliff),strand*0.86);
 
+#ifdef ATLAS_BAKED
+      float mistN = vapour.r;
+#else
       float mistN = texture(uNoiseTex, vUv * 2.2 + uWindOffset * 0.55).r;
+#endif
       float valleyCloud = (1.0 - smoothstep(0.04, 0.34, alt)) * smoothstep(0.46, 0.80, mistN) * clamp(uCloudDensity * 1.15, 0.0, 1.0);
       pigment = mix(pigment, vec3(0.97, 0.95, 0.89), valleyCloud * 0.56);
 
@@ -950,6 +990,24 @@ void main() {
   hazeCol += uSunColor * mie * 0.18;
   baseCol = mix(baseCol, hazeCol, clamp(haze, 0.0, 0.72));
 
+  // Use depth relative to the focus plane. Nest cool, translucent washes
+  // between ridges without whitening the near slope or the chart view.
+  if (uStyleMode == 4 && uMapMode == 1) {
+    float focus = 2.55*exp2(-4.294*uZoom);
+    float depth = smoothstep(.95,1.81,camDist/focus)*smoothstep(.06,.32,uZoom);
+    float crest = smoothstep(.26,.64,alt)*smoothstep(.38,.87,wrapLight)*totalShadow;
+    baseCol += vec3(.115,.069,.021)*crest*(.32+.68*uGoldenFactor)*(1.-uNightFactor);
+    vec3 pearl = mix(vec3(.71,.81,.81),uFogColor,.35);
+    pearl = mix(pearl,vec3(.13,.21,.33),uNightFactor);
+    baseCol = mix(baseCol,pearl,depth*(.33-.18*smoothstep(.18,.67,alt)));
+#ifdef ATLAS_LOW
+    // Low folds drifting cloud banks into the land pass. Peaks clear the
+    // cloud deck and a small aperture stays open over the camera target.
+    float bank = smoothstep(.5,.71,vapour.r*.71+vapour.g*.29);
+    float part = mix(1.,smoothstep(.07,.24,length(vUv-uFocusUv)),uZoom);
+    baseCol = mix(baseCol,pearl+.12*(1.-uNightFactor),bank*uCloudDensity*part*.50*(1.-smoothstep(.09,.5,alt)));
+#endif
+  }
   if (uFogEnabled > 1.5) baseCol *= smoothstep(0.25, 0.45, fogVis);
   fragColor = vec4(baseCol, 1.0);
 }

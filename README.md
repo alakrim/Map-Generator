@@ -6,6 +6,18 @@ Zero build step. Zero external runtime dependencies. Offline-first for desktop b
 
 ---
 
+## WebGL detail budgets
+
+Choose a fixed budget at construction with `createMapEngine(element, { quality: 'medium' })`. The default is `high`. The host controls resolution separately.
+
+| Quality | Hardware terrain grid | Cloud layers in the cultivation terrain view |
+| --- | --- | --- |
+| High | 280 × 280 | Two |
+| Medium | 192 × 192 | One |
+| Low | 128 × 128 | Drifting banks in the terrain shader |
+
+Medium and Low divide the continuous camera-focused grid into 64 tiles. The renderer rejects offscreen terrain and groups road segments by their bounds. Two RGBA8 textures store gradients, three directional horizon slopes and mineral colour at eight bytes per terrain cell. A 512 × 512 world uses 2 MiB for these fields. They rebuild on world replacement and WebGL restoration. Time of day, flowing water, cloud motion and political layers remain live. Horizon slopes approximate shadows, so fine shadows on steep faces can differ from High.
+
 ## Game maps in Studio and the SDK
 
 Choose **New Blank**, enter a prompt under **Map Spec**, then click **Forge Map**. Try “seven pirate islands”, “a medieval kingdom with 5 cities”, or “a hillside favela”. The Studio suggests missing terrain, climate, visual style and scope for these game prompts. Its selectors override suggestions. The SDK keeps strict validation by default. Pass `{ gameDefaults: true }` to opt in.

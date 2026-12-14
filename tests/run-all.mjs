@@ -6,6 +6,7 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 const suites = [
   'parser.test.mjs',
   'terrain.test.mjs',
+  'relief.test.mjs',
   'geopolitics.test.mjs',
   'allsim-adapter.test.mjs',
   'sdk.test.mjs',

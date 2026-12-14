@@ -93,7 +93,62 @@ function createProgram(gl, vsSrc, fsSrc) {
   return { prog, uniforms };
 }
 
-function createGridMesh(gl, segments) {
+// Positive vertex test against each clip plane. Tiles span the full height
+// envelope so a summit can never disappear behind its own footprint.
+export function intersectsRelief(m, x0, z0, x1, z1, height) {
+  for (let k = 0; k < 3; k++)
+    for (let s = -1; s <= 1; s += 2) {
+      const a = m[3] + s * m[k],
+        b = m[7] + s * m[k + 4],
+        c = m[11] + s * m[k + 8];
+      if (
+        m[15] + s * m[k + 12] + a * (a > 0 ? x1 : x0) + Math.max(0, b * height) + c * (c > 0 ? z1 : z0) <
+        -0.0001
+      )
+        return false;
+    }
+  return true;
+}
+
+// Same monotone warp as TERRAIN_VS. A shared vertex lattice on all tile
+// edges avoids T-junctions and changes density continuously with zoom.
+export function gridBounds(target, zoom, tiles) {
+  const f = clamp((target + 1) * 0.5, 0.08, 0.92);
+  const t = clamp((zoom - 0.16) / 0.6, 0, 1);
+  const strength = t * t * (3 - 2 * t);
+  const power = 1 + strength * 1.45;
+  return Array.from({ length: tiles + 1 }, (_, i) => {
+    const u = i / tiles;
+    const warped = u <= f ? f * (1 - (1 - u / f) ** power) : f + (1 - f) * ((u - f) / (1 - f)) ** power;
+    return 2 * lerp(u, warped, strength > 0.001 ? strength * 0.78 : 0) - 1;
+  });
+}
+
+function drawRelief(gl, mesh, camera, zoom, height) {
+  const { tiles, indexCount } = mesh;
+  gl.bindVertexArray(mesh.vao);
+  if (tiles === 1 || zoom === 0) {
+    gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
+    return;
+  }
+  const xs = gridBounds(camera.targetX, zoom, tiles),
+    zs = gridBounds(camera.targetZ, zoom, tiles);
+  const count = indexCount / (tiles * tiles);
+  let first = -1;
+  // Combine consecutive visible chunks into a single draw.
+  for (let i = 0; i <= tiles * tiles; i++) {
+    const x = i % tiles,
+      z = Math.floor(i / tiles);
+    if (i < tiles * tiles && intersectsRelief(camera.viewProj, xs[x], zs[z], xs[x + 1], zs[z + 1], height)) {
+      if (first < 0) first = i;
+    } else if (first >= 0) {
+      gl.drawElements(gl.TRIANGLES, (i - first) * count, gl.UNSIGNED_INT, first * count * 4);
+      first = -1;
+    }
+  }
+}
+
+function createGridMesh(gl, segments, tiles = 1) {
   const verts = new Float32Array((segments + 1) * (segments + 1) * 2);
   let vi = 0;
   for (let y = 0; y <= segments; y++) {
@@ -106,8 +161,10 @@ function createGridMesh(gl, segments) {
   const indices = new Uint32Array(segments * segments * 6);
   let ii = 0;
   const stride = segments + 1;
-  for (let y = 0; y < segments; y++) {
-    for (let x = 0; x < segments; x++) {
+  const side = segments / tiles;
+  for (let tile=0; tile<tiles*tiles; tile++) {
+    const x0=tile%tiles*side, y0=Math.floor(tile/tiles)*side;
+    for (let y = y0; y < y0+side; y++) for (let x = x0; x < x0+side; x++) {
       const a = y * stride + x;
       const b = a + 1;
       const c = a + stride;
@@ -132,7 +189,7 @@ function createGridMesh(gl, segments) {
 
   gl.bindVertexArray(null);
   return {
-    vao, vbo, ibo, indexCount: indices.length,
+    vao, vbo, ibo, tiles, indexCount: indices.length,
     dispose() {
       gl.deleteVertexArray(vao);
       gl.deleteBuffer(vbo);
@@ -179,7 +236,75 @@ function createHorizonSkirtMesh(gl) {
 }
 
 // Extrude smooth Catmull-Rom routes into a single batched depth-tested 3D WebGL ribbon mesh!
-function createRoadRibbonMesh(gl, routes, highlightedRoutes = null) {
+// Group quads once at upload. Both ends contribute to the bounds so long
+// bridges and lanes that cross grid boundaries stay intact. Highlights
+// use the second bank of bins, preserving their final draw order.
+export function roadChunks(vertices, indices) {
+  const bins = new Array(128);
+  for (let i = 0; i < indices.length; i += 6) {
+    const a = indices[i] * 8,
+      b = indices[i + 1] * 8;
+    const x0 = 2 * vertices[a] - 1,
+      x1 = 2 * vertices[b] - 1;
+    const z0 = 2 * vertices[a + 1] - 1,
+      z1 = 2 * vertices[b + 1] - 1;
+    const x = clamp(Math.floor((x0 + x1 + 2) * 2), 0, 7);
+    const z = clamp(Math.floor((z0 + z1 + 2) * 2), 0, 7);
+    const cell = x + 8 * z + (vertices[a + 6] === 4 ? 64 : 0);
+    const bin = (bins[cell] ??= {
+      left: Infinity,
+      right: -Infinity,
+      near: Infinity,
+      far: -Infinity,
+      quads: [],
+    });
+    bin.left = Math.min(bin.left, x0, x1);
+    bin.right = Math.max(bin.right, x0, x1);
+    bin.near = Math.min(bin.near, z0, z1);
+    bin.far = Math.max(bin.far, z0, z1);
+    bin.quads.push(i);
+  }
+  const sorted = new Uint32Array(indices.length);
+  const chunks = [];
+  let end = 0;
+  for (const bin of bins)
+    if (bin) {
+      const start = end;
+      for (const i of bin.quads) for (let j = 0; j < 6; j++) sorted[end++] = indices[i + j];
+      // Maximum ribbon half-width is .00265 * 2.15 * 2 in world units.
+      chunks.push({
+        start,
+        end,
+        x0: bin.left - 0.012,
+        x1: bin.right + 0.012,
+        z0: bin.near - 0.012,
+        z1: bin.far + 0.012,
+      });
+    }
+  return { sorted, chunks };
+}
+
+function drawRoutes(gl, mesh, camera, height) {
+  gl.bindVertexArray(mesh.vao);
+  if (!mesh.chunks || camera.distance > 1.3) {
+    gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+    return;
+  }
+  let first = -1,
+    end = 0;
+  for (const b of mesh.chunks) {
+    if (!intersectsRelief(camera.viewProj, b.x0, b.z0, b.x1, b.z1, height + 0.002)) continue;
+    if (first >= 0 && b.start - end > mesh.indexCount / 24) {
+      gl.drawElements(gl.TRIANGLES, end - first, gl.UNSIGNED_INT, first * 4);
+      first = -1;
+    }
+    if (first < 0) first = b.start;
+    end = b.end;
+  }
+  if (first >= 0) gl.drawElements(gl.TRIANGLES, end - first, gl.UNSIGNED_INT, first * 4);
+}
+
+function createRoadRibbonMesh(gl, routes, highlightedRoutes = null, partition = false) {
   if (!routes || routes.length === 0) return null;
   const hlSet = highlightedRoutes ? new Set(highlightedRoutes) : null;
 
@@ -259,7 +384,8 @@ function createRoadRibbonMesh(gl, routes, highlightedRoutes = null) {
   if (indices.length === 0) return null;
 
   const vertArr = new Float32Array(floats);
-  const idxArr = new Uint32Array(indices);
+  const grouping = partition ? roadChunks(floats,indices) : null;
+  const idxArr = grouping?.sorted ?? new Uint32Array(indices);
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
 
@@ -281,7 +407,7 @@ function createRoadRibbonMesh(gl, routes, highlightedRoutes = null) {
 
   gl.bindVertexArray(null);
   return {
-    vao, vbo, ibo, indexCount: idxArr.length,
+    vao, vbo, ibo, chunks: grouping?.chunks, indexCount: idxArr.length,
     dispose() {
       gl.deleteVertexArray(vao);
       gl.deleteBuffer(vbo);
@@ -389,8 +515,12 @@ function computeLighting(timeOfDay, style) {
 }
 
 export class WebGLMapRenderer {
-  constructor(canvas, { onContextLost = null, onContextRestored = null } = {}) {
+  constructor(canvas, { quality = 'high', onContextLost = null, onContextRestored = null } = {}) {
     this.canvas = canvas;
+    this.mobile = quality === 'medium' || quality === 'low';
+    this.low = quality === 'low';
+    this.terrainSource = this.mobile ? TERRAIN_FS.replace('#version 300 es',
+      '#version 300 es\n#define ATLAS_BAKED' + (this.low ? '\n#define ATLAS_LOW' : '')) : TERRAIN_FS;
     this._onContextLostCb = onContextLost;
     this._onContextRestoredCb = onContextRestored;
     this.contextLost = false;
@@ -432,8 +562,8 @@ export class WebGLMapRenderer {
       this.contextLost = false;
       this._initGpuResources();
       if (this.world) {
-        this.texPack = packWorldTextures(this.gl, this.world, this._lastSelectedRealmId, { preferHalfFloat: !this.isSoftware });
-        this.roadMesh = createRoadRibbonMesh(this.gl, this.world.geopolitics.routes, this._lastHighlightedRoutes);
+        this.texPack = packWorldTextures(this.gl, this.world, this._lastSelectedRealmId, { preferHalfFloat: !this.isSoftware, baked: this.mobile });
+        this.roadMesh = createRoadRibbonMesh(this.gl, this.world.geopolitics.routes, this._lastHighlightedRoutes, this.mobile);
       }
       this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       this._onContextRestoredCb?.();
@@ -446,7 +576,7 @@ export class WebGLMapRenderer {
     const gl = this.gl;
     this.skyProg = createProgram(gl, SKY_VS, SKY_FS);
     this.skirtProg = createProgram(gl, SKIRT_VS, SKIRT_FS);
-    this.terrainProg = createProgram(gl, TERRAIN_VS, TERRAIN_FS);
+    this.terrainProg = createProgram(gl, TERRAIN_VS, this.terrainSource);
     this.roadProg = createProgram(gl, ROAD_VS, ROAD_FS);
     this.cloudProg = createProgram(gl, CLOUD_VS, CLOUD_FS);
     this.particleProg = createProgram(gl, PARTICLE_VS, PARTICLE_FS);
@@ -455,7 +585,7 @@ export class WebGLMapRenderer {
     this.detailTex = createDetailAtlasTexture(gl, 256);
 
     // Higher-density mesh amplified ~3.1x around camera focus by TERRAIN_VS non-uniform warp!
-    this.terrainMesh = createGridMesh(gl, this.isSoftware ? 148 : 280);
+    this.terrainMesh = this.mobile ? createGridMesh(gl, this.low ? 128 : 192, 8) : createGridMesh(gl, this.isSoftware ? 148 : 280);
     this.skirtMesh = createHorizonSkirtMesh(gl);
     this.cloudMesh = createGridMesh(gl, this.isSoftware ? 28 : 44);
     this.particleMesh = createParticleMesh(gl, this.isSoftware ? 320 : 800);
@@ -481,15 +611,15 @@ export class WebGLMapRenderer {
     this._lastSelectedRealmId = selectedRealmId;
     this._lastHighlightedRoutes = null;
     if (this.contextLost) return;
-    this.texPack = packWorldTextures(this.gl, world, selectedRealmId, { preferHalfFloat: !this.isSoftware });
-    this.roadMesh = createRoadRibbonMesh(this.gl, world.geopolitics.routes, null);
+    this.texPack = packWorldTextures(this.gl, world, selectedRealmId, { preferHalfFloat: !this.isSoftware, baked: this.mobile });
+    this.roadMesh = createRoadRibbonMesh(this.gl, world.geopolitics.routes, null, this.mobile);
   }
 
   refreshRoutes(highlightedRoutes = null) {
     this._lastHighlightedRoutes = highlightedRoutes;
     if (this.contextLost || !this.world) return;
     if (this.roadMesh) { this.roadMesh.dispose(); this.roadMesh = null; }
-    this.roadMesh = createRoadRibbonMesh(this.gl, this.world.geopolitics.routes, highlightedRoutes);
+    this.roadMesh = createRoadRibbonMesh(this.gl, this.world.geopolitics.routes, highlightedRoutes, this.mobile);
   }
 
   refreshPolitical(selectedRealmId = null) {
@@ -633,8 +763,14 @@ export class WebGLMapRenderer {
     gl.uniform1f(tu.uSelectedRealm, (state.selectedRealmIndex || 0) / 255.0);
     gl.uniform1i(tu.uShadowSteps, this.isSoftware ? 2 : 5);
 
-    gl.bindVertexArray(this.terrainMesh.vao);
-    gl.drawElements(gl.TRIANGLES, this.terrainMesh.indexCount, gl.UNSIGNED_INT, 0);
+    if (this.mobile) {
+      gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, tp.surfaceTex);
+      gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, tp.mineralTex);
+      gl.uniform1i(tu.uSurfaceTex, 13);
+      gl.uniform1i(tu.uMineralTex, 14);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+    drawRelief(gl, this.terrainMesh, camera, surfaceZoom, reliefScale);
 
     // 2b. PASS 2b: Depth-Tested 3D Terrain-Hugging Spline Roads, Passes & Sea Lanes (100% Mountain-Occluded!)
     if (state.showRoutes !== false && this.roadMesh) {
@@ -668,13 +804,12 @@ export class WebGLMapRenderer {
       gl.uniform3fv(ru.uFogColor, light.fogColor);
       gl.uniform3fv(ru.uCameraPos, camera.eye);
 
-      gl.bindVertexArray(this.roadMesh.vao);
-      gl.drawElements(gl.TRIANGLES, this.roadMesh.indexCount, gl.UNSIGNED_INT, 0);
+      drawRoutes(gl,this.roadMesh,camera,reliefScale);
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
     // 3. PASS 3: Real-Time Volumetric Moving Clouds (Skyrim Dive-Through & Chinese Valley Cloud-Sea!)
-    if (!blackout && state.showClouds !== false && (effCloudDensity > 0.02 || fogActive > 0.5)) {
+    if ((!this.low || style.shaderMode !== 4 || mapModeIdx !== 1) && !blackout && state.showClouds !== false && (effCloudDensity > 0.02 || fogActive > 0.5)) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
@@ -709,7 +844,7 @@ export class WebGLMapRenderer {
       gl.uniform2f(cu.uWindOffset, windX, windY);
       gl.drawElements(gl.TRIANGLES, this.cloudMesh.indexCount, gl.UNSIGNED_INT, 0);
 
-      if (!this.isSoftware) {
+      if (!this.isSoftware && !this.mobile) {
         gl.uniform1f(cu.uCloudAltitude, upperAlt);
         gl.uniform1f(cu.uCloudOpacity, style.cloudOpacity * (isXianxia ? 0.42 : 0.55));
         gl.uniform1f(cu.uLayerScale, 0.78);

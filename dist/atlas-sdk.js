@@ -5825,7 +5825,67 @@ function createHalfFloatTerrainTex(gl, width, height, terrain) {
   return __tex_createTex2D(gl, width, height, terrainBytes, gl.LINEAR);
 }
 
-function packWorldTextures(gl, world, selectedRealmId = null, { preferHalfFloat = true } = {}) {
+// Heights are in world units at a reference relief of 0.1. Store the two
+// signed gradients and three horizon slopes (morning, noon, evening).
+// Keeping slopes instead of lit colours lets the sun and relief change.
+function bakeRelief(terrain) {
+  const { width: w, height: h, elevation, seaLevel, vegetation, moisture, temperature } = terrain;
+  const n = w * h;
+  const heights = new Float32Array(n);
+  const surface = new Uint8ClampedArray(n * 4);
+  const minerals = new Uint8ClampedArray(n * 4);
+  const smooth = (a, b, x) => {
+    const t = clamp((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  for (let i = 0; i < n; i++)
+    heights[i] = 0.1 * Math.pow(Math.max(0, (elevation[i] - seaLevel) / (1 - seaLevel)), 1.22);
+
+  // Exponentially spaced taps over the near lip, adjacent ridge and skyline.
+  const rays = [-1, 0, 1].map((side) =>
+    [1, 2, 3, 5, 8, 13, 21, 34].map((d) => {
+      const dx = side * d,
+        dy = -Math.round(((d * h) / w) * (side ? 0.47 : 1));
+      return [dx, dy, 1 / Math.hypot((2 * dx) / w, (2 * dy) / h)];
+    }),
+  );
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x,
+        j = i * 4;
+      const gx = (heights[x ? i - 1 : i] - heights[x < w - 1 ? i + 1 : i]) * w * 0.25;
+      const gz = (heights[y ? i - w : i] - heights[y < h - 1 ? i + w : i]) * h * 0.25;
+      surface[j] = 128 + gx * 31;
+      surface[j + 1] = 128 + gz * 31;
+      if (elevation[i] < seaLevel) {
+        minerals.set([228, 216, 185, 0], j);
+        continue;
+      }
+      for (let k = 0; k < 3; k++) {
+        let horizon = 0;
+        for (const [dx, dy, inv] of rays[k]) {
+          if (x + dx < 0 || x + dx >= w || y + dy < 0) break;
+          horizon = Math.max(horizon, (heights[i + dy * w + dx] - heights[i]) * inv);
+        }
+        if (k === 2) minerals[j + 3] = horizon * 80;
+        else surface[j + 2 + k] = horizon * 80;
+      }
+      // Silk, ochre, malachite, azurite. Leave brush grain, exposed faces,
+      // snow, wet margins and vegetation changes to the moving camera.
+      const a = (elevation[i] - seaLevel) / (1 - seaLevel);
+      const ochre = smooth(0, 0.14, a);
+      const green = smooth(0.08, 0.34, a + 0.14 * vegetation[i]);
+      const blue = smooth(0.36, 0.68, a);
+      const sand = (1 - smooth(0.12, 0.36, moisture[i])) * smooth(0.2, 0.4, temperature[i]) * 0.9;
+      const wash = (s, o, g, b, d) => lerp(lerp(lerp(lerp(s, o, ochre), g, green), b, blue), d, sand);
+      minerals[j] = wash(230, 204, 54, 36, 209);
+      minerals[j + 1] = wash(217, 167, 138, 92, 166);
+      minerals[j + 2] = wash(186, 105, 111, 128, 107);
+    }
+  return { surface, minerals };
+}
+
+function packWorldTextures(gl, world, selectedRealmId = null, { preferHalfFloat = true, baked = false } = {}) {
   const { terrain, geopolitics } = world;
   const w = terrain.width;
   const h = terrain.height;
@@ -5868,7 +5928,10 @@ function packWorldTextures(gl, world, selectedRealmId = null, { preferHalfFloat 
     terrainTex = __tex_createTex2D(gl, w, h, tBytes, gl.LINEAR);
   }
 
+  const fields = baked && bakeRelief(terrain);
   return {
+    surfaceTex: fields ? __tex_createTex2D(gl, w, h, fields.surface, gl.LINEAR) : null,
+    mineralTex: fields ? __tex_createTex2D(gl, w, h, fields.minerals, gl.LINEAR) : null,
     width: w,
     height: h,
     terrainTex,
@@ -5878,6 +5941,8 @@ function packWorldTextures(gl, world, selectedRealmId = null, { preferHalfFloat 
     realmLutTex: __tex_createTex2D(gl, 256, 2, lutBytes, gl.NEAREST),
     urbanTex: __tex_createTex2D(gl, w, h, urbanBytes, gl.LINEAR),
     dispose() {
+      gl.deleteTexture(this.surfaceTex);
+      gl.deleteTexture(this.mineralTex);
       gl.deleteTexture(this.terrainTex);
       gl.deleteTexture(this.reliefTex);
       gl.deleteTexture(this.borderTex);
@@ -6165,6 +6230,10 @@ in vec3 vWorldPos;
 in float vElevation;
 
 uniform sampler2D uTerrainTex;
+#ifdef ATLAS_BAKED
+uniform sampler2D uSurfaceTex;
+uniform sampler2D uMineralTex;
+#endif
 uniform sampler2D uReliefTex;
 uniform sampler2D uBorderTex;
 uniform sampler2D uIdTex;
@@ -6173,6 +6242,7 @@ uniform sampler2D uNoiseTex;  // Cloud & silk/water atlas
 uniform sampler2D uDetailTex; // Mipmapped high-frequency rock crag / tree canopy / eroded grit / ink hatch atlas!
 uniform sampler2D uUrbanTex;  // R=urbanCore, G=farmField, B=roadMask, A=settlementHeat
 
+uniform vec2 uFocusUv;
 uniform vec3 uCameraPos;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
@@ -6408,8 +6478,13 @@ void main() {
   vec4 bData = texture(uBorderTex, vUv);
   vec4 idData = texture(uIdTex, vUv);
 
+#ifdef ATLAS_LOW
+  vec4 detCoarse = texture(uDetailTex, vUv * 18.);
+  vec4 detFine = detCoarse;
+#else
   vec4 detCoarse = texture(uDetailTex, vUv * 9.5);
   vec4 detFine   = texture(uDetailTex, vUv * 24.0);
+#endif
   vec4 nSample   = texture(uNoiseTex, vUv * 4.5);
 
   float crag   = clamp(detCoarse.r * 0.58 + detFine.r * 0.42, 0.0, 1.0);
@@ -6459,6 +6534,13 @@ void main() {
   float landMix = smoothstep(-shoreAA, shoreAA, shoreDelta);
 
   float alt = max(0.0, shoreDelta / max(0.001, 1.0 - uSeaLevel));
+#ifdef ATLAS_BAKED
+  vec4 surface = texture(uSurfaceTex,vUv);
+  vec4 mineral = texture(uMineralTex,vUv);
+  vec2 slopeXZ = (surface.rg*255.-128.)*(uReliefScale/3.1);
+  vec3 N = normalize(vec3(slopeXZ.x,1.,slopeXZ.y));
+  float macroSlope = 1.-N.y;
+#else
   float hCenter = alt > 0.0 ? pow(alt, 1.22) * uReliefScale : 0.0;
 
   // High-resolution terrain normal + micro-relief normal perturbation!
@@ -6487,6 +6569,7 @@ void main() {
     N = normalize(N + vec3((m0 - mx) * bumpStrength, 0.0, (m0 - my) * bumpStrength));
   }
 
+#endif
   float slope = clamp(1.0 - N.y, 0.0, 1.0);
   vec3 V = normalize(uCameraPos - vWorldPos);
   vec3 L = normalize(uSunDir);
@@ -6494,9 +6577,19 @@ void main() {
   float ndl = max(0.0, dot(N, L));
   float wrapLight = clamp((dot(N, L) + 0.30) / 1.30, 0.0, 1.0);
 
+#ifdef ATLAS_BAKED
+  float side = L.x>0. ? mineral.a : surface.b;
+  float horizon = mix(surface.a,side,smoothstep(.03,.85,abs(L.x))) * (31.875*uReliefScale);
+  float occlusion = horizon*length(L.xz)-L.y;
+  float terrainShadow = 1.-.66*smoothstep(-.12,.22,occlusion);
+  vec2 cloudUV = vUv*2.2+uWindOffset*.55;
+  vec2 vapour = texture(uNoiseTex,cloudUV).rg;
+  float cloudShadow = smoothstep(.49,.75,vapour.x)*uCloudDensity;
+#else
   float terrainShadow = landMix > 0.01 ? computeTerrainShadow(vUv, hCenter, L) : 1.0;
   vec2 shadowUv = vUv - L.xz * (0.045 / max(0.28, L.y));
   float cloudShadow = uCloudDensity > 0.01 ? sampleCloudShadow(shadowUv) * clamp(uCloudDensity * 1.15, 0.0, 0.92) : 0.0;
+#endif
   float totalShadow = terrainShadow * mix(1.0, 0.42, cloudShadow * (1.0 - uNightFactor * 0.65));
 
   vec3 oceanCol = (landMix < 0.99)
@@ -6552,9 +6645,13 @@ void main() {
       vec3 azurite   = mix(vec3(0.10, 0.28, 0.42), vec3(0.18, 0.44, 0.58), crag);
       vec3 goldCrest = vec3(0.88, 0.74, 0.42);
 
+#ifdef ATLAS_BAKED
+      vec3 pigment = mineral.rgb + (grit-.5)*.10 + (crag-.5)*.08;
+#else
       vec3 pigment = mix(silk, ochre, smoothstep(0.0, 0.14, alt + (grit - 0.5) * 0.05));
       pigment = mix(pigment, malachite, smoothstep(0.08, 0.34, alt + veg * 0.14));
       pigment = mix(pigment, azurite, smoothstep(0.36, 0.68, alt + (crag - 0.4) * 0.12));
+#endif
       pigment = mix(pigment, goldCrest, smoothstep(0.72, 0.94, alt) * ndl * 0.42);
 
       float taidian = smoothstep(0.32, 0.68, veg) * smoothstep(0.54, 0.90, canopy) * (1.0 - smoothstep(0.42, 0.68, alt));
@@ -6571,7 +6668,11 @@ void main() {
       float exposure = clamp(dot(N,L)*0.54+0.46,0.,1.);
       vec2 faceUV = vec2((vUv.x*0.81 + vUv.y*0.59)*20.0,
                           (vUv.y*0.81 - vUv.x*0.59)*5.0 + alt*0.79);
+#ifdef ATLAS_LOW
+      vec4 brush = detFine;
+#else
       vec4 brush = texture(uDetailTex,faceUV);
+#endif
       float fissure = smoothstep(0.13,0.40,brush.r*0.67+crag*0.33);
       float ledge = smoothstep(0.55,0.77,brush.r*0.7+crag*0.3);
       float vein = (brush.a-0.5)*0.15 + (grit-0.5)*0.26;
@@ -6598,7 +6699,11 @@ void main() {
       float strand = (1.0-smoothstep(0.001,0.035,alt+0.012*(grit-0.5)))*nearInk;
       pigment = mix(pigment, mix(vec3(0.86,0.75,0.53),vec3(0.50,0.50,0.38),cliff),strand*0.86);
 
+#ifdef ATLAS_BAKED
+      float mistN = vapour.r;
+#else
       float mistN = texture(uNoiseTex, vUv * 2.2 + uWindOffset * 0.55).r;
+#endif
       float valleyCloud = (1.0 - smoothstep(0.04, 0.34, alt)) * smoothstep(0.46, 0.80, mistN) * clamp(uCloudDensity * 1.15, 0.0, 1.0);
       pigment = mix(pigment, vec3(0.97, 0.95, 0.89), valleyCloud * 0.56);
 
@@ -6919,6 +7024,24 @@ void main() {
   hazeCol += uSunColor * mie * 0.18;
   baseCol = mix(baseCol, hazeCol, clamp(haze, 0.0, 0.72));
 
+  // Use depth relative to the focus plane. Nest cool, translucent washes
+  // between ridges without whitening the near slope or the chart view.
+  if (uStyleMode == 4 && uMapMode == 1) {
+    float focus = 2.55*exp2(-4.294*uZoom);
+    float depth = smoothstep(.95,1.81,camDist/focus)*smoothstep(.06,.32,uZoom);
+    float crest = smoothstep(.26,.64,alt)*smoothstep(.38,.87,wrapLight)*totalShadow;
+    baseCol += vec3(.115,.069,.021)*crest*(.32+.68*uGoldenFactor)*(1.-uNightFactor);
+    vec3 pearl = mix(vec3(.71,.81,.81),uFogColor,.35);
+    pearl = mix(pearl,vec3(.13,.21,.33),uNightFactor);
+    baseCol = mix(baseCol,pearl,depth*(.33-.18*smoothstep(.18,.67,alt)));
+#ifdef ATLAS_LOW
+    // Low folds drifting cloud banks into the land pass. Peaks clear the
+    // cloud deck and a small aperture stays open over the camera target.
+    float bank = smoothstep(.5,.71,vapour.r*.71+vapour.g*.29);
+    float part = mix(1.,smoothstep(.07,.24,length(vUv-uFocusUv)),uZoom);
+    baseCol = mix(baseCol,pearl+.12*(1.-uNightFactor),bank*uCloudDensity*part*.50*(1.-smoothstep(.09,.5,alt)));
+#endif
+  }
   if (uFogEnabled > 1.5) baseCol *= smoothstep(0.25, 0.45, fogVis);
   fragColor = vec4(baseCol, 1.0);
 }
@@ -7277,7 +7400,62 @@ function createProgram(gl, vsSrc, fsSrc) {
   return { prog, uniforms };
 }
 
-function createGridMesh(gl, segments) {
+// Positive vertex test against each clip plane. Tiles span the full height
+// envelope so a summit can never disappear behind its own footprint.
+function intersectsRelief(m, x0, z0, x1, z1, height) {
+  for (let k = 0; k < 3; k++)
+    for (let s = -1; s <= 1; s += 2) {
+      const a = m[3] + s * m[k],
+        b = m[7] + s * m[k + 4],
+        c = m[11] + s * m[k + 8];
+      if (
+        m[15] + s * m[k + 12] + a * (a > 0 ? x1 : x0) + Math.max(0, b * height) + c * (c > 0 ? z1 : z0) <
+        -0.0001
+      )
+        return false;
+    }
+  return true;
+}
+
+// Same monotone warp as TERRAIN_VS. A shared vertex lattice on all tile
+// edges avoids T-junctions and changes density continuously with zoom.
+function gridBounds(target, zoom, tiles) {
+  const f = clamp((target + 1) * 0.5, 0.08, 0.92);
+  const t = clamp((zoom - 0.16) / 0.6, 0, 1);
+  const strength = t * t * (3 - 2 * t);
+  const power = 1 + strength * 1.45;
+  return Array.from({ length: tiles + 1 }, (_, i) => {
+    const u = i / tiles;
+    const warped = u <= f ? f * (1 - (1 - u / f) ** power) : f + (1 - f) * ((u - f) / (1 - f)) ** power;
+    return 2 * lerp(u, warped, strength > 0.001 ? strength * 0.78 : 0) - 1;
+  });
+}
+
+function drawRelief(gl, mesh, camera, zoom, height) {
+  const { tiles, indexCount } = mesh;
+  gl.bindVertexArray(mesh.vao);
+  if (tiles === 1 || zoom === 0) {
+    gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
+    return;
+  }
+  const xs = gridBounds(camera.targetX, zoom, tiles),
+    zs = gridBounds(camera.targetZ, zoom, tiles);
+  const count = indexCount / (tiles * tiles);
+  let first = -1;
+  // Combine consecutive visible chunks into a single draw.
+  for (let i = 0; i <= tiles * tiles; i++) {
+    const x = i % tiles,
+      z = Math.floor(i / tiles);
+    if (i < tiles * tiles && intersectsRelief(camera.viewProj, xs[x], zs[z], xs[x + 1], zs[z + 1], height)) {
+      if (first < 0) first = i;
+    } else if (first >= 0) {
+      gl.drawElements(gl.TRIANGLES, (i - first) * count, gl.UNSIGNED_INT, first * count * 4);
+      first = -1;
+    }
+  }
+}
+
+function createGridMesh(gl, segments, tiles = 1) {
   const verts = new Float32Array((segments + 1) * (segments + 1) * 2);
   let vi = 0;
   for (let y = 0; y <= segments; y++) {
@@ -7290,8 +7468,10 @@ function createGridMesh(gl, segments) {
   const indices = new Uint32Array(segments * segments * 6);
   let ii = 0;
   const stride = segments + 1;
-  for (let y = 0; y < segments; y++) {
-    for (let x = 0; x < segments; x++) {
+  const side = segments / tiles;
+  for (let tile=0; tile<tiles*tiles; tile++) {
+    const x0=tile%tiles*side, y0=Math.floor(tile/tiles)*side;
+    for (let y = y0; y < y0+side; y++) for (let x = x0; x < x0+side; x++) {
       const a = y * stride + x;
       const b = a + 1;
       const c = a + stride;
@@ -7316,7 +7496,7 @@ function createGridMesh(gl, segments) {
 
   gl.bindVertexArray(null);
   return {
-    vao, vbo, ibo, indexCount: indices.length,
+    vao, vbo, ibo, tiles, indexCount: indices.length,
     dispose() {
       gl.deleteVertexArray(vao);
       gl.deleteBuffer(vbo);
@@ -7363,7 +7543,75 @@ function createHorizonSkirtMesh(gl) {
 }
 
 // Extrude smooth Catmull-Rom routes into a single batched depth-tested 3D WebGL ribbon mesh!
-function createRoadRibbonMesh(gl, routes, highlightedRoutes = null) {
+// Group quads once at upload. Both ends contribute to the bounds so long
+// bridges and lanes that cross grid boundaries stay intact. Highlights
+// use the second bank of bins, preserving their final draw order.
+function roadChunks(vertices, indices) {
+  const bins = new Array(128);
+  for (let i = 0; i < indices.length; i += 6) {
+    const a = indices[i] * 8,
+      b = indices[i + 1] * 8;
+    const x0 = 2 * vertices[a] - 1,
+      x1 = 2 * vertices[b] - 1;
+    const z0 = 2 * vertices[a + 1] - 1,
+      z1 = 2 * vertices[b + 1] - 1;
+    const x = clamp(Math.floor((x0 + x1 + 2) * 2), 0, 7);
+    const z = clamp(Math.floor((z0 + z1 + 2) * 2), 0, 7);
+    const cell = x + 8 * z + (vertices[a + 6] === 4 ? 64 : 0);
+    const bin = (bins[cell] ??= {
+      left: Infinity,
+      right: -Infinity,
+      near: Infinity,
+      far: -Infinity,
+      quads: [],
+    });
+    bin.left = Math.min(bin.left, x0, x1);
+    bin.right = Math.max(bin.right, x0, x1);
+    bin.near = Math.min(bin.near, z0, z1);
+    bin.far = Math.max(bin.far, z0, z1);
+    bin.quads.push(i);
+  }
+  const sorted = new Uint32Array(indices.length);
+  const chunks = [];
+  let end = 0;
+  for (const bin of bins)
+    if (bin) {
+      const start = end;
+      for (const i of bin.quads) for (let j = 0; j < 6; j++) sorted[end++] = indices[i + j];
+      // Maximum ribbon half-width is .00265 * 2.15 * 2 in world units.
+      chunks.push({
+        start,
+        end,
+        x0: bin.left - 0.012,
+        x1: bin.right + 0.012,
+        z0: bin.near - 0.012,
+        z1: bin.far + 0.012,
+      });
+    }
+  return { sorted, chunks };
+}
+
+function drawRoutes(gl, mesh, camera, height) {
+  gl.bindVertexArray(mesh.vao);
+  if (!mesh.chunks || camera.distance > 1.3) {
+    gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+    return;
+  }
+  let first = -1,
+    end = 0;
+  for (const b of mesh.chunks) {
+    if (!intersectsRelief(camera.viewProj, b.x0, b.z0, b.x1, b.z1, height + 0.002)) continue;
+    if (first >= 0 && b.start - end > mesh.indexCount / 24) {
+      gl.drawElements(gl.TRIANGLES, end - first, gl.UNSIGNED_INT, first * 4);
+      first = -1;
+    }
+    if (first < 0) first = b.start;
+    end = b.end;
+  }
+  if (first >= 0) gl.drawElements(gl.TRIANGLES, end - first, gl.UNSIGNED_INT, first * 4);
+}
+
+function createRoadRibbonMesh(gl, routes, highlightedRoutes = null, partition = false) {
   if (!routes || routes.length === 0) return null;
   const hlSet = highlightedRoutes ? new Set(highlightedRoutes) : null;
 
@@ -7443,7 +7691,8 @@ function createRoadRibbonMesh(gl, routes, highlightedRoutes = null) {
   if (indices.length === 0) return null;
 
   const vertArr = new Float32Array(floats);
-  const idxArr = new Uint32Array(indices);
+  const grouping = partition ? roadChunks(floats,indices) : null;
+  const idxArr = grouping?.sorted ?? new Uint32Array(indices);
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
 
@@ -7465,7 +7714,7 @@ function createRoadRibbonMesh(gl, routes, highlightedRoutes = null) {
 
   gl.bindVertexArray(null);
   return {
-    vao, vbo, ibo, indexCount: idxArr.length,
+    vao, vbo, ibo, chunks: grouping?.chunks, indexCount: idxArr.length,
     dispose() {
       gl.deleteVertexArray(vao);
       gl.deleteBuffer(vbo);
@@ -7573,8 +7822,12 @@ function computeLighting(timeOfDay, style) {
 }
 
 class WebGLMapRenderer {
-  constructor(canvas, { onContextLost = null, onContextRestored = null } = {}) {
+  constructor(canvas, { quality = 'high', onContextLost = null, onContextRestored = null } = {}) {
     this.canvas = canvas;
+    this.mobile = quality === 'medium' || quality === 'low';
+    this.low = quality === 'low';
+    this.terrainSource = this.mobile ? TERRAIN_FS.replace('#version 300 es',
+      '#version 300 es\n#define ATLAS_BAKED' + (this.low ? '\n#define ATLAS_LOW' : '')) : TERRAIN_FS;
     this._onContextLostCb = onContextLost;
     this._onContextRestoredCb = onContextRestored;
     this.contextLost = false;
@@ -7616,8 +7869,8 @@ class WebGLMapRenderer {
       this.contextLost = false;
       this._initGpuResources();
       if (this.world) {
-        this.texPack = packWorldTextures(this.gl, this.world, this._lastSelectedRealmId, { preferHalfFloat: !this.isSoftware });
-        this.roadMesh = createRoadRibbonMesh(this.gl, this.world.geopolitics.routes, this._lastHighlightedRoutes);
+        this.texPack = packWorldTextures(this.gl, this.world, this._lastSelectedRealmId, { preferHalfFloat: !this.isSoftware, baked: this.mobile });
+        this.roadMesh = createRoadRibbonMesh(this.gl, this.world.geopolitics.routes, this._lastHighlightedRoutes, this.mobile);
       }
       this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       this._onContextRestoredCb?.();
@@ -7630,7 +7883,7 @@ class WebGLMapRenderer {
     const gl = this.gl;
     this.skyProg = createProgram(gl, SKY_VS, SKY_FS);
     this.skirtProg = createProgram(gl, SKIRT_VS, SKIRT_FS);
-    this.terrainProg = createProgram(gl, TERRAIN_VS, TERRAIN_FS);
+    this.terrainProg = createProgram(gl, TERRAIN_VS, this.terrainSource);
     this.roadProg = createProgram(gl, ROAD_VS, ROAD_FS);
     this.cloudProg = createProgram(gl, CLOUD_VS, CLOUD_FS);
     this.particleProg = createProgram(gl, PARTICLE_VS, PARTICLE_FS);
@@ -7639,7 +7892,7 @@ class WebGLMapRenderer {
     this.detailTex = createDetailAtlasTexture(gl, 256);
 
     // Higher-density mesh amplified ~3.1x around camera focus by TERRAIN_VS non-uniform warp!
-    this.terrainMesh = createGridMesh(gl, this.isSoftware ? 148 : 280);
+    this.terrainMesh = this.mobile ? createGridMesh(gl, this.low ? 128 : 192, 8) : createGridMesh(gl, this.isSoftware ? 148 : 280);
     this.skirtMesh = createHorizonSkirtMesh(gl);
     this.cloudMesh = createGridMesh(gl, this.isSoftware ? 28 : 44);
     this.particleMesh = createParticleMesh(gl, this.isSoftware ? 320 : 800);
@@ -7665,15 +7918,15 @@ class WebGLMapRenderer {
     this._lastSelectedRealmId = selectedRealmId;
     this._lastHighlightedRoutes = null;
     if (this.contextLost) return;
-    this.texPack = packWorldTextures(this.gl, world, selectedRealmId, { preferHalfFloat: !this.isSoftware });
-    this.roadMesh = createRoadRibbonMesh(this.gl, world.geopolitics.routes, null);
+    this.texPack = packWorldTextures(this.gl, world, selectedRealmId, { preferHalfFloat: !this.isSoftware, baked: this.mobile });
+    this.roadMesh = createRoadRibbonMesh(this.gl, world.geopolitics.routes, null, this.mobile);
   }
 
   refreshRoutes(highlightedRoutes = null) {
     this._lastHighlightedRoutes = highlightedRoutes;
     if (this.contextLost || !this.world) return;
     if (this.roadMesh) { this.roadMesh.dispose(); this.roadMesh = null; }
-    this.roadMesh = createRoadRibbonMesh(this.gl, this.world.geopolitics.routes, highlightedRoutes);
+    this.roadMesh = createRoadRibbonMesh(this.gl, this.world.geopolitics.routes, highlightedRoutes, this.mobile);
   }
 
   refreshPolitical(selectedRealmId = null) {
@@ -7817,8 +8070,14 @@ class WebGLMapRenderer {
     gl.uniform1f(tu.uSelectedRealm, (state.selectedRealmIndex || 0) / 255.0);
     gl.uniform1i(tu.uShadowSteps, this.isSoftware ? 2 : 5);
 
-    gl.bindVertexArray(this.terrainMesh.vao);
-    gl.drawElements(gl.TRIANGLES, this.terrainMesh.indexCount, gl.UNSIGNED_INT, 0);
+    if (this.mobile) {
+      gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, tp.surfaceTex);
+      gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, tp.mineralTex);
+      gl.uniform1i(tu.uSurfaceTex, 13);
+      gl.uniform1i(tu.uMineralTex, 14);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+    drawRelief(gl, this.terrainMesh, camera, surfaceZoom, reliefScale);
 
     // 2b. PASS 2b: Depth-Tested 3D Terrain-Hugging Spline Roads, Passes & Sea Lanes (100% Mountain-Occluded!)
     if (state.showRoutes !== false && this.roadMesh) {
@@ -7852,13 +8111,12 @@ class WebGLMapRenderer {
       gl.uniform3fv(ru.uFogColor, light.fogColor);
       gl.uniform3fv(ru.uCameraPos, camera.eye);
 
-      gl.bindVertexArray(this.roadMesh.vao);
-      gl.drawElements(gl.TRIANGLES, this.roadMesh.indexCount, gl.UNSIGNED_INT, 0);
+      drawRoutes(gl,this.roadMesh,camera,reliefScale);
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
     // 3. PASS 3: Real-Time Volumetric Moving Clouds (Skyrim Dive-Through & Chinese Valley Cloud-Sea!)
-    if (!blackout && state.showClouds !== false && (effCloudDensity > 0.02 || fogActive > 0.5)) {
+    if ((!this.low || style.shaderMode !== 4 || mapModeIdx !== 1) && !blackout && state.showClouds !== false && (effCloudDensity > 0.02 || fogActive > 0.5)) {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
@@ -7893,7 +8151,7 @@ class WebGLMapRenderer {
       gl.uniform2f(cu.uWindOffset, windX, windY);
       gl.drawElements(gl.TRIANGLES, this.cloudMesh.indexCount, gl.UNSIGNED_INT, 0);
 
-      if (!this.isSoftware) {
+      if (!this.isSoftware && !this.mobile) {
         gl.uniform1f(cu.uCloudAltitude, upperAlt);
         gl.uniform1f(cu.uCloudOpacity, style.cloudOpacity * (isXianxia ? 0.42 : 0.55));
         gl.uniform1f(cu.uLayerScale, 0.78);
@@ -11064,6 +11322,7 @@ class MapEngine {
     this.camera = new MapCamera();
     try {
       this.renderer = new WebGLMapRenderer(this.glCanvas, {
+        quality: options.quality,
         onContextLost: () => this._emit('contextLost', {}),
         onContextRestored: () => this._emit('contextRestored', {}),
       });

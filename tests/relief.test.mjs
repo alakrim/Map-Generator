@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { bakeRelief } from '../src/renderer/textures.js';
+import { gridBounds, intersectsRelief, roadChunks } from '../src/renderer/webgl-renderer.js';
+
+const flat = () => new Float32Array(96 * 48).fill(0.5);
+const terrain = {
+  width: 96,
+  height: 48,
+  seaLevel: 0.42,
+  elevation: flat(),
+  vegetation: flat(),
+  moisture: flat(),
+  temperature: flat(),
+};
+const index = 24 * 96 + 48;
+const { surface, minerals } = bakeRelief(terrain);
+assert.equal(surface.byteLength + minerals.byteLength, 8 * 96 * 48);
+assert.deepEqual([...surface.slice(index * 4, index * 4 + 4)], [128, 128, 0, 0]);
+terrain.elevation[index + 1] = 1;
+const ridge = bakeRelief(terrain);
+assert.ok(ridge.surface[index * 4] < 128);
+assert.equal(ridge.surface[index * 4 + 2], 0);
+assert.ok(ridge.minerals[index * 4 + 3] > 0);
+for (const focus of [-1, -0.44, 0, 0.7, 1])
+  for (const zoom of [0, 0.28, 0.54, 0.75, 1]) {
+    const bounds = gridBounds(focus, zoom, 8);
+    assert.equal(bounds[0], -1);
+    assert.equal(bounds.at(-1), 1);
+    assert.ok(bounds.every((x, i) => !i || bounds[i - 1] < x));
+  }
+const m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1.25, 0, 1];
+assert.ok(!intersectsRelief(m, -1, -1, 1, 1, 0.1));
+assert.ok(intersectsRelief(m, -1, -1, 1, 1, 0.4));
+assert.ok(!intersectsRelief(m, 2, -1, 3, 1, 0.4));
+const vertices = [];
+for (const [x, z, kind] of [
+  [0.9, 0.8, 4],
+  [0.2, 0.25, 4],
+  [0.8, 0.7, 0],
+  [0.65, 0.5, 0],
+  [0.1, 0.2, 0],
+  [0.4, 0.15, 0],
+]) {
+  for (let side = 0; side < 2; side++) vertices.push(x, z, 0, 0, side, 0, kind, 1);
+}
+const indices = [0, 2, 1, 1, 2, 3, 4, 6, 5, 5, 6, 7, 8, 10, 9, 9, 10, 11];
+const { sorted, chunks } = roadChunks(vertices, indices);
+assert.deepEqual(
+  [...sorted].sort((a, b) => a - b),
+  indices.slice().sort((a, b) => a - b),
+);
+assert.deepEqual([...sorted.slice(-6)], indices.slice(0, 6));
+for (const b of chunks)
+  for (const j of sorted.slice(b.start, b.end)) {
+    assert.ok(b.x0 < vertices[j * 8] * 2 - 1 && b.x1 > vertices[j * 8] * 2 - 1);
+    assert.ok(b.z0 < vertices[j * 8 + 1] * 2 - 1 && b.z1 > vertices[j * 8 + 1] * 2 - 1);
+  }
+console.log('PASS relief.test.mjs');

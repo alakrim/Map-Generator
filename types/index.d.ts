@@ -323,6 +323,8 @@ export interface MapStyleDefinition {
 }
 
 export interface MapEngineOptions {
+  /** Construction-time WebGL detail budget. Defaults to high. */
+  quality?: "high" | "medium" | "low";
   style?: MapStyleId;
   styleId?: MapStyleId;
   mode?: MapModeId;

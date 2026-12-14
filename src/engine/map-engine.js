@@ -81,6 +81,7 @@ export class MapEngine {
     this.camera = new MapCamera();
     try {
       this.renderer = new WebGLMapRenderer(this.glCanvas, {
+        quality: options.quality,
         onContextLost: () => this._emit('contextLost', {}),
         onContextRestored: () => this._emit('contextRestored', {}),
       });

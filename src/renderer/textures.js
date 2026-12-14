@@ -2,7 +2,7 @@
 // Eliminates "blurry shapes from a distance" by supplying crisp rock crags, individual tree canopies,
 // rough earth strata, and copperplate/sumi-e ink brush strokes directly to the fragment shader!
 
-import { clamp, createRng } from '../core/rng.js';
+import { clamp, lerp, createRng } from '../core/rng.js';
 
 function createPeriodicNoise(seed) {
   const rng = createRng(seed);
@@ -250,7 +250,67 @@ function createHalfFloatTerrainTex(gl, width, height, terrain) {
   return createTex2D(gl, width, height, terrainBytes, gl.LINEAR);
 }
 
-export function packWorldTextures(gl, world, selectedRealmId = null, { preferHalfFloat = true } = {}) {
+// Heights are in world units at a reference relief of 0.1. Store the two
+// signed gradients and three horizon slopes (morning, noon, evening).
+// Keeping slopes instead of lit colours lets the sun and relief change.
+export function bakeRelief(terrain) {
+  const { width: w, height: h, elevation, seaLevel, vegetation, moisture, temperature } = terrain;
+  const n = w * h;
+  const heights = new Float32Array(n);
+  const surface = new Uint8ClampedArray(n * 4);
+  const minerals = new Uint8ClampedArray(n * 4);
+  const smooth = (a, b, x) => {
+    const t = clamp((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  for (let i = 0; i < n; i++)
+    heights[i] = 0.1 * Math.pow(Math.max(0, (elevation[i] - seaLevel) / (1 - seaLevel)), 1.22);
+
+  // Exponentially spaced taps over the near lip, adjacent ridge and skyline.
+  const rays = [-1, 0, 1].map((side) =>
+    [1, 2, 3, 5, 8, 13, 21, 34].map((d) => {
+      const dx = side * d,
+        dy = -Math.round(((d * h) / w) * (side ? 0.47 : 1));
+      return [dx, dy, 1 / Math.hypot((2 * dx) / w, (2 * dy) / h)];
+    }),
+  );
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x,
+        j = i * 4;
+      const gx = (heights[x ? i - 1 : i] - heights[x < w - 1 ? i + 1 : i]) * w * 0.25;
+      const gz = (heights[y ? i - w : i] - heights[y < h - 1 ? i + w : i]) * h * 0.25;
+      surface[j] = 128 + gx * 31;
+      surface[j + 1] = 128 + gz * 31;
+      if (elevation[i] < seaLevel) {
+        minerals.set([228, 216, 185, 0], j);
+        continue;
+      }
+      for (let k = 0; k < 3; k++) {
+        let horizon = 0;
+        for (const [dx, dy, inv] of rays[k]) {
+          if (x + dx < 0 || x + dx >= w || y + dy < 0) break;
+          horizon = Math.max(horizon, (heights[i + dy * w + dx] - heights[i]) * inv);
+        }
+        if (k === 2) minerals[j + 3] = horizon * 80;
+        else surface[j + 2 + k] = horizon * 80;
+      }
+      // Silk, ochre, malachite, azurite. Leave brush grain, exposed faces,
+      // snow, wet margins and vegetation changes to the moving camera.
+      const a = (elevation[i] - seaLevel) / (1 - seaLevel);
+      const ochre = smooth(0, 0.14, a);
+      const green = smooth(0.08, 0.34, a + 0.14 * vegetation[i]);
+      const blue = smooth(0.36, 0.68, a);
+      const sand = (1 - smooth(0.12, 0.36, moisture[i])) * smooth(0.2, 0.4, temperature[i]) * 0.9;
+      const wash = (s, o, g, b, d) => lerp(lerp(lerp(lerp(s, o, ochre), g, green), b, blue), d, sand);
+      minerals[j] = wash(230, 204, 54, 36, 209);
+      minerals[j + 1] = wash(217, 167, 138, 92, 166);
+      minerals[j + 2] = wash(186, 105, 111, 128, 107);
+    }
+  return { surface, minerals };
+}
+
+export function packWorldTextures(gl, world, selectedRealmId = null, { preferHalfFloat = true, baked = false } = {}) {
   const { terrain, geopolitics } = world;
   const w = terrain.width;
   const h = terrain.height;
@@ -293,7 +353,10 @@ export function packWorldTextures(gl, world, selectedRealmId = null, { preferHal
     terrainTex = createTex2D(gl, w, h, tBytes, gl.LINEAR);
   }
 
+  const fields = baked && bakeRelief(terrain);
   return {
+    surfaceTex: fields ? createTex2D(gl, w, h, fields.surface, gl.LINEAR) : null,
+    mineralTex: fields ? createTex2D(gl, w, h, fields.minerals, gl.LINEAR) : null,
     width: w,
     height: h,
     terrainTex,
@@ -303,6 +366,8 @@ export function packWorldTextures(gl, world, selectedRealmId = null, { preferHal
     realmLutTex: createTex2D(gl, 256, 2, lutBytes, gl.NEAREST),
     urbanTex: createTex2D(gl, w, h, urbanBytes, gl.LINEAR),
     dispose() {
+      gl.deleteTexture(this.surfaceTex);
+      gl.deleteTexture(this.mineralTex);
       gl.deleteTexture(this.terrainTex);
       gl.deleteTexture(this.reliefTex);
       gl.deleteTexture(this.borderTex);
