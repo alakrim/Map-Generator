@@ -391,6 +391,21 @@ vec3 shadeOcean(float ripplePixel, float coastDist, float temp, float crag, floa
       float ink = smoothstep(0.53,0.78,ripples.g+0.36*(nSample.r-0.5));
       float visible = 1.0-smoothstep(0.18,0.55,ripplePixel);
       jade += vec3(0.43,0.39,0.25)*ink*streak*visible;
+      // Broken cream lines approach the strand. Skip the fine line when
+      // its spacing falls below the pixel footprint.
+      float run = coastDist*37. + swell*.77 + curl*.11 - uTime*.33;
+      float comb = 1.-smoothstep(.015,.14,abs(fract(run)-.5));
+      float wash = comb*smoothstep(.372,.48,coastDist)*smoothstep(.38,.60,ripples.g);
+      jade = mix(jade,vec3(.88,.96,.84),wash*visible*.54);
+      // A sliver of reflected sky, broken by the moving brush marks. V is
+      // the eye direction. Turning the camera moves the trail across the sea.
+      float spec = smoothstep(.49,.98,dot(V,vec3(-L.x,L.y,-L.z)));
+      float fleck = smoothstep(.53,.69,swell+.14*(grit-.5));
+      float glint = spec*(.09+visible*fleck*(.27+.62*streak));
+      vec3 reflection = mix(vec3(.82,.93,.87),vec3(1.,.63,.32),uGoldenFactor);
+      reflection = mix(reflection,vec3(.41,.70,.97),uNightFactor);
+      jade *= mix(vec3(1.),vec3(.94,.77,.8),uGoldenFactor);
+      jade += glint*reflection*(.69+.87*uGoldenFactor+1.6*uNightFactor);
       float lace = coastDist + (grit-0.5)*0.009 + 0.0025*sin(uTime*1.6+curl*4.0);
       float breaking = smoothstep(0.476,0.501,lace);
       jade = mix(jade,vec3(0.92,0.91,0.72),breaking*0.72);
@@ -671,7 +686,17 @@ void main() {
       float mistN = texture(uNoiseTex, vUv * 2.2 + uWindOffset * 0.55).r;
 #endif
       float valleyCloud = (1.0 - smoothstep(0.04, 0.34, alt)) * smoothstep(0.46, 0.80, mistN) * clamp(uCloudDensity * 1.15, 0.0, 1.0);
-      pigment = mix(pigment, vec3(0.97, 0.95, 0.89), valleyCloud * 0.56);
+      // Mist pools below the cloud deck. Leave the bright crests bare,
+      // with broken horizontal ribbons where the veil touches the rocks.
+      float belt = 1.-smoothstep(.012,.091,abs(alt-.26-.21*(mistN-.5)-.055*(nSample.g-.5)));
+      float wisp = belt*smoothstep(.41,.73,mistN+.14*(hatch-.5))*uCloudDensity;
+      vec3 silkMist = mix(vec3(.89,.94,.87),vec3(1.,.78,.61),uGoldenFactor);
+      pigment = mix(pigment,silkMist,.46*valleyCloud+.38*wisp);
+      // Pigment gathers in the clefts. A pale edge on the sunward side
+      // follows the grain of the cliff rather than a screen-space outline.
+      float rib = smoothstep(.43,.64,brush.r+.28*(hatch-.5));
+      float stroke = cliff*nearInk*(1.-smoothstep(.58,.76,snowLine))*(1.-wisp);
+      pigment += stroke*vec3(.18,.155,.13)*(rib*(.64+.69*exposure)-.59);
 
       // Gravel at the margins, teal pools and short white strokes where
       // the river crosses a ledge. Reuse the terrain and brush samples.
@@ -681,6 +706,12 @@ void main() {
       current += (grit-0.49)*0.18 + 0.045*riverFlow;
       current = mix(current,vec3(0.87,0.94,0.82),riffle*(0.27+0.59*torrent)+0.26*torrent);
       pigment = mix(pigment,mix(vec3(0.42,0.50,0.31),vec3(0.88,0.78,0.55),grit),riverBank*0.82);
+      // Traces of sky follow the flow vector through bends. Short pale
+      // strokes collect on downhill steps and narrow to pinpoints in pools.
+      vec3 gleam = mix(vec3(.74,.97,.91),vec3(1.,.62,.24),uGoldenFactor);
+      gleam = mix(gleam,vec3(.48,.78,1.),uNightFactor);
+      float flash = smoothstep(.73,.97,.62*riverFlow+.38*grit);
+      current += gleam*(flash*(.24+.42*torrent)+riverFlow*riverFlow*.065);
       pigment = mix(pigment,current,riverMask);
 
       landCol = pigment * mix(0.78, 1.08, wrapLight * ao * mix(0.58, 1.0, totalShadow));
@@ -946,7 +977,8 @@ void main() {
 
     // Wash the pigment before city lights, shroud and selection overlays.
     if (uStyleMode == 4 && uMapMode == 1) {
-      vec3 gold = mix(vec3(0.71,0.66,0.75),vec3(1.26,0.93,0.63),wrapLight*totalShadow);
+      vec3 gold = mix(vec3(.67,.61,.77),vec3(1.42,.96,.58),wrapLight*totalShadow);
+      landCol += vec3(.14,.059,.013)*uGoldenFactor*smoothstep(.47,.86,wrapLight)*totalShadow;
       landCol *= mix(vec3(1.),gold,uGoldenFactor);
       vec3 ink = landCol * vec3(0.24,0.36,0.56) + vec3(0.012,0.042,0.08);
       landCol = mix(landCol, ink, uNightFactor);
@@ -998,6 +1030,7 @@ void main() {
     float crest = smoothstep(.26,.64,alt)*smoothstep(.38,.87,wrapLight)*totalShadow;
     baseCol += vec3(.115,.069,.021)*crest*(.32+.68*uGoldenFactor)*(1.-uNightFactor);
     vec3 pearl = mix(vec3(.71,.81,.81),uFogColor,.35);
+    pearl = mix(pearl,vec3(1.,.68,.54),uGoldenFactor*.77);
     pearl = mix(pearl,vec3(.13,.21,.33),uNightFactor);
     baseCol = mix(baseCol,pearl,depth*(.33-.18*smoothstep(.18,.67,alt)));
 #ifdef ATLAS_LOW

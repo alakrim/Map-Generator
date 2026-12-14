@@ -788,6 +788,16 @@ export class WebGLMapRenderer {
       const casingCol = parseCssColorRgba(ov.roadCasing ?? ov.labelStroke, [0.05, 0.07, 0.10, 0.92]);
       const seaCol = parseCssColorRgba(ov.seaLaneColor, [0.58, 0.80, 0.90, 0.65]);
 
+      // In relief view the road pigment shares the sky colour. Keep
+      // itineraries, maritime dashes and the political chart legible.
+      if (style.shaderMode === 4 && mapModeIdx === 1) {
+        roadCol[1] *= 1 - .19 * light.goldenFactor;
+        roadCol[2] *= 1 - .33 * light.goldenFactor;
+        for (let i = 0; i < 3; i++) {
+          roadCol[i] = lerp(roadCol[i], [.32, .39, .46][i], light.nightFactor);
+          casingCol[i] *= 1 - .46 * light.nightFactor;
+        }
+      }
       gl.uniformMatrix4fv(ru.uViewProj, false, camera.viewProj);
       gl.uniform1i(ru.uTerrainTex, 0);
       gl.uniform1i(ru.uBorderTex, 2);
