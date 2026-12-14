@@ -451,7 +451,14 @@ void main() {
   float elev = tData.r;
   float moisture = tData.g;
   float temp = tData.b;
+  // Hosts drawing their own towns may bind a flow map in the urban
+  // slot. RG encode a unit phase vector, B channel depth, A coverage.
+#ifdef ATLAS_FLOW_TEXTURE
+  vec4 stream = texture(uUrbanTex, vUv);
+  float river = stream.a;
+#else
   float river = tData.a;
+#endif
 
   float coastDist = rData.r;
   float ao = rData.g;
@@ -466,7 +473,11 @@ void main() {
   float realmId = idData.r;
   float provId = idData.g;
 
+#ifdef ATLAS_FLOW_TEXTURE
+  vec4 uData = vec4(0.0);
+#else
   vec4 uData = texture(uUrbanTex, vUv);
+#endif
   float urbanCore = uData.r;
 
   // Sub-texel organic coastline curve strictly along shore edge + fwidth() anti-aliased shoreline blend!
@@ -532,9 +543,16 @@ void main() {
     vec3 surf = naturalBiomeColor(alt, moisture, temp, veg, slope, crag, canopy, grit);
 
     // Natural deep-teal continuous rivers with darkened fertile riverbanks & subtle downstream shimmer (no neon cyan!)
+#ifdef ATLAS_FLOW_TEXTURE
+    float riverMask = smoothstep(0.15, 0.55, river);
+    float riverFlow = 0.5 + 0.5 * dot(stream.rg*2.0-1.0,vec2(cos(uTime*1.6),sin(uTime*1.6)));
+    float shallows = 1.0-smoothstep(0.06,0.68,stream.b);
+#else
     float riverMask = smoothstep(0.10, 0.48, river);
-    float riverBank = smoothstep(0.02, 0.16, river) * (1.0 - riverMask);
+    float shallows = 1.0-smoothstep(0.30,0.90,river);
     float riverFlow = 0.5 + 0.5 * sin(vUv.x * 180.0 + vUv.y * 160.0 - uTime * 2.6 + grit * 4.0);
+#endif
+    float riverBank = smoothstep(0.02, 0.16, river) * (1.0 - riverMask);
     vec3 riverCol = uStyleMode == 1 ? vec3(0.42, 0.52, 0.49)
       : uStyleMode == 4 ? vec3(0.19, 0.50, 0.53)
       : uStyleMode == 3 ? vec3(0.12, 0.34, 0.52)
@@ -574,17 +592,38 @@ void main() {
       pigment = mix(pigment, vec3(0.07, 0.17, 0.14), taidian * 0.60);
 
       float cunfa = smoothstep(0.20, 0.52, slope) * smoothstep(0.32, 0.78, crag) * smoothstep(0.15, 0.85, 1.0 - ndl + hatch * 0.38);
-      // Fine veins of warm stone between the broad cool cliff washes.
-      // Height in the phase keeps the bands visible on steep faces.
+      // Mineral washes follow the slope. Project the brush across the
+      // vertical face as well as the ground to avoid stretching a single
+      // texel from a summit to the valley floor.
       float nearInk = smoothstep(0.19,0.67,uZoom);
-      float cliff = smoothstep(0.12,0.48,macroSlope)*nearInk;
-      float fold = alt*13.0 + 2.8*nSample.g + 0.63*crag + vUv.x*34.0;
-      float ledge = smoothstep(0.36,0.49,abs(fract(fold)-0.5));
-      vec3 stone = mix(vec3(0.165,0.235,0.235),vec3(0.61,0.57,0.43),
-                       clamp(0.09+0.56*crag+0.39*ndl,0.,1.));
-      stone *= 0.78 + 0.32*grit + 0.23*ledge;
-      stone = mix(stone,malachite*0.74,smoothstep(0.4,0.7,canopy)*0.62);
-      pigment = mix(pigment,stone,cliff*0.89);
+      float cliff = smoothstep(0.065,0.41,macroSlope);
+      float high = smoothstep(0.32,0.61,alt);
+      float dryness = (1.0-smoothstep(0.12,0.36,moisture+0.07*(grit-0.5)))*smoothstep(0.2,0.4,temp);
+      float exposure = clamp(dot(N,L)*0.54+0.46,0.,1.);
+      vec2 faceUV = vec2((vUv.x*0.81 + vUv.y*0.59)*20.0,
+                          (vUv.y*0.81 - vUv.x*0.59)*5.0 + alt*0.79);
+      vec4 brush = texture(uDetailTex,faceUV);
+      float fissure = smoothstep(0.13,0.40,brush.r*0.67+crag*0.33);
+      float ledge = smoothstep(0.55,0.77,brush.r*0.7+crag*0.3);
+      float vein = (brush.a-0.5)*0.15 + (grit-0.5)*0.26;
+      vec3 limestone = mix(vec3(0.17,0.26,0.29),vec3(0.80,0.75,0.58),exposure);
+      vec3 shale = mix(vec3(0.11,0.19,0.25),vec3(0.52,0.62,0.62),exposure);
+      vec3 sandstone = mix(vec3(0.35,0.21,0.18),vec3(0.86,0.57,0.34),exposure);
+      vec3 stone = mix(mix(limestone,shale,high),sandstone,dryness);
+      stone *= 0.63+0.28*fissure+0.26*ledge+vein;
+      float moss = smoothstep(0.30,0.67,canopy+0.23*veg)*(1.0-high)*(1.0-dryness);
+      stone = mix(stone,malachite*0.57,moss*0.84);
+      // Wind-eroded ochre basins, forest duff, and cool reflected sky
+      // on broken snow. Keep the steepest exposed ribs bare.
+      vec3 sand = mix(vec3(0.70,0.49,0.30),vec3(0.94,0.81,0.54),grit+0.14*(brush.a-0.5));
+      pigment = mix(pigment,sand,dryness*0.9);
+      float grove = smoothstep(0.4,0.88,veg+0.4*(canopy-0.3))*(1.0-high);
+      pigment = mix(pigment,vec3(0.11,0.26,0.21)+vec3(0.21,0.30,0.1)*canopy,grove*0.73);
+      pigment = mix(pigment,stone,max(cliff,high*0.76)*(0.58+nearInk*0.38));
+      float snowLine = alt + (0.32-temp)*0.28 + (brush.r-0.48)*0.19
+                       + (crag-0.5)*0.14 - macroSlope*0.32;
+      vec3 snow = mix(vec3(0.44,0.63,0.73),vec3(1.0,0.98,0.87),exposure);
+      pigment = mix(pigment,snow+vein*0.46,smoothstep(0.58,0.73,snowLine));
       float shoreInk = 1.0 - smoothstep(0.50, 0.518, coastDist);
       pigment = mix(pigment,vec3(0.09,0.16,0.17),clamp(cunfa*0.65 + shoreInk*0.48,0.0,0.82));
       float strand = (1.0-smoothstep(0.001,0.035,alt+0.012*(grit-0.5)))*nearInk;
@@ -594,7 +633,16 @@ void main() {
       float valleyCloud = (1.0 - smoothstep(0.04, 0.34, alt)) * smoothstep(0.46, 0.80, mistN) * clamp(uCloudDensity * 1.15, 0.0, 1.0);
       pigment = mix(pigment, vec3(0.97, 0.95, 0.89), valleyCloud * 0.56);
 
-      pigment = mix(pigment, riverCol, riverMask * 0.90);
+      // Gravel at the margins, teal pools and short white strokes where
+      // the river crosses a ledge. Reuse the terrain and brush samples.
+      float riffle = smoothstep(0.68,0.94,riverFlow*0.49+grit*0.33+brush.a*0.27);
+      float torrent = smoothstep(0.032,0.29,macroSlope);
+      vec3 current = mix(vec3(0.075,0.355,0.405),vec3(0.39,0.73,0.66),shallows);
+      current += (grit-0.49)*0.18 + 0.045*riverFlow;
+      current = mix(current,vec3(0.87,0.94,0.82),riffle*(0.27+0.59*torrent)+0.26*torrent);
+      pigment = mix(pigment,mix(vec3(0.42,0.50,0.31),vec3(0.88,0.78,0.55),grit),riverBank*0.82);
+      pigment = mix(pigment,current,riverMask);
+
       landCol = pigment * mix(0.78, 1.08, wrapLight * ao * mix(0.58, 1.0, totalShadow));
     } else if (uStyleMode == 3) {
       // WAR ROOM: Dark carved slate crags + etched brass topographic contours!
