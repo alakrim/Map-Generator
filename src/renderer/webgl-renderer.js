@@ -196,8 +196,19 @@ function createRoadRibbonMesh(gl, routes, highlightedRoutes = null) {
   let vBase = 0;
 
   const pushRoute = (r, isHighlight) => {
-    const pts = r.points;
-    if (!pts || pts.length < 2) return;
+    if (!r.points || r.points.length < 2) return;
+    // The vertex shader samples height at each section. Sparse control
+    // points otherwise cut straight through ridges. Cap subdivision per
+    // segment so malformed imports cannot allocate unbounded buffers.
+    const pts = [r.points[0]];
+    for (let i = 1; i < r.points.length; i++) {
+      const a = r.points[i - 1], b = r.points[i];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const n = Math.min(64, Math.ceil(Math.hypot(dx, dy) * 512));
+      for (let j = 1; j < n; j++) pts.push({ x: a.x + dx * j / n, y: a.y + dy * j / n });
+      if (n > 0) pts.push(b);
+    }
+    if (pts.length < 2) return;
     const kindCode = isHighlight ? 4.0
       : r.kind === 'sea' ? 3.0
         : (r.tier === 2 || r.kind === 'lane') ? 2.0
@@ -635,7 +646,7 @@ export class WebGLMapRenderer {
       const ru = this.roadProg.uniforms;
       const ov = style.overlay;
       const roadCol = parseCssColorRgba(ov.roadColor, [0.92, 0.80, 0.56, 0.90]);
-      const casingCol = parseCssColorRgba(ov.labelStroke, [0.05, 0.07, 0.10, 0.92]);
+      const casingCol = parseCssColorRgba(ov.roadCasing ?? ov.labelStroke, [0.05, 0.07, 0.10, 0.92]);
       const seaCol = parseCssColorRgba(ov.seaLaneColor, [0.58, 0.80, 0.90, 0.65]);
 
       gl.uniformMatrix4fv(ru.uViewProj, false, camera.viewProj);
