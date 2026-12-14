@@ -602,7 +602,10 @@ export class WebGLMapRenderer {
     gl.uniform1f(tu.uSeaLevel, this.world.terrain.seaLevel);
     gl.uniform1f(tu.uReliefScale, reliefScale);
     gl.uniform1f(tu.uTexelSize, 1.0 / tp.width);
-    gl.uniform1f(tu.uZoom, camera.zoomNormalized);
+    // Ground scale belongs to the terrain. A host may extend the camera
+    // down to street level without delaying the regional detail pass.
+    const surfaceZoom = clamp(Math.log(2.55 / camera.distance) / Math.log(2.55 / 0.13), 0, 1);
+    gl.uniform1f(tu.uZoom, surfaceZoom);
     gl.uniform2f(tu.uFocusUv, clamp((camera.targetX + 1) * 0.5, 0.08, 0.92), clamp((camera.targetZ + 1) * 0.5, 0.08, 0.92));
 
     gl.uniform1i(tu.uStyleMode, style.shaderMode);
@@ -656,7 +659,7 @@ export class WebGLMapRenderer {
       gl.uniform1f(ru.uReliefScale, reliefScale);
       gl.uniform1f(ru.uRoadScale, clamp(camera.distance * 0.00142, 0.00050, 0.00265));
       gl.uniform1f(ru.uFogEnabled, fogActive);
-      gl.uniform1f(ru.uZoom, camera.zoomNormalized);
+      gl.uniform1f(ru.uZoom, surfaceZoom);
       gl.uniform1f(ru.uTime, state.elapsedSec);
       gl.uniform4fv(ru.uRoadColor, roadCol);
       gl.uniform4fv(ru.uRoadCasing, casingCol);

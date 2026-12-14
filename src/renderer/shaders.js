@@ -162,18 +162,18 @@ out vec2 vUv;
 out vec3 vWorldPos;
 out float vElevation;
 
-// Smooth strictly-monotonic 1D warp: pins [0, 1] edges while concentrating vertex density ~3.1x around zoomed peaks/cities!
+// Smooth strictly-monotonic 1D warp: pins [0, 1] edges while concentrating vertex density up to 4.5x around zoomed peaks/cities!
 float warpAxis(float t, float focus, float strength) {
   float f = clamp(focus, 0.08, 0.92);
   float p = 1.0 + strength * 1.45;
   float warped = (t <= f)
     ? f * (1.0 - pow(max(0.0, 1.0 - t / f), p))
     : f + (1.0 - f) * pow(max(0.0, (t - f) / (1.0 - f)), p);
-  return mix(t, warped, strength * 0.68);
+  return mix(t, warped, strength * 0.78);
 }
 
 void main() {
-  float wStr = smoothstep(0.18, 0.85, uZoom);
+  float wStr = smoothstep(0.16, 0.76, uZoom);
   vec2 uv = wStr > 0.001
     ? vec2(warpAxis(aUv.x, uFocusUv.x, wStr), warpAxis(aUv.y, uFocusUv.y, wStr))
     : aUv;
@@ -343,7 +343,7 @@ vec3 naturalBiomeColor(float alt, float moisture, float temp, float veg, float s
   return col;
 }
 
-vec3 shadeOcean(float coastDist, float temp, float crag, float grit, float hatch, vec4 nSample, vec3 L, vec3 V, float wrapLight, float totalShadow, float cloudShadow) {
+vec3 shadeOcean(float ripplePixel, float coastDist, float temp, float crag, float grit, float hatch, vec4 nSample, vec3 L, vec3 V, float wrapLight, float totalShadow, float cloudShadow) {
   float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
   float edgeFade = smoothstep(0.0, 0.085, edgeDist);
   float shoreProx = smoothstep(0.02, 0.50, coastDist) * edgeFade;
@@ -363,13 +363,34 @@ vec3 shadeOcean(float coastDist, float temp, float crag, float grit, float hatch
   }
   if (uStyleMode == 4) {
     // CHINESE CULTIVATION SCROLL (青绿山水): Aged Imperial Silk Sea + Curling Wave Scroll (水纹)!
+    // From a distant ink chart to translucent green shallows. All of
+    // the moving marks follow world coordinates, even during an orbit.
     waterCol += (hatch - 0.5) * 0.035 + (nSample.b - 0.5) * 0.05;
-    float waveBand = smoothstep(0.18, 0.50, coastDist) * edgeFade;
-    float curl = sin(vUv.x * 160.0 + sin(vUv.y * 120.0) * 1.4) * 0.25;
-    float waveLines = smoothstep(0.82, 0.96, sin(coastDist * 230.0 + curl - uTime * 0.45));
-    float innerWash = smoothstep(0.36, 0.50, coastDist) * edgeFade;
-    waterCol = mix(waterCol, vec3(0.60, 0.72, 0.68), innerWash * 0.42);
-    waterCol = mix(waterCol, vec3(0.22, 0.42, 0.44), waveLines * waveBand * 0.34);
+    float inlet = smoothstep(0.14, 0.50, coastDist) * edgeFade;
+    float curl = nSample.r * 3.2 + nSample.g * 1.5;
+    float waveLines = smoothstep(0.82, 0.96, sin(coastDist * 218.0 + curl - uTime * 0.45));
+    waterCol = mix(waterCol, vec3(0.22, 0.42, 0.44), waveLines * inlet * 0.28);
+    float close = smoothstep(0.21, 0.65, uZoom) * edgeFade;
+    if (close > 0.001) {
+      // Two offset washes. Short broken strokes catch the light between
+      // them. Fade the ink at low resolution to suppress flicker.
+      vec2 uv = vUv * vec2(5.5, 28.0);
+      vec2 ripples = texture(uNoiseTex, uv + vec2(0.004,-0.014)*uTime).rg;
+      float swell = ripples.r * 0.58 + ripples.g * 0.42;
+      float depth = smoothstep(0.24, 0.51, coastDist + (nSample.r-0.5)*0.024);
+      vec3 jade = mix(vec3(0.095,0.255,0.30),vec3(0.19,0.47,0.49),inlet);
+      jade = mix(jade,vec3(0.54,0.77,0.67),depth*depth);
+      jade += vec3(0.17,0.16,0.13)*(swell-0.5) + (grit-0.5)*0.046;
+      float line = vUv.y*365.0 + vUv.x*47.0 + 1.8*swell + 0.48*nSample.g - uTime*0.19;
+      float streak = 1.0-smoothstep(0.02,0.145,abs(fract(line)-0.5));
+      float ink = smoothstep(0.53,0.78,ripples.g+0.36*(nSample.r-0.5));
+      float visible = 1.0-smoothstep(0.18,0.55,ripplePixel);
+      jade += vec3(0.43,0.39,0.25)*ink*streak*visible;
+      float lace = coastDist + (grit-0.5)*0.009 + 0.0025*sin(uTime*1.6+curl*4.0);
+      float breaking = smoothstep(0.476,0.501,lace);
+      jade = mix(jade,vec3(0.92,0.91,0.72),breaking*0.72);
+      waterCol = mix(waterCol, jade, close);
+    }
     return waterCol * mix(0.92, 1.05, wrapLight * effPaperShadow);
   }
   if (uStyleMode == 3) {
@@ -454,6 +475,7 @@ void main() {
   float effElev = elev + shorePerturb;
   float shoreDelta = effElev - uSeaLevel;
   float shoreAA = max(0.0014, fwidth(shoreDelta) * 1.15);
+  float ripplePixel = fwidth(vUv.y*365.0 + vUv.x*47.0);
   float landMix = smoothstep(-shoreAA, shoreAA, shoreDelta);
 
   float alt = max(0.0, shoreDelta / max(0.001, 1.0 - uSeaLevel));
@@ -498,7 +520,7 @@ void main() {
   float totalShadow = terrainShadow * mix(1.0, 0.42, cloudShadow * (1.0 - uNightFactor * 0.65));
 
   vec3 oceanCol = (landMix < 0.99)
-    ? shadeOcean(coastDist, temp, crag, grit, hatch, nSample, L, V, wrapLight, totalShadow, cloudShadow)
+    ? shadeOcean(ripplePixel, coastDist, temp, crag, grit, hatch, nSample, L, V, wrapLight, totalShadow, cloudShadow)
     : vec3(0.0);
 
   if (uStyleMode == 4)
@@ -552,8 +574,21 @@ void main() {
       pigment = mix(pigment, vec3(0.07, 0.17, 0.14), taidian * 0.60);
 
       float cunfa = smoothstep(0.20, 0.52, slope) * smoothstep(0.32, 0.78, crag) * smoothstep(0.15, 0.85, 1.0 - ndl + hatch * 0.38);
+      // Fine veins of warm stone between the broad cool cliff washes.
+      // Height in the phase keeps the bands visible on steep faces.
+      float nearInk = smoothstep(0.19,0.67,uZoom);
+      float cliff = smoothstep(0.12,0.48,macroSlope)*nearInk;
+      float fold = alt*13.0 + 2.8*nSample.g + 0.63*crag + vUv.x*34.0;
+      float ledge = smoothstep(0.36,0.49,abs(fract(fold)-0.5));
+      vec3 stone = mix(vec3(0.165,0.235,0.235),vec3(0.61,0.57,0.43),
+                       clamp(0.09+0.56*crag+0.39*ndl,0.,1.));
+      stone *= 0.78 + 0.32*grit + 0.23*ledge;
+      stone = mix(stone,malachite*0.74,smoothstep(0.4,0.7,canopy)*0.62);
+      pigment = mix(pigment,stone,cliff*0.89);
       float shoreInk = 1.0 - smoothstep(0.50, 0.518, coastDist);
-      pigment = mix(pigment, vec3(0.08, 0.10, 0.11), clamp(cunfa * 0.80 + shoreInk * 0.68, 0.0, 0.90));
+      pigment = mix(pigment,vec3(0.09,0.16,0.17),clamp(cunfa*0.65 + shoreInk*0.48,0.0,0.82));
+      float strand = (1.0-smoothstep(0.001,0.035,alt+0.012*(grit-0.5)))*nearInk;
+      pigment = mix(pigment, mix(vec3(0.86,0.75,0.53),vec3(0.50,0.50,0.38),cliff),strand*0.86);
 
       float mistN = texture(uNoiseTex, vUv * 2.2 + uWindOffset * 0.55).r;
       float valleyCloud = (1.0 - smoothstep(0.04, 0.34, alt)) * smoothstep(0.46, 0.80, mistN) * clamp(uCloudDensity * 1.15, 0.0, 1.0);
