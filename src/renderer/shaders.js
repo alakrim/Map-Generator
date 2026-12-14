@@ -589,7 +589,8 @@ void main() {
 #ifdef ATLAS_FLOW_TEXTURE
     float riverMask = smoothstep(0.15, 0.55, river);
     float riverFlow = 0.5 + 0.5 * dot(stream.rg*2.0-1.0,vec2(cos(uTime*1.6),sin(uTime*1.6)));
-    float shallows = 1.0-smoothstep(0.06,0.68,stream.b);
+    // Even narrow reaches keep a dark thread through the middle.
+    float shallows = 1.-smoothstep(.26,.86,stream.b*.43+river*.57);
 #else
     float riverMask = smoothstep(0.10, 0.48, river);
     float shallows = 1.0-smoothstep(0.30,0.90,river);
@@ -700,19 +701,35 @@ void main() {
 
       // Gravel at the margins, teal pools and short white strokes where
       // the river crosses a ledge. Reuse the terrain and brush samples.
-      float riffle = smoothstep(0.68,0.94,riverFlow*0.49+grit*0.33+brush.a*0.27);
-      float torrent = smoothstep(0.032,0.29,macroSlope);
-      vec3 current = mix(vec3(0.075,0.355,0.405),vec3(0.39,0.73,0.66),shallows);
-      current += (grit-0.49)*0.18 + 0.045*riverFlow;
-      current = mix(current,vec3(0.87,0.94,0.82),riffle*(0.27+0.59*torrent)+0.26*torrent);
-      pigment = mix(pigment,mix(vec3(0.42,0.50,0.31),vec3(0.88,0.78,0.55),grit),riverBank*0.82);
-      // Traces of sky follow the flow vector through bends. Short pale
-      // strokes collect on downhill steps and narrow to pinpoints in pools.
-      vec3 gleam = mix(vec3(.74,.97,.91),vec3(1.,.62,.24),uGoldenFactor);
-      gleam = mix(gleam,vec3(.48,.78,1.),uNightFactor);
-      float flash = smoothstep(.73,.97,.62*riverFlow+.38*grit);
-      current += gleam*(flash*(.24+.42*torrent)+riverFlow*riverFlow*.065);
-      pigment = mix(pigment,current,riverMask);
+      // Broken rims of silt with a mossy landward edge. The broad bed
+      // is still in the coarse terrain channel when a flow map is bound.
+#ifdef ATLAS_FLOW_TEXTURE
+      float bed = max(tData.a,river);
+#else
+      float bed = river;
+#endif
+      if (bed>.015) {
+        float shoal = smoothstep(.02,.49,bed*(1.+.62*(grit-.5)))*(1.-riverMask);
+        float reeds = smoothstep(.45,.69,canopy+.18*(hatch-.5));
+        vec3 mud = mix(vec3(.33,.31,.22),vec3(.85,.76,.53),smoothstep(.23,.66,grit));
+        vec3 bank = mix(mud,vec3(.32,.43,.20)*(.72+grit*.62),reeds*(1.-riverBank));
+        pigment = mix(pigment,bank,.72*shoal);
+        float riffle = smoothstep(0.68,0.94,riverFlow*0.49+grit*0.33+brush.a*0.27);
+        float torrent = smoothstep(0.032,0.29,macroSlope);
+        vec3 current = mix(vec3(0.075,0.355,0.405),vec3(0.39,0.73,0.66),shallows);
+        current += (grit-0.49)*0.18 + 0.045*riverFlow;
+        current = mix(current,vec3(0.87,0.94,0.82),riffle*(0.27+0.59*torrent)+0.26*torrent);
+        float foam = smoothstep(.46,.79,brush.a*.37+grit*.34+riverFlow*.29);
+        current = mix(current,vec3(.88,.92,.79),foam*shallows*.71);
+        pigment = mix(pigment,mud*1.12,riverBank*.91);
+        // Traces of sky follow the flow vector through bends. Short pale
+        // strokes collect on downhill steps and narrow to pinpoints in pools.
+        vec3 gleam = mix(vec3(.74,.97,.91),vec3(1.,.62,.24),uGoldenFactor);
+        gleam = mix(gleam,vec3(.48,.78,1.),uNightFactor);
+        float flash = smoothstep(.73,.97,.62*riverFlow+.38*grit);
+        current += gleam*(flash*(.24+.42*torrent)+riverFlow*riverFlow*.065);
+        pigment = mix(pigment,current,riverMask);
+      }
 
       landCol = pigment * mix(0.78, 1.08, wrapLight * ao * mix(0.58, 1.0, totalShadow));
     } else if (uStyleMode == 3) {
@@ -1057,6 +1074,7 @@ layout(location = 2) in vec4 aMeta;   // x=across(-1..1), y=alongUvDist, z=kind(
 uniform mat4 uViewProj;
 uniform sampler2D uTerrainTex;
 uniform float uSeaLevel;
+uniform bool uGroundRoads;
 uniform float uReliefScale;
 uniform float uRoadScale; // Scales gracefully with camera distance
 
@@ -1078,6 +1096,11 @@ void main() {
     ? (alt > 0.0 ? pow(alt, 1.22) * uReliefScale + 0.0012 : 0.0014)
     : (alt > 0.0 ? pow(alt, 1.22) * uReliefScale + 0.0014 : 0.0012);
 
+  // The atlas lift can visibly detach a near lane from its verge.
+  // Lower the ribbon at street scale, keeping its depth bias on ridges.
+  if (uGroundRoads && kind < 2.5) {
+    wy -= .00094 * (1.-smoothstep(.00052,.0011,uRoadScale));
+  }
   vec3 wp = vec3(uv.x * 2.0 - 1.0, wy, uv.y * 2.0 - 1.0);
   vWorldPos = wp;
   gl_Position = uViewProj * vec4(wp, 1.0);
@@ -1092,6 +1115,8 @@ in vec3 vWorldPos;
 
 uniform sampler2D uBorderTex;
 uniform float uFogEnabled;
+uniform bool uGroundRoads;
+uniform sampler2D uDetailTex;
 uniform float uZoom;
 uniform float uTime;
 uniform vec4 uRoadColor;
@@ -1108,6 +1133,20 @@ void main() {
   float along = vMeta.y;
   float kind = vMeta.z;
   float discovered = vMeta.w;
+
+  // The local grade is the change in height along the centreline.
+  // Cancel the cross slope using the two columns of the screen Jacobian.
+  // Compute derivatives before discard and fade grain below pixel scale.
+  vec2 side = vec2(dFdx(vMeta.x),dFdy(vMeta.x));
+  vec2 lengthwise = vec2(dFdx(along),dFdy(along));
+  vec2 rise = vec2(dFdx(vWorldPos.y),dFdy(vWorldPos.y));
+  float forward = lengthwise.x*side.y-lengthwise.y*side.x;
+  float up = rise.x*side.y-rise.y*side.x;
+  float grade = abs(up)/max(.00000001,2.*abs(forward));
+  float pixel = length(lengthwise);
+  float span = length(side);
+  vec3 tooth = vec3(.5);
+  if (uGroundRoads) tooth = texture(uDetailTex,vUv*15.).rgb;
 
   float fogFade = 1.0;
   if (uFogEnabled > 0.5) {
@@ -1126,6 +1165,7 @@ void main() {
 
   // Organic hand-worn width modulation so roads look hand-drawn/medieval rather than machine-uniform bands
   float wear = (kind > 2.5) ? 1.0 : (0.86 + 0.16 * sin(along * 210.0) * cos(along * 87.0));
+  if (uGroundRoads && kind<2.5) wear += .16*(tooth.g-.5);
   float acrossWorn = across / wear;
 
   // Smooth anti-aliased edge + cartographic dark casing stroke
@@ -1145,6 +1185,34 @@ void main() {
     float dash = smoothstep(0.42, 0.52, fract(along * 78.0));
     col = uSeaLaneColor.rgb;
     alpha *= uSeaLaneColor.a * dash * edgeMask * clamp(0.65 + uZoom * 0.35, 0.65, 1.0);
+  } else if (uGroundRoads) {
+    // At altitude a warm thread still leads the eye through a valley.
+    // Close up it divides into two worn tracks with a grassy crown.
+    float near = 1.-smoothstep(.28,1.15,span);
+    float lane = step(1.5,kind);
+    float stony = smoothstep(.16,.68,grade);
+    float climb = max(stony,kind>.5 && kind<1.5 ? .68 : 0.);
+    float grit = tooth.b-.5;
+    float verge = smoothstep(.39,.99,acrossWorn+grit*.29);
+    float rut = 1.-smoothstep(.06,.17+.18*span,abs(acrossWorn-.38+grit*.085));
+    vec3 dust = uRoadColor.rgb * vec3(.94,.97,.99);
+    vec3 edge = dust * vec3(.52,.63,.54);
+    vec3 cart = mix(dust,edge,verge*.86);
+    cart *= 1.+near*(.56*grit-.16+.29*rut);
+    cart *= mix(vec3(1.),vec3(.75,.90,.63),near*(1.-rut)*(.43+.25*lane));
+
+    // Treads have a shadow on the riser and a thin bright upper lip.
+    // Frequencies are fixed in map distance through orbit and zoom.
+    const float frequency = 910.;
+    float t = fract(along*frequency+.16*(tooth.r-.5));
+    float face = smoothstep(.08,.38,t)*(1.-smoothstep(.77,1.,t));
+    float lip = 1.-smoothstep(.04,.18,abs(t-.37));
+    float resolved = 1.-smoothstep(.19,.62,pixel*frequency);
+    vec3 stone = dust*vec3(.82,.96,1.25);
+    stone *= .96+.32*grit+resolved*(.40*face+.22*lip-.24);
+    stone *= 1.-verge*.52;
+    col = mix(cart,stone,climb);
+    alpha *= edgeMask * (.96-.10*lane) * (1.-.29*verge);
   } else if (kind > 1.5) {
     // Tier-2 secondary country lane (subtle weathered dashed cart track)
     float dash = smoothstep(0.26, 0.40, fract(along * 155.0));

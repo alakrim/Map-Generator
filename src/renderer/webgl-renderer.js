@@ -800,6 +800,8 @@ export class WebGLMapRenderer {
       }
       gl.uniformMatrix4fv(ru.uViewProj, false, camera.viewProj);
       gl.uniform1i(ru.uTerrainTex, 0);
+      gl.uniform1i(ru.uGroundRoads, style.shaderMode === 4 && mapModeIdx === 1 ? 1 : 0);
+      gl.uniform1i(ru.uDetailTex, 6);
       gl.uniform1i(ru.uBorderTex, 2);
       gl.uniform1f(ru.uSeaLevel, this.world.terrain.seaLevel);
       gl.uniform1f(ru.uReliefScale, reliefScale);
