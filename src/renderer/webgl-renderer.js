@@ -19,6 +19,7 @@ import {
   createDetailAtlasTexture,
   createBrushTexture,
 } from './textures.js';
+import { AIR_VS, AIR_FS, airKinds } from './air.js';
 import { MAP_STYLES } from '../styles/themes.js';
 import { createRng, clamp, lerp } from '../core/rng.js';
 
@@ -598,6 +599,7 @@ export class WebGLMapRenderer {
     this.wash = null;
     this.washTexture = null;
     this.ink = null;
+    this.air = null;
     this.skyProg = createProgram(gl, SKY_VS, SKY_FS);
     this.skirtProg = createProgram(gl, SKIRT_VS, SKIRT_FS);
     this.terrainProg = createProgram(gl, TERRAIN_VS, this.terrainSource);
@@ -881,6 +883,13 @@ export class WebGLMapRenderer {
       this.ink.draw(camera, state, season, light, windDx, windDy, reliefScale, this.world.terrain.seaLevel);
     }
 
+    // Translucent atmospheric washes sit behind the cloud deck. Opaque
+    // roofs, tree crowns and relief have already populated the depth buffer.
+    if (!blackout && state.air?.length) {
+      this.air ??= new InkInstances(gl, true);
+      this.air.draw(camera, state, season, light, windDx, windDy);
+    }
+
     // 3. PASS 3: Real-Time Volumetric Moving Clouds (Skyrim Dive-Through & Chinese Valley Cloud-Sea!)
     if ((!this.low || style.shaderMode !== 4 || mapModeIdx !== 1) && !blackout && state.showClouds !== false && (effCloudDensity > 0.02 || fogActive > 0.5)) {
       gl.enable(gl.BLEND);
@@ -961,6 +970,7 @@ export class WebGLMapRenderer {
     if (this.detailTex) gl.deleteTexture(this.detailTex);
     if (this.washTexture) gl.deleteTexture(this.washTexture);
     this.ink?.dispose();
+    this.air?.dispose();
     this.terrainMesh.dispose();
     this.skirtMesh.dispose();
     this.cloudMesh.dispose();
@@ -980,9 +990,10 @@ export class WebGLMapRenderer {
 // Kinds are architecture (0), evergreen (1), deciduous (2), crop (3), soil (4).
 // The host replaces rows only when visible placements change.
 class InkInstances {
-  constructor(gl) {
+  constructor(gl, airborne = false) {
     this.gl = gl;
-    this.program = createProgram(gl, INK_VS, INK_FS);
+    this.airborne = airborne;
+    this.program = airborne ? createProgram(gl, AIR_VS, AIR_FS) : createProgram(gl, INK_VS, INK_FS);
     this.models = new Map();
   }
 
@@ -1016,16 +1027,27 @@ class InkInstances {
     gl.disable(gl.BLEND);
     gl.useProgram(prog);
     gl.uniformMatrix4fv(u.vp, false, camera.viewProj);
-    gl.uniform1i(u.uTerrainTex, 0);
-    gl.uniform1f(u.uSeaLevel, seaLevel);
-    gl.uniform1f(u.uReliefScale, reliefScale);
+    if (!this.airborne) {
+      gl.uniform1i(u.uTerrainTex, 0);
+      gl.uniform1f(u.uSeaLevel, seaLevel);
+      gl.uniform1f(u.uReliefScale, reliefScale);
+    } else {
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    }
     gl.uniform4fv(u.season, season);
     gl.uniform1f(u.night, light.nightFactor);
     gl.uniform1f(u.time, state.elapsedSec);
     const strength = state.windSpeed ?? 1;
     gl.uniform2f(u.wind, -dx * strength, -dy * strength);
-    for (const { mesh, rows, kind } of state.instances) {
+    const batches = this.airborne ? state.air : state.instances;
+    for (const { mesh, rows, kind } of batches) {
       if (!rows.length) continue;
+      if (this.airborne) {
+        if (kind === airKinds.glow ? !light.nightFactor : !strength) continue;
+        if (kind === airKinds.leaf && !season[0] && !season[2]) continue;
+      }
       const batch = this.models.get(mesh) ?? this.upload(mesh);
       if (rows !== batch.rows) {
         gl.bindBuffer(gl.ARRAY_BUFFER, batch.instances);
@@ -1046,6 +1068,10 @@ class InkInstances {
       }
     }
     gl.bindVertexArray(null);
+    if (this.airborne) {
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
   }
 
   dispose() {

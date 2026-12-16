@@ -22,6 +22,7 @@ const MODULES = [
   'src/renderer/camera.js',
   'src/renderer/textures.js',
   'src/renderer/shaders.js',
+  'src/renderer/air.js',
   'src/renderer/webgl-renderer.js',
   'src/renderer/canvas-renderer.js',
   'src/renderer/assets.js',

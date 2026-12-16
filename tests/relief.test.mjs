@@ -73,3 +73,16 @@ for (const [season, term] of [3, 8, 16, 22].entries()) {
   assert.equal(values, seasonalPigments(term + 24));
   assert.equal(values, seasonalPigments(term - 24));
 }
+
+// Atmospheric effects share one immutable strip per material. The pen
+// must come to a point at both ends of each stroke.
+const {airMeshes,airKinds} = await import('../src/renderer/air.js');
+for (const [name, mesh] of Object.entries(airMeshes)) {
+  assert.ok(airKinds[name] > 5);
+  assert.ok(mesh.every(Number.isFinite));
+  assert.equal(mesh.length % 18, 0);
+}
+const curl = airMeshes.curl;
+assert.deepEqual(curl.slice(0, 3), curl.slice(6, 9));
+assert.deepEqual(curl.slice(-12, -9), curl.slice(-6, -3));
+assert.ok(airMeshes.steam.length/18 <= 80);

@@ -1504,7 +1504,10 @@ void main(){
   } else if(kind==1 || kind==2) {
     // Wind runs against the UV sample offset of the moving clouds.
     float phase=time*1.94-dot(root.xz,wind)*76.;
-    float bend=.038+.057*sin(phase)+.016*sin(phase*2.2+variant*6.);
+    // A slower pulse passes through a grove. Individual crowns recover
+    // at slightly different rates, with the original roots pinned.
+    float pulse=sin(time*1.08-dot(root.xz,wind)*128.);
+    float bend=(.047+.066*sin(phase)+.018*sin(phase*2.2+variant*6.))*(1.+.14*pulse);
     p.xz+=wind*bend*root.w*smoothstep(.15,1.,local.y);
     float up=clamp(local.y,0.,1.);
     float tip=smoothstep(.2,.82,up);
@@ -1520,11 +1523,26 @@ void main(){
     ink=mix(ink,vec3(.32,.68,.26),season.y*.55);
     ink=mix(ink,vec3(.99,.71,.21),season.z*.79);
     ink=mix(ink,vec3(.78,.83,.76),season.w*.89);
+    float wave=sin(time*2.45-dot(p.xz,wind)*1850.);
+    ink*=1.+length(wind)*(.038*wave+.066*max(0.,wave))*(1.-season.w);
+  } else if(kind==4 && paint.g<0.){
+    float breeze=sin(time*2.43-dot(p.xz,wind)*612.);
+    p.xz+=wind*root.w*(.14+.24*breeze)*max(0.,local.y);
   } else if(kind==0) {
+    // Hosts can flag fabric hems (negative blue) or suspended lanterns
+    // (negative green). Only the free ends of the cloth catch the wind.
+    if(paint.b<0.) {
+      float flap=sin(time*3.86+local.x*.89-dot(root.xz,wind)*392.);
+      p.xz+=wind*root.w*(.19+.23*flap);
+      p.y+=length(wind)*root.w*(.04+.07*flap);
+    } else if(paint.g<0.) {
+      float swing=sin(time*2.57+local.x*.13-dot(root.xz,wind)*441.);
+      p.xz+=wind*root.w*(.08+.15*swing);
+    }
     if(paint.r<0. && variant>.35) lamp=night;
     // Raised slate and teal ridges catch the first frost. Timber and
     // low paving retain their colour through the winter.
-    float slate=smoothstep(.00,.09,paint.b-paint.r)*smoothstep(2.,5.,local.y);
+    float slate=smoothstep(.00,.09,abs(paint.b)-abs(paint.r))*smoothstep(2.,5.,local.y);
     ink=mix(ink,vec3(.67,.78,.81)*(.69+ink.g),season.w*slate*.85);
   }
   position=vec3(xz.x,local.y,xz.y);
