@@ -63,7 +63,6 @@ for (const b of chunks)
     assert.ok(b.x0 < vertices[j * 8] * 2 - 1 && b.x1 > vertices[j * 8] * 2 - 1);
     assert.ok(b.z0 < vertices[j * 8 + 1] * 2 - 1 && b.z1 > vertices[j * 8 + 1] * 2 - 1);
   }
-console.log('PASS relief.test.mjs');
 
 import { seasonalPigments } from '../src/renderer/webgl-renderer.js';
 assert.deepEqual(seasonalPigments(), [0, 0, 0, 0]);
@@ -84,5 +83,6 @@ for (const [name, mesh] of Object.entries(airMeshes)) {
 }
 const curl = airMeshes.curl;
 assert.deepEqual(curl.slice(0, 3), curl.slice(6, 9));
-assert.deepEqual(curl.slice(-12, -9), curl.slice(-6, -3));
+assert.deepEqual(curl.slice(-18, -15), curl.slice(-6, -3));
 assert.ok(airMeshes.steam.length/18 <= 80);
+console.log('PASS relief.test.mjs');
