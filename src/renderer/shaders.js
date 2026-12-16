@@ -191,6 +191,8 @@ void main() {
 export const TERRAIN_FS = `#version 300 es
 precision highp float;
 uniform vec4 uSeason;
+uniform vec3 uSite;
+uniform sampler2D uGroundWash;
 
 in vec2 vUv;
 in vec3 vWorldPos;
@@ -1038,6 +1040,19 @@ void main() {
         foliage=mix(foliage,tint*bankInk*(.63+.39*wrapLight),autumn*.55);
         foliage=mix(foliage,tint*vec3(.87,.94,.97)*(.57+.43*wrapLight),winter*(.78-.57*macroSlope)*(.79+.32*grit));
         baseCol=mix(baseCol,foliage,dryLand);
+        vec2 siteUV=(vUv*2.-1.-uSite.xy)*uSite.z+.5;
+        if(uSite.z>0. && all(lessThan(abs(siteUV-.5),vec2(.5)))) {
+          // A single cached local wash. Red is occlusion, green ochre
+          // pigment, blue lamplight. Capture texture grain in world space.
+          vec3 paper=texture(uDetailTex,vUv*163.).rgb;
+          vec3 marks=texture(uGroundWash,siteUV+(paper.rg-.5)*.004).rgb;
+          float falloff=1.-smoothstep(.38,.5,length(siteUV-.5));
+          float dry=falloff*(1.-smoothstep(.09,.40,river));
+          vec3 soil=mix(vec3(.39,.32,.19),vec3(.87,.75,.49),paper.b);
+          baseCol=mix(baseCol,soil*tint,dry*marks.g*.96);
+          baseCol*=1.+dry*((paper.r-.5)*.51-.61*marks.r);
+          baseCol+=vec3(.98,.52,.12)*marks.b*dry*uNightFactor;
+        }
       }
   }
 
@@ -1127,7 +1142,7 @@ void main() {
   // The atlas lift can visibly detach a near lane from its verge.
   // Lower the ribbon at street scale, keeping its depth bias on ridges.
   if (uGroundRoads && kind < 2.5) {
-    wy -= .00094 * (1.-smoothstep(.00052,.0011,uRoadScale));
+    wy -= .001235 * (1.-smoothstep(.00052,.0011,uRoadScale));
   }
   vec3 wp = vec3(uv.x * 2.0 - 1.0, wy, uv.y * 2.0 - 1.0);
   vWorldPos = wp;
@@ -1174,7 +1189,7 @@ void main() {
   float pixel = length(lengthwise);
   float span = length(side);
   vec3 tooth = vec3(.5);
-  if (uGroundRoads) tooth = texture(uDetailTex,vUv*15.).rgb;
+  if (uGroundRoads) tooth = texture(uDetailTex,vUv*116.).rgb;
 
   float fogFade = 1.0;
   if (uFogEnabled > 0.5) {
@@ -1226,7 +1241,7 @@ void main() {
     vec3 dust = uRoadColor.rgb * vec3(.94,.97,.99);
     vec3 edge = dust * vec3(.52,.63,.54);
     vec3 cart = mix(dust,edge,verge*.86);
-    cart *= 1.+near*(.56*grit-.16+.29*rut);
+    cart *= 1.+near*(.85*grit-.19+.14*rut);
     cart *= mix(vec3(1.),vec3(.75,.90,.63),near*(1.-rut)*(.43+.25*lane));
 
     // Treads have a shadow on the riser and a thin bright upper lip.
@@ -1444,12 +1459,12 @@ void main(){
     float tip=smoothstep(.2,.82,up);
     if(kind==2 && up>.12){
       float flower=season.x*(1.-smoothstep(.16,.39,variant));
-      ink=mix(ink,vec3(1.,.56,.54)*(.63+.55*up),flower);
+      ink=mix(ink,vec3(1.,.64,.58)*(.51+.45*up)*(.48+.92*ink.g),flower*.88);
       ink*=1.+season.y*vec3(-.14,.095,.01);
       vec3 copper=mix(vec3(.81,.17,.07),vec3(1.,.74,.17),variant);
-      ink=mix(ink,copper*(.47+.63*up),smoothstep(.06,.98,season.z+.26*(variant-.5)));
+      ink=mix(ink,copper*(.54+.49*up)*(.41+.85*ink.g),smoothstep(.06,.98,season.z+.26*(variant-.5)));
     }
-    ink=mix(ink,vec3(.86,.91,.92),season.w*tip);
+    ink=mix(ink,vec3(.86,.91,.92)*(.48+ink.g*.69),season.w*tip);
   } else if(kind==3) {
     ink=mix(ink,vec3(.32,.68,.26),season.y*.55);
     ink=mix(ink,vec3(.99,.71,.21),season.z*.79);
@@ -1479,6 +1494,10 @@ void main(){
     pigment=ink*(sky+sun)+vec3((grain-.5)*.047);
     pigment-=max(pigment-.84,0.)*.42;
     pigment=mix(pigment,vec3(1.,.78,.32),lamp);
+  }
+  if(kind==1 || kind==2) {
+    float leaf=fract(52.982*fract(dot(floor(position.xz*93.+position.y*53.),vec2(.06711,.00583))));
+    pigment*=.84+.32*leaf;
   }
   color=vec4(pigment,1.);
 }`;

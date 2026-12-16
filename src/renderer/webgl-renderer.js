@@ -590,6 +590,8 @@ export class WebGLMapRenderer {
 
   _initGpuResources() {
     const gl = this.gl;
+    this.wash = null;
+    this.washTexture = null;
     this.ink = null;
     this.skyProg = createProgram(gl, SKY_VS, SKY_FS);
     this.skirtProg = createProgram(gl, SKIRT_VS, SKIRT_FS);
@@ -731,6 +733,25 @@ export class WebGLMapRenderer {
     gl.uniformMatrix4fv(tu.uViewProj, false, camera.viewProj);
     const season = seasonalPigments(state.solarTerm);
     gl.uniform4fv(tu.uSeason, season);
+    const wash = state.groundWash;
+    if (wash) {
+      gl.activeTexture(gl.TEXTURE8);
+      this.washTexture ??= gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, this.washTexture);
+      if (wash !== this.wash) {
+        this.wash = wash;
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, wash.canvas);
+      }
+      gl.uniform3f(tu.uSite, wash.x, wash.z, 1 / wash.span);
+      gl.uniform1i(tu.uGroundWash, 8);
+      gl.activeTexture(gl.TEXTURE0);
+    } else {
+      gl.uniform3f(tu.uSite, 0, 0, 0);
+      gl.uniform1i(tu.uGroundWash, 0);
+    }
     gl.uniform1i(tu.uTerrainTex, 0);
     gl.uniform1i(tu.uReliefTex, 1);
     gl.uniform1i(tu.uBorderTex, 2);
@@ -824,7 +845,7 @@ export class WebGLMapRenderer {
       gl.uniform1i(ru.uBorderTex, 2);
       gl.uniform1f(ru.uSeaLevel, this.world.terrain.seaLevel);
       gl.uniform1f(ru.uReliefScale, reliefScale);
-      gl.uniform1f(ru.uRoadScale, clamp(camera.distance * 0.00142, 0.00050, 0.00265));
+      gl.uniform1f(ru.uRoadScale, clamp(camera.distance * 0.00142, state.roadMinWidth ?? 0.00050, 0.00265));
       gl.uniform1f(ru.uFogEnabled, fogActive);
       gl.uniform1f(ru.uZoom, surfaceZoom);
       gl.uniform1f(ru.uTime, state.elapsedSec);
@@ -922,6 +943,7 @@ export class WebGLMapRenderer {
     if (this.roadMesh) this.roadMesh.dispose();
     if (this.noiseTex) gl.deleteTexture(this.noiseTex);
     if (this.detailTex) gl.deleteTexture(this.detailTex);
+    if (this.washTexture) gl.deleteTexture(this.washTexture);
     this.ink?.dispose();
     this.terrainMesh.dispose();
     this.skirtMesh.dispose();
