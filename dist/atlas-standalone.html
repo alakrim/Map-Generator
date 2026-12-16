@@ -9086,10 +9086,13 @@ function airStrip(steps, bands, vertex) {
 // shorter filament splits off the belly of the stroke. Evaluate once
 // in the wind's coordinate system so no trigonometry is needed per frame.
 function brushSpine(t, band) {
-  if (band) return [-.45 + .65*t, -.12 + .066*Math.sin(5.1*t+.68)];
+  if (band) {
+    const [x,y] = brushSpine(.068 + .47*t, 0);
+    return [x, y - .035 - .052*Math.sin(Math.PI*t)];
+  }
   if (t <= .57) {
     const s = t/.57;
-    return [-.55+.81*s, .063*Math.sin(s*Math.PI*2)*(1-s)+.014*(s-1)];
+    return [-.55+.81*s, .104*Math.sin(s*Math.PI*2)*(1-s)+.048*(s-1)];
   }
   const u = (t-.57)/.43, angle = 6.94*u, r = .156*(1-.83*u);
   return [.26+r*Math.sin(angle), .156-r*Math.cos(angle)];
@@ -9100,7 +9103,7 @@ function strokeVertex(t, side, band) {
   const a = brushSpine(Math.max(0,t-.004), band), b = brushSpine(Math.min(1,t+.004), band);
   const dx = b[0]-a[0], dy = b[1]-a[1];
   const pressure = Math.sin(Math.PI*t)**.68 * (.9+.29*Math.sin(t*12-.6));
-  const w = side * pressure * (band ? .008 : .017) / Math.hypot(dx,dy);
+  const w = side * pressure * (band ? .012 : .019) / Math.hypot(dx,dy);
   return [x-w*dy, y+w*dx, t, side, band, pressure];
 }
 
@@ -9146,11 +9149,11 @@ void main(){
     float head=age*1.94-.065*pen.y;
     float trail=(age-.45)*2.1;
     alpha*=(1.-smoothstep(head-.18,head,s))*smoothstep(trail,trail+.26,s);
-    alpha*=1.-.49*pen.y;
+    alpha*=1.-.36*pen.y;
     float shift=(age-.54)*1.27;
-    float sweep=local.y*traits.x+sin(5.*age+s*4.+seed*8.)*.025;
+    float sweep=local.y*traits.x+sin(5.*age+s*4.+seed*8.)*.034;
     p.xz+=root.w*(down*(local.x+shift)+across*sweep);
-    p.y+=root.w*(.065*sin(s*4.+age*2.)+.07*s);
+    p.y+=root.w*(.048*sin(s*4.+age*2.)+.075*s);
     uv=vec2(s,pen.x);
   } else if(kind==7){
     // A continuous column sampled at progressively older emission times.
