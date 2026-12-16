@@ -1478,6 +1478,9 @@ layout(location=1) in vec3 paint;
 layout(location=2) in vec4 root;
 layout(location=3) in vec4 traits;
 uniform mat4 vp;
+uniform sampler2D uTerrainTex;
+uniform float uSeaLevel;
+uniform float uReliefScale;
 uniform vec4 season;
 uniform vec2 wind;
 uniform float time;
@@ -1492,7 +1495,13 @@ void main(){
   float variant=traits.w;
   ink=abs(paint)*traits.z;
   lamp=0.;
-  if(kind==1 || kind==2) {
+  if(kind==5){
+    // Project the corners onto the same relief as the roots. A
+    // small bias holds the shadow on the ground through shallow slopes.
+    float h=texture(uTerrainTex,p.xz*.5+.5).r;
+    float alt=max(0.,(h-uSeaLevel)/(1.-uSeaLevel));
+    p.y=pow(alt,1.22)*uReliefScale+.000066;
+  } else if(kind==1 || kind==2) {
     // Wind runs against the UV sample offset of the moving clouds.
     float phase=time*1.94-dot(root.xz,wind)*76.;
     float bend=.038+.057*sin(phase)+.016*sin(phase*2.2+variant*6.);
@@ -1533,6 +1542,13 @@ uniform highp int kind;
 out vec4 color;
 void main(){
   vec3 pigment=ink;
+  if(kind==5){
+    vec2 pad=position.xz-vec2(.26,-.17);
+    float cover=1.-smoothstep(.012,.47,dot(pad,pad));
+    float foot=1.-smoothstep(0.,.11,dot(position.xz,position.xz));
+    color=vec4(ink,cover*.39+foot*.25);
+    return;
+  }
   if(kind==0){
     vec3 n=normalize(cross(dFdx(position),dFdy(position)));
     float facing=abs(dot(n,normalize(vec3(-.62,1.,.37))));

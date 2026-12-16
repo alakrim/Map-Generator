@@ -878,7 +878,7 @@ export class WebGLMapRenderer {
     // Depth-tested host geometry shares the terrain and cloud camera.
     if (!blackout && state.instances?.length) {
       this.ink ??= new InkInstances(gl);
-      this.ink.draw(camera, state, season, light, windDx, windDy);
+      this.ink.draw(camera, state, season, light, windDx, windDy, reliefScale, this.world.terrain.seaLevel);
     }
 
     // 3. PASS 3: Real-Time Volumetric Moving Clouds (Skyrim Dive-Through & Chinese Valley Cloud-Sea!)
@@ -1008,7 +1008,7 @@ class InkInstances {
     return record;
   }
 
-  draw(camera, state, season, light, dx, dy) {
+  draw(camera, state, season, light, dx, dy, reliefScale, seaLevel) {
     const gl = this.gl;
     const { prog, uniforms: u } = this.program;
     gl.enable(gl.DEPTH_TEST);
@@ -1016,6 +1016,9 @@ class InkInstances {
     gl.disable(gl.BLEND);
     gl.useProgram(prog);
     gl.uniformMatrix4fv(u.vp, false, camera.viewProj);
+    gl.uniform1i(u.uTerrainTex, 0);
+    gl.uniform1f(u.uSeaLevel, seaLevel);
+    gl.uniform1f(u.uReliefScale, reliefScale);
     gl.uniform4fv(u.season, season);
     gl.uniform1f(u.night, light.nightFactor);
     gl.uniform1f(u.time, state.elapsedSec);
@@ -1031,7 +1034,16 @@ class InkInstances {
       }
       gl.bindVertexArray(batch.vao);
       gl.uniform1i(u.kind, kind);
+      if (kind === 5) {
+        gl.depthMask(false);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      }
       gl.drawArraysInstanced(gl.TRIANGLES, 0, mesh.length / 6, rows.length / 8);
+      if (kind === 5) {
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+      }
     }
     gl.bindVertexArray(null);
   }
