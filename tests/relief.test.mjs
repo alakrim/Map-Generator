@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
-import { bakeRelief } from '../src/renderer/textures.js';
+import { bakeRelief, brushPigments } from '../src/renderer/textures.js';
 import { gridBounds, intersectsRelief, roadChunks } from '../src/renderer/webgl-renderer.js';
+
+const pen = brushPigments();
+assert.deepEqual(pen, brushPigments());
+assert.equal(pen.byteLength, 256 * 256 * 4);
+for (let channel = 0; channel < 4; channel++) {
+  const values = pen.filter((_, i) => i % 4 === channel);
+  assert.ok(values.some(v => v > 150) && values.some(v => v < 5));
+}
 
 const flat = () => new Float32Array(96 * 48).fill(0.5);
 const terrain = {

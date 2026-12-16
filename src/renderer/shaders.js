@@ -193,6 +193,7 @@ precision highp float;
 uniform vec4 uSeason;
 uniform vec3 uSite;
 uniform sampler2D uGroundWash;
+uniform sampler2D uBrushTex;
 
 in vec2 vUv;
 in vec3 vWorldPos;
@@ -483,7 +484,7 @@ void main() {
   // slot. RG encode a unit phase vector, B channel depth, A coverage.
 #ifdef ATLAS_FLOW_TEXTURE
   vec4 stream = texture(uUrbanTex, vUv);
-  float river = stream.a;
+  float river = clamp(stream.a*(1.+(grit-.5)*.24),0.,1.);
 #else
   float river = tData.a;
 #endif
@@ -590,16 +591,16 @@ void main() {
 
     // Natural deep-teal continuous rivers with darkened fertile riverbanks & subtle downstream shimmer (no neon cyan!)
 #ifdef ATLAS_FLOW_TEXTURE
-    float riverMask = smoothstep(0.15, 0.55, river);
+    float riverMask = smoothstep(0.22, 0.52, river);
     float riverFlow = 0.5 + 0.5 * dot(stream.rg*2.0-1.0,vec2(cos(uTime*1.6),sin(uTime*1.6)));
     // Even narrow reaches keep a dark thread through the middle.
     float shallows = 1.-smoothstep(.26,.86,stream.b*.43+river*.57);
 #else
     float riverMask = smoothstep(0.10, 0.48, river);
     float shallows = 1.0-smoothstep(0.30,0.90,river);
-    float riverFlow = 0.5 + 0.5 * sin(vUv.x * 180.0 + vUv.y * 160.0 - uTime * 2.6 + grit * 4.0);
+    float riverFlow = 0.5 + 0.5 * sin(vUv.x * 180.0 + vUv.y * 160.0 - uTime * 2.6 + grit * 4.0 + nSample.g*7.);
 #endif
-    float riverBank = smoothstep(0.02, 0.16, river) * (1.0 - riverMask);
+    float riverBank = smoothstep(0.035, 0.22, river) * (1.0 - riverMask);
     vec3 riverCol = uStyleMode == 1 ? vec3(0.42, 0.52, 0.49)
       : uStyleMode == 4 ? vec3(0.19, 0.50, 0.53)
       : uStyleMode == 3 ? vec3(0.12, 0.34, 0.52)
@@ -707,7 +708,7 @@ void main() {
       // Broken rims of silt with a mossy landward edge. The broad bed
       // is still in the coarse terrain channel when a flow map is bound.
 #ifdef ATLAS_FLOW_TEXTURE
-      float bed = max(tData.a,river);
+      float bed = max(tData.a*.39,river);
 #else
       float bed = river;
 #endif
@@ -717,12 +718,15 @@ void main() {
         vec3 mud = mix(vec3(.33,.31,.22),vec3(.85,.76,.53),smoothstep(.23,.66,grit));
         vec3 bank = mix(mud,vec3(.32,.43,.20)*(.72+grit*.62),reeds*(1.-riverBank));
         pigment = mix(pigment,bank,.72*shoal);
-        float riffle = smoothstep(0.68,0.94,riverFlow*0.49+grit*0.33+brush.a*0.27);
+        float riffle = smoothstep(0.68,0.94,riverFlow*0.49+grit*0.33+brush.r*0.27);
         float torrent = smoothstep(0.032,0.29,macroSlope);
-        vec3 current = mix(vec3(0.075,0.355,0.405),vec3(0.39,0.73,0.66),shallows);
+        vec3 current = mix(vec3(.065,.31,.35),vec3(.33,.66,.56),shallows);
+        vec4 ripple=textureLod(uBrushTex,vec2(vUv.x*31.,vUv.y*94.+riverFlow*.023),max(0.,3.8-4.2*uZoom));
+        float sparkle=smoothstep(.32,.85,ripple.r*riverFlow+ripple.b*.55);
+        current+=nearInk*(sparkle*vec3(.38,.41,.38)-.08*ripple.g);
         current += (grit-0.49)*0.18 + 0.045*riverFlow;
         current = mix(current,vec3(0.87,0.94,0.82),riffle*(0.27+0.59*torrent)+0.26*torrent);
-        float foam = smoothstep(.46,.79,brush.a*.37+grit*.34+riverFlow*.29);
+        float foam = smoothstep(.46,.79,crag*.37+grit*.34+riverFlow*.29);
         current = mix(current,vec3(.88,.92,.79),foam*shallows*.71);
         pigment = mix(pigment,mud*1.12,riverBank*.91);
         // Traces of sky follow the flow vector through bends. Short pale
@@ -1040,17 +1044,43 @@ void main() {
         foliage=mix(foliage,tint*bankInk*(.63+.39*wrapLight),autumn*.55);
         foliage=mix(foliage,tint*vec3(.87,.94,.97)*(.57+.43*wrapLight),winter*(.78-.57*macroSlope)*(.79+.32*grit));
         baseCol=mix(baseCol,foliage,dryLand);
+        // Broken ribbons of dry grass on the valley floor give way to
+        // vertical ink strokes on steep faces. Mips dissolve both into
+        // the wider wash independently as the footprint grows.
+        float rock=smoothstep(.07,.38,macroSlope);
+        vec2 page=vUv+vec2(.0011,-.0017)*(detCoarse.br-.5);
+        vec2 wall=vec2(vUv.x*.56+vUv.y*.74,alt*.061+vUv.y*.36-vUv.x*.40);
+        vec4 strokes=texture(uBrushTex,page*17.2);
+#ifdef ATLAS_LOW
+        vec4 reeds=texture(uBrushTex,vUv*129.);
+#else
+        vec4 ledges=texture(uBrushTex,wall.yx*31.);
+        strokes=mix(strokes,ledges,rock);
+        vec4 reeds=texture(uBrushTex,vUv*129.);
+#endif
+        float loam=smoothstep(.29,.72,grit*.54+crag*.25+strokes.r*.41);
+        float clearing=(1.-rock)*(1.-smoothstep(.26,.55,alt))*(1.-winter);
+        vec3 meadow=mix(vec3(.20,.29,.19),vec3(.69,.66,.35),loam);
+        meadow=mix(meadow,vec3(.21,.41,.32),verdure*(1.-loam));
+        vec3 wash=mix(baseCol,tint*meadow,clearing*(.24+.21*loam)*(.92-.38*autumn));
+        vec4 fibre=strokes*.69+reeds*.62;
+        float bristle=fibre.b*.79-fibre.g*.68;
+        wash*=1.+(.21-fibre.r)*.36+bristle*.47;
+        wash+=tint*(vec3(.29,.24,.13)*max(bristle,0.)+vec3((reeds.a-.5)*.084));
+        baseCol=mix(baseCol,wash,dryLand*smoothstep(.04,.41,uZoom));
         vec2 siteUV=(vUv*2.-1.-uSite.xy)*uSite.z+.5;
         if(uSite.z>0. && all(lessThan(abs(siteUV-.5),vec2(.5)))) {
           // A single cached local wash. Red is occlusion, green ochre
           // pigment, blue lamplight. Capture texture grain in world space.
           vec3 paper=texture(uDetailTex,vUv*163.).rgb;
-          vec3 marks=texture(uGroundWash,siteUV+(paper.rg-.5)*.004).rgb;
-          float falloff=1.-smoothstep(.38,.5,length(siteUV-.5));
+          vec3 marks=texture(uGroundWash,siteUV+(paper.rg-.5)*.002).rgb;
+          float falloff=1.-smoothstep(.39,.485,length(siteUV-.5));
           float dry=falloff*(1.-smoothstep(.09,.40,river));
-          vec3 soil=mix(vec3(.39,.32,.19),vec3(.87,.75,.49),paper.b);
+          vec3 soil=mix(vec3(.48,.38,.26),vec3(.89,.76,.53),paper.b);
+          soil*=.96+.16*(reeds.a-.5)+.28*(.18-reeds.r);
+          soil=mix(soil,vec3(.42,.37,.31),.48*smoothstep(.39,.8,reeds.g));
           baseCol=mix(baseCol,soil*tint,dry*marks.g*.96);
-          baseCol*=1.+dry*((paper.r-.5)*.51-.61*marks.r);
+          baseCol*=1.+dry*((paper.r-.5)*.23-.63*marks.r);
           baseCol+=vec3(.98,.52,.12)*marks.b*dry*uNightFactor;
         }
       }
@@ -1159,6 +1189,9 @@ in vec3 vWorldPos;
 uniform sampler2D uBorderTex;
 uniform float uFogEnabled;
 uniform bool uGroundRoads;
+uniform vec3 uSite;
+uniform bool uFlow;
+uniform sampler2D uChannel;
 uniform sampler2D uDetailTex;
 uniform float uZoom;
 uniform float uTime;
@@ -1212,7 +1245,7 @@ void main() {
   float acrossWorn = across / wear;
 
   // Smooth anti-aliased edge + cartographic dark casing stroke
-  float aa = max(0.08, fwidth(acrossWorn) * 1.4);
+  float aa = uGroundRoads && kind<2.5 ? clamp(span*.75,.11,.84) : max(0.08, fwidth(acrossWorn) * 1.4);
   float edgeMask = 1.0 - smoothstep(1.0 - aa, 1.0, acrossWorn);
   if (edgeMask < 0.02) discard;
 
@@ -1229,21 +1262,20 @@ void main() {
     col = uSeaLaneColor.rgb;
     alpha *= uSeaLaneColor.a * dash * edgeMask * clamp(0.65 + uZoom * 0.35, 0.65, 1.0);
   } else if (uGroundRoads) {
-    // At altitude a warm thread still leads the eye through a valley.
-    // Close up it divides into two worn tracks with a grassy crown.
+    // The local street plan takes over at the outermost fields.
+    float bridge=uFlow ? smoothstep(.04,.19,textureLod(uChannel,vUv,0.).a) : 0.;
+    if(uSite.z>0.) alpha *= max(bridge,smoothstep(.355,.476,length((vWorldPos.xz-uSite.xy)*uSite.z)));
     float near = 1.-smoothstep(.28,1.15,span);
     float lane = step(1.5,kind);
     float stony = smoothstep(.16,.68,grade);
     float climb = max(stony,kind>.5 && kind<1.5 ? .68 : 0.);
     float grit = tooth.b-.5;
-    float verge = smoothstep(.39,.99,acrossWorn+grit*.29);
-    float rut = 1.-smoothstep(.06,.17+.18*span,abs(acrossWorn-.38+grit*.085));
-    vec3 dust = uRoadColor.rgb * vec3(.94,.97,.99);
-    vec3 edge = dust * vec3(.52,.63,.54);
-    vec3 cart = mix(dust,edge,verge*.86);
-    cart *= 1.+near*(.85*grit-.19+.14*rut);
-    cart *= mix(vec3(1.),vec3(.75,.90,.63),near*(1.-rut)*(.43+.25*lane));
-
+    float verge = smoothstep(.48,.96,acrossWorn+grit*.51);
+    float gravel = smoothstep(.54,.86,tooth.r*.64+tooth.g*.36);
+    vec3 dust = uRoadColor.rgb * vec3(.87,.86,.82);
+    vec3 edge = dust * vec3(.40,.49,.46);
+    vec3 cart = mix(dust,edge,verge*(.42+.45*near));
+    cart *= 1.+near*(.73*grit-.08+gravel*.28);
     // Treads have a shadow on the riser and a thin bright upper lip.
     // Frequencies are fixed in map distance through orbit and zoom.
     const float frequency = 910.;
@@ -1255,6 +1287,13 @@ void main() {
     stone *= .96+.32*grit+resolved*(.40*face+.22*lip-.24);
     stone *= 1.-verge*.52;
     col = mix(cart,stone,climb);
+    if(bridge>0.) {
+      float joints=1.-smoothstep(.08,.27,abs(fract(along*4600.)-.5));
+      float timber=1.-smoothstep(.10,.36,pixel*4600.);
+      vec3 deck=dust*vec3(.69,.61,.58)*(1.-.41*joints*timber);
+      deck=mix(deck,dust*vec3(1.,.89,.81),smoothstep(.55,.72,acrossWorn));
+      col=mix(col,deck,bridge);
+    }
     alpha *= edgeMask * (.96-.10*lane) * (1.-.29*verge);
   } else if (kind > 1.5) {
     // Tier-2 secondary country lane (subtle weathered dashed cart track)
@@ -1469,7 +1508,13 @@ void main(){
     ink=mix(ink,vec3(.32,.68,.26),season.y*.55);
     ink=mix(ink,vec3(.99,.71,.21),season.z*.79);
     ink=mix(ink,vec3(.78,.83,.76),season.w*.89);
-  } else if(kind==0 && paint.r<0. && variant>.35) lamp=night;
+  } else if(kind==0) {
+    if(paint.r<0. && variant>.35) lamp=night;
+    // Raised slate and teal ridges catch the first frost. Timber and
+    // low paving retain their colour through the winter.
+    float slate=smoothstep(.00,.09,paint.b-paint.r)*smoothstep(2.,5.,local.y);
+    ink=mix(ink,vec3(.67,.78,.81)*(.69+ink.g),season.w*slate*.85);
+  }
   position=vec3(xz.x,local.y,xz.y);
   gl_Position=vp*vec4(p,1.);
   ink=mix(ink,vec3(.68,.76,.72),smoothstep(.13,.88,gl_Position.w)*.55);

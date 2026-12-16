@@ -154,6 +154,60 @@ export function createDetailAtlasTexture(gl, size = 256) {
     }
   }
 
+  return repeatTexture(gl, size, bytes);
+}
+
+// Fixed in world space. A dry brush splits into bristles as it lifts.
+// R carries the sediment, G the shadow of a tuft, B its sunlit tips,
+// A the tooth of the paper. Wrap the brush itself across tile seams.
+export function brushPigments() {
+  const size = 256, data = new Uint8Array(size * size * 4);
+  const rng = createRng('atlas/reed-pen');
+  for (let i = 3; i < data.length; i += 4) data[i] = rng.int(0, 255);
+  function stroke(x, y, dx, dy, width, channel, value) {
+    const steps = Math.ceil(1.3 * Math.hypot(dx, dy));
+    const bend = rng.range(-.21, .21);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps, bow = bend * t * (1 - t);
+      const u = x + t * dx + bow * dy, v = y + t * dy - bow * dx;
+      const r = .55 + width * (1 - t) * (.58 + t);
+      const strength = value * (.65 + .35 * rng.next()) * (1 - .43 * t);
+      for (let j = Math.ceil(v - r); j <= v + r; j++) {
+        for (let k = Math.ceil(u - r); k <= u + r; k++) {
+          const d = 1 - ((u - k) ** 2 + (v - j) ** 2) / (r * r);
+          if (d <= 0) continue;
+          const o = 4 * ((k & 255) + size * (j & 255)) + channel;
+          data[o] = Math.max(data[o], strength * d);
+        }
+      }
+    }
+  }
+  for (let i = 0; i < 215; i++) {
+    const x = rng.next() * size, y = rng.next() * size;
+    const dx = rng.range(7, 37), dy = rng.range(-11, 6);
+    stroke(x, y, dx, dy, rng.range(3, 10), 0, rng.int(70, 165));
+    for (let j = 0; j < 5; j++) {
+      const t = rng.next() * .5, s = rng.range(.3, 1);
+      stroke(x + t * dx, y + t * dy + rng.range(-4, 4), dx * s, dy * s, rng.range(.4, 1.8), 0, rng.int(70, 255));
+    }
+  }
+  for (let i = 0; i < 246; i++) {
+    const x = rng.next() * size, y = rng.next() * size;
+    for (let j = 0; j < 9; j++) {
+      const u = x + rng.range(-9, 9), v = y + rng.range(-4, 4);
+      const r = rng.range(1, 4);
+      stroke(u, v, r * 1.5, -.8, 1.7, 1, rng.int(105, 235));
+      stroke(u, v, rng.range(-1, 2), -r, 1, 2, rng.int(90, 255));
+    }
+  }
+  return data;
+}
+
+export function createBrushTexture(gl) {
+  return repeatTexture(gl, 256, brushPigments());
+}
+
+function repeatTexture(gl, size, bytes) {
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -310,7 +364,7 @@ export function bakeRelief(terrain) {
   return { surface, minerals };
 }
 
-export function packWorldTextures(gl, world, selectedRealmId = null, { preferHalfFloat = true, baked = false } = {}) {
+export function packWorldTextures(gl, world, selectedRealmId = null, { preferHalfFloat = true, baked = false, flowTexture = false } = {}) {
   const { terrain, geopolitics } = world;
   const w = terrain.width;
   const h = terrain.height;
@@ -325,9 +379,16 @@ export function packWorldTextures(gl, world, selectedRealmId = null, { preferHal
     reliefBytes[o + 3] = clamp(Math.round((geopolitics.settlementHeat?.[i] || 0) * 255), 0, 255);
   }
 
-  const urbanBytes = new Uint8Array(n * 4);
-  for (let i = 0; i < n; i++) {
+  const flow = flowTexture && terrain.flow;
+  if (flow && flow.bytes?.length !== flow.width * flow.height * 4) throw Error('Invalid ATLAS flow raster');
+  const urbanBytes = flow ? null : new Uint8Array(n * 4);
+  if (!flow) for (let i = 0; i < n; i++) {
     const o = i * 4;
+    if (flowTexture) {
+      urbanBytes[o] = urbanBytes[o + 1] = 128;
+      urbanBytes[o + 2] = urbanBytes[o + 3] = clamp(Math.round(terrain.riverFlux[i] * 255), 0, 255);
+      continue;
+    }
     urbanBytes[o] = clamp(Math.round((geopolitics.urbanCore?.[i] || 0) * 255), 0, 255);
     urbanBytes[o + 1] = clamp(Math.round((geopolitics.farmField?.[i] || 0) * 255), 0, 255);
     urbanBytes[o + 2] = clamp(Math.round((geopolitics.roadMask?.[i] || 0) * 255), 0, 255);
@@ -364,7 +425,8 @@ export function packWorldTextures(gl, world, selectedRealmId = null, { preferHal
     borderTex: createTex2D(gl, w, h, borderBytes, gl.LINEAR),
     idTex: createTex2D(gl, w, h, idBytes, gl.NEAREST),
     realmLutTex: createTex2D(gl, 256, 2, lutBytes, gl.NEAREST),
-    urbanTex: createTex2D(gl, w, h, urbanBytes, gl.LINEAR),
+    urbanTex: flow ? createTex2D(gl, flow.width, flow.height, flow.bytes, gl.LINEAR)
+      : createTex2D(gl, w, h, urbanBytes, gl.LINEAR),
     dispose() {
       gl.deleteTexture(this.surfaceTex);
       gl.deleteTexture(this.mineralTex);

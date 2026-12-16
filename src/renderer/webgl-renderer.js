@@ -17,6 +17,7 @@ import {
   refreshDiplomacyLUT,
   createTileableNoiseTexture,
   createDetailAtlasTexture,
+  createBrushTexture,
 } from './textures.js';
 import { MAP_STYLES } from '../styles/themes.js';
 import { createRng, clamp, lerp } from '../core/rng.js';
@@ -531,12 +532,16 @@ export function seasonalPigments(term) {
 }
 
 export class WebGLMapRenderer {
-  constructor(canvas, { quality = 'high', onContextLost = null, onContextRestored = null } = {}) {
+  constructor(canvas, { quality = 'high', flowTexture = false, onContextLost = null, onContextRestored = null } = {}) {
     this.canvas = canvas;
     this.mobile = quality === 'medium' || quality === 'low';
     this.low = quality === 'low';
     this.terrainSource = this.mobile ? TERRAIN_FS.replace('#version 300 es',
       '#version 300 es\n#define ATLAS_BAKED' + (this.low ? '\n#define ATLAS_LOW' : '')) : TERRAIN_FS;
+    // Hosts that draw their own towns can dedicate the urban sampler
+    // to river phase, depth and coverage without another texture unit.
+    this.flowTexture = flowTexture;
+    if (flowTexture) this.terrainSource = this.terrainSource.replace('#version 300 es', '#version 300 es\n#define ATLAS_FLOW_TEXTURE');
     this._onContextLostCb = onContextLost;
     this._onContextRestoredCb = onContextRestored;
     this.contextLost = false;
@@ -578,7 +583,7 @@ export class WebGLMapRenderer {
       this.contextLost = false;
       this._initGpuResources();
       if (this.world) {
-        this.texPack = packWorldTextures(this.gl, this.world, this._lastSelectedRealmId, { preferHalfFloat: !this.isSoftware, baked: this.mobile });
+        this.texPack = packWorldTextures(this.gl, this.world, this._lastSelectedRealmId, { preferHalfFloat: !this.isSoftware, baked: this.mobile, flowTexture: this.flowTexture });
         this.roadMesh = createRoadRibbonMesh(this.gl, this.world.geopolitics.routes, this._lastHighlightedRoutes, this.mobile);
       }
       this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -602,6 +607,7 @@ export class WebGLMapRenderer {
 
     this.noiseTex = createTileableNoiseTexture(gl, 256);
     this.detailTex = createDetailAtlasTexture(gl, 256);
+    this.brushTex = createBrushTexture(gl);
 
     // Higher-density mesh amplified ~3.1x around camera focus by TERRAIN_VS non-uniform warp!
     this.terrainMesh = this.mobile ? createGridMesh(gl, this.low ? 128 : 192, 8) : createGridMesh(gl, this.isSoftware ? 148 : 280);
@@ -630,7 +636,7 @@ export class WebGLMapRenderer {
     this._lastSelectedRealmId = selectedRealmId;
     this._lastHighlightedRoutes = null;
     if (this.contextLost) return;
-    this.texPack = packWorldTextures(this.gl, world, selectedRealmId, { preferHalfFloat: !this.isSoftware, baked: this.mobile });
+    this.texPack = packWorldTextures(this.gl, world, selectedRealmId, { preferHalfFloat: !this.isSoftware, baked: this.mobile, flowTexture: this.flowTexture });
     this.roadMesh = createRoadRibbonMesh(this.gl, world.geopolitics.routes, null, this.mobile);
   }
 
@@ -701,6 +707,7 @@ export class WebGLMapRenderer {
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, tp.realmLutTex);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.noiseTex);
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.detailTex);
+    gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.brushTex);
     gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, tp.urbanTex);
 
     // 1b. PASS 1b: Seamless Infinite Horizon Ocean / Vellum / Silk Skirt (zero floating trapezoid!)
@@ -759,6 +766,7 @@ export class WebGLMapRenderer {
     gl.uniform1i(tu.uRealmLutTex, 4);
     gl.uniform1i(tu.uNoiseTex, 5);
     gl.uniform1i(tu.uDetailTex, 6);
+    gl.uniform1i(tu.uBrushTex, 9);
     gl.uniform1i(tu.uUrbanTex, 7);
 
     gl.uniform3fv(tu.uCameraPos, camera.eye);
@@ -842,6 +850,10 @@ export class WebGLMapRenderer {
       gl.uniform1i(ru.uTerrainTex, 0);
       gl.uniform1i(ru.uGroundRoads, style.shaderMode === 4 && mapModeIdx === 1 ? 1 : 0);
       gl.uniform1i(ru.uDetailTex, 6);
+      gl.uniform1i(ru.uFlow, this.flowTexture ? 1 : 0);
+      gl.uniform1i(ru.uChannel, 7);
+      if (wash?.streets) gl.uniform3f(ru.uSite, wash.x, wash.z, 1 / wash.span);
+      else gl.uniform3f(ru.uSite, 0, 0, 0);
       gl.uniform1i(ru.uBorderTex, 2);
       gl.uniform1f(ru.uSeaLevel, this.world.terrain.seaLevel);
       gl.uniform1f(ru.uReliefScale, reliefScale);
@@ -942,6 +954,7 @@ export class WebGLMapRenderer {
     if (this.texPack) this.texPack.dispose();
     if (this.roadMesh) this.roadMesh.dispose();
     if (this.noiseTex) gl.deleteTexture(this.noiseTex);
+    if (this.brushTex) gl.deleteTexture(this.brushTex);
     if (this.detailTex) gl.deleteTexture(this.detailTex);
     if (this.washTexture) gl.deleteTexture(this.washTexture);
     this.ink?.dispose();
