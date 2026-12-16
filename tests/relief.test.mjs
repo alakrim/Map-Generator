@@ -56,3 +56,12 @@ for (const b of chunks)
     assert.ok(b.z0 < vertices[j * 8 + 1] * 2 - 1 && b.z1 > vertices[j * 8 + 1] * 2 - 1);
   }
 console.log('PASS relief.test.mjs');
+
+import { seasonalPigments } from '../src/renderer/webgl-renderer.js';
+assert.deepEqual(seasonalPigments(), [0, 0, 0, 0]);
+for (const [season, term] of [3, 8, 16, 22].entries()) {
+  const values = seasonalPigments(term);
+  assert.ok(values[season] > .95);
+  assert.equal(values, seasonalPigments(term + 24));
+  assert.equal(values, seasonalPigments(term - 24));
+}

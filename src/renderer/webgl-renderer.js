@@ -7,6 +7,7 @@ import {
   SKIRT_VS, SKIRT_FS,
   TERRAIN_VS, TERRAIN_FS,
   ROAD_VS, ROAD_FS,
+  INK_VS, INK_FS,
   CLOUD_VS, CLOUD_FS,
   PARTICLE_VS, PARTICLE_FS,
 } from './shaders.js';
@@ -514,6 +515,21 @@ function computeLighting(timeOfDay, style) {
   return { sunDir, sunColor, ambientColor, nightFactor, goldenFactor, skyTop, skyHorizon, fogColor, cloudColor, cloudShadowColor };
 }
 
+// Cyclic smoothstep, using the four pigment peaks in Four Seasons.
+// A missing calendar leaves the original terrain unchanged.
+const pigmentCycle = Array.from({ length: 24 }, (_, term) => {
+  function weight(peak, width) {
+    const d = Math.abs(term - peak);
+    const x = Math.max(0, 1 - Math.min(d, 24 - d) / width);
+    return x * x * (3 - 2 * x);
+  }
+  return Object.freeze([weight(3, 4.5), weight(8, 6), weight(15.5, 4.8), weight(21.5, 5)]);
+});
+const noSeason = Object.freeze([0, 0, 0, 0]);
+export function seasonalPigments(term) {
+  return Number.isInteger(term) ? pigmentCycle[((term % 24) + 24) % 24] : noSeason;
+}
+
 export class WebGLMapRenderer {
   constructor(canvas, { quality = 'high', onContextLost = null, onContextRestored = null } = {}) {
     this.canvas = canvas;
@@ -574,6 +590,7 @@ export class WebGLMapRenderer {
 
   _initGpuResources() {
     const gl = this.gl;
+    this.ink = null;
     this.skyProg = createProgram(gl, SKY_VS, SKY_FS);
     this.skirtProg = createProgram(gl, SKIRT_VS, SKIRT_FS);
     this.terrainProg = createProgram(gl, TERRAIN_VS, this.terrainSource);
@@ -712,6 +729,8 @@ export class WebGLMapRenderer {
     const tu = this.terrainProg.uniforms;
 
     gl.uniformMatrix4fv(tu.uViewProj, false, camera.viewProj);
+    const season = seasonalPigments(state.solarTerm);
+    gl.uniform4fv(tu.uSeason, season);
     gl.uniform1i(tu.uTerrainTex, 0);
     gl.uniform1i(tu.uReliefTex, 1);
     gl.uniform1i(tu.uBorderTex, 2);
@@ -820,6 +839,12 @@ export class WebGLMapRenderer {
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
+    // Depth-tested host geometry shares the terrain and cloud camera.
+    if (!blackout && state.instances?.length) {
+      this.ink ??= new InkInstances(gl);
+      this.ink.draw(camera, state, season, light, windDx, windDy);
+    }
+
     // 3. PASS 3: Real-Time Volumetric Moving Clouds (Skyrim Dive-Through & Chinese Valley Cloud-Sea!)
     if ((!this.low || style.shaderMode !== 4 || mapModeIdx !== 1) && !blackout && state.showClouds !== false && (effCloudDensity > 0.02 || fogActive > 0.5)) {
       gl.enable(gl.BLEND);
@@ -897,6 +922,7 @@ export class WebGLMapRenderer {
     if (this.roadMesh) this.roadMesh.dispose();
     if (this.noiseTex) gl.deleteTexture(this.noiseTex);
     if (this.detailTex) gl.deleteTexture(this.detailTex);
+    this.ink?.dispose();
     this.terrainMesh.dispose();
     this.skirtMesh.dispose();
     this.cloudMesh.dispose();
@@ -908,5 +934,77 @@ export class WebGLMapRenderer {
     gl.deleteProgram(this.roadProg.prog);
     gl.deleteProgram(this.cloudProg.prog);
     gl.deleteProgram(this.particleProg.prog);
+  }
+}
+
+// One immutable triangle mesh per batch, packed XYZ RGB. Instance rows
+// contain world XYZ, scale, cos/sin yaw, brightness and a stable variation.
+// Kinds are architecture (0), evergreen (1), deciduous (2), crop (3), soil (4).
+// The host replaces rows only when visible placements change.
+class InkInstances {
+  constructor(gl) {
+    this.gl = gl;
+    this.program = createProgram(gl, INK_VS, INK_FS);
+    this.models = new Map();
+  }
+
+  upload(mesh) {
+    const gl = this.gl;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    function pair(index, size, divisor) {
+      const buffer = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      for (let i = 0; i < 2; i++) {
+        gl.enableVertexAttribArray(index + i);
+        gl.vertexAttribPointer(index + i, size, gl.FLOAT, false, 8 * size, i * 4 * size);
+        gl.vertexAttribDivisor(index + i, divisor);
+      }
+      return buffer;
+    }
+    const model = pair(0, 3, 0);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh, gl.STATIC_DRAW);
+    const instances = pair(2, 4, 1);
+    const record = { vao, model, instances, rows: null };
+    this.models.set(mesh, record);
+    return record;
+  }
+
+  draw(camera, state, season, light, dx, dy) {
+    const gl = this.gl;
+    const { prog, uniforms: u } = this.program;
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.useProgram(prog);
+    gl.uniformMatrix4fv(u.vp, false, camera.viewProj);
+    gl.uniform4fv(u.season, season);
+    gl.uniform1f(u.night, light.nightFactor);
+    gl.uniform1f(u.time, state.elapsedSec);
+    const strength = state.windSpeed ?? 1;
+    gl.uniform2f(u.wind, -dx * strength, -dy * strength);
+    for (const { mesh, rows, kind } of state.instances) {
+      if (!rows.length) continue;
+      const batch = this.models.get(mesh) ?? this.upload(mesh);
+      if (rows !== batch.rows) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, batch.instances);
+        gl.bufferData(gl.ARRAY_BUFFER, rows, gl.DYNAMIC_DRAW);
+        batch.rows = rows;
+      }
+      gl.bindVertexArray(batch.vao);
+      gl.uniform1i(u.kind, kind);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, mesh.length / 6, rows.length / 8);
+    }
+    gl.bindVertexArray(null);
+  }
+
+  dispose() {
+    const gl = this.gl;
+    for (const { vao, model, instances } of this.models.values()) {
+      gl.deleteBuffer(model);
+      gl.deleteBuffer(instances);
+      gl.deleteVertexArray(vao);
+    }
+    gl.deleteProgram(this.program.prog);
   }
 }

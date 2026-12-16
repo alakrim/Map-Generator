@@ -190,6 +190,7 @@ void main() {
 
 export const TERRAIN_FS = `#version 300 es
 precision highp float;
+uniform vec4 uSeason;
 
 in vec2 vUv;
 in vec3 vWorldPos;
@@ -1013,6 +1014,33 @@ void main() {
   // Smooth anti-aliased ocean-to-land transition (eliminates jagged pixel coastal edges at any zoom!)
   vec3 baseCol = mix(oceanCol, landCol, landMix);
 
+  // Four Seasons pigment wash, before the observer's veil.
+  if(uStyleMode==4 && uMapMode==1 && dot(uSeason,vec4(1.))>0.){
+      // A sunlit meadow between rocky, blue-green ridges.
+      float field=landMix*(uStyleMode==4?1.:0.)*smoothstep(.026,.085,alt)*(1.-smoothstep(.17,.35,alt))*(1.-smoothstep(.15,.43,macroSlope))*(1.-smoothstep(.05,.45,river));
+      vec3 grass=mix(vec3(.19,.35,.21),vec3(.73,.73,.38),smoothstep(.27,.75,grit*.56+canopy*.44));
+      vec3 tint=mix(vec3(1.),vec3(1.,.74,.61),uGoldenFactor);
+      tint=mix(tint,vec3(.25,.39,.61),uNightFactor);
+      field*=smoothstep(.15,.43,moisture)*(1.-smoothstep(.55,.95,veg)*.75);
+      baseCol=mix(baseCol,tint*grass*(.58+.46*wrapLight)*(.75+.25*totalShadow),field*(.18+.59*smoothstep(.38,.81,uZoom)));
+      {
+        // Pigment breaks over the timberline. Only low, moist ground
+        // flowers. Frost first settles on high ledges, leaving channels open.
+        float dry=1.-smoothstep(.15,.43,moisture);
+        float verdure=smoothstep(.28,.78,veg+.2*(canopy-.5))*(1.-smoothstep(.31,.61,alt))*(1.-dry);
+        float bloom=uSeason.x*verdure*smoothstep(.48,.77,canopy+.16*(grit-.5));
+        float autumn=uSeason.z*smoothstep(.12,.79,veg+.22*(grit-.5));
+        float winter=smoothstep(.25,.97,uSeason.w+alt*.43-.94*temp+.27*(crag-.5));
+        float dryLand=landMix*(1.-smoothstep(.05,.46,river));
+        vec3 bankInk=mix(vec3(.74,.26,.115),vec3(.99,.74,.24),canopy);
+        vec3 foliage=mix(baseCol,tint*vec3(.14,.46,.29),uSeason.y*verdure*.37);
+        foliage=mix(foliage,tint*vec3(1.,.69,.62),bloom*.51);
+        foliage=mix(foliage,tint*bankInk*(.63+.39*wrapLight),autumn*.55);
+        foliage=mix(foliage,tint*vec3(.87,.94,.97)*(.57+.43*wrapLight),winter*(.78-.57*macroSlope)*(.79+.32*grit));
+        baseCol=mix(baseCol,foliage,dryLand);
+      }
+  }
+
   // ======================== NOISE-FEATHERED ORGANIC FOG OF WAR (ALLSIM DISCOVERY SHROUD) ========================
   if (uFogEnabled > 0.5 && uFogEnabled < 1.5) {
     float fogNoise = texture(uNoiseTex, vUv * 2.4 + uWindOffset * 0.45).r;
@@ -1383,3 +1411,74 @@ void main() {
   fragColor = vec4(uParticleColor, a);
 }
 `;
+
+// Instanced washes. Model space is Y-up, as in buildStructure(). A negative
+// red component marks a window allowed to glow by the caller.
+export const INK_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 local;
+layout(location=1) in vec3 paint;
+layout(location=2) in vec4 root;
+layout(location=3) in vec4 traits;
+uniform mat4 vp;
+uniform vec4 season;
+uniform vec2 wind;
+uniform float time;
+uniform float night;
+uniform highp int kind;
+out vec3 ink;
+out vec3 position;
+out float lamp;
+void main(){
+  vec2 xz=mat2(traits.xy,-traits.y,traits.x)*local.xz;
+  vec3 p=root.xyz+root.w*vec3(xz.x,local.y,xz.y);
+  float variant=traits.w;
+  ink=abs(paint)*traits.z;
+  lamp=0.;
+  if(kind==1 || kind==2) {
+    // Wind runs against the UV sample offset of the moving clouds.
+    float phase=time*1.94-dot(root.xz,wind)*76.;
+    float bend=.038+.057*sin(phase)+.016*sin(phase*2.2+variant*6.);
+    p.xz+=wind*bend*root.w*smoothstep(.15,1.,local.y);
+    float up=clamp(local.y,0.,1.);
+    float tip=smoothstep(.2,.82,up);
+    if(kind==2 && up>.12){
+      float flower=season.x*(1.-smoothstep(.16,.39,variant));
+      ink=mix(ink,vec3(1.,.56,.54)*(.63+.55*up),flower);
+      ink*=1.+season.y*vec3(-.14,.095,.01);
+      vec3 copper=mix(vec3(.81,.17,.07),vec3(1.,.74,.17),variant);
+      ink=mix(ink,copper*(.47+.63*up),smoothstep(.06,.98,season.z+.26*(variant-.5)));
+    }
+    ink=mix(ink,vec3(.86,.91,.92),season.w*tip);
+  } else if(kind==3) {
+    ink=mix(ink,vec3(.32,.68,.26),season.y*.55);
+    ink=mix(ink,vec3(.99,.71,.21),season.z*.79);
+    ink=mix(ink,vec3(.78,.83,.76),season.w*.89);
+  } else if(kind==0 && paint.r<0. && variant>.35) lamp=night;
+  position=vec3(xz.x,local.y,xz.y);
+  gl_Position=vp*vec4(p,1.);
+  ink=mix(ink,vec3(.68,.76,.72),smoothstep(.13,.88,gl_Position.w)*.55);
+  ink*=mix(vec3(1.),vec3(.24,.39,.61),night);
+}`;
+
+export const INK_FS = `#version 300 es
+precision highp float;
+in vec3 ink;
+in vec3 position;
+in float lamp;
+uniform highp int kind;
+out vec4 color;
+void main(){
+  vec3 pigment=ink;
+  if(kind==0){
+    vec3 n=normalize(cross(dFdx(position),dFdy(position)));
+    float facing=abs(dot(n,normalize(vec3(-.62,1.,.37))));
+    vec3 sky=vec3(.51,.61,.68)+.13*abs(n.y);
+    vec3 sun=vec3(.62,.47,.29)*(.38+.62*facing);
+    float grain=fract(52.982*fract(dot(floor((position.xz+position.y*vec2(.47,.98))*2.3),vec2(.06711,.00583))));
+    pigment=ink*(sky+sun)+vec3((grain-.5)*.047);
+    pigment-=max(pigment-.84,0.)*.42;
+    pigment=mix(pigment,vec3(1.,.78,.32),lamp);
+  }
+  color=vec4(pigment,1.);
+}`;
