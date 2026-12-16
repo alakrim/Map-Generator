@@ -617,8 +617,11 @@ export class WebGLMapRenderer {
     this.emptyVao = gl.createVertexArray();
   }
 
-  resize(cssWidth, cssHeight, dpr = Math.min(2, window.devicePixelRatio || 1)) {
-    const effectiveDpr = this.isSoftware ? Math.min(0.65, dpr) : Math.min(2, dpr);
+  resize(cssWidth, cssHeight, dpr = Math.min(2, window.devicePixelRatio || 1), still = false) {
+    // When the host renders on demand, use the idle CPU budget for
+    // sharper strokes, capped at 800k pixels on software rasterizers.
+    const softCap = still ? Math.max(.65, Math.sqrt(800000 / Math.max(1, cssWidth * cssHeight))) : .65;
+    const effectiveDpr = this.isSoftware ? Math.min(softCap, 2, dpr) : Math.min(2, dpr);
     this.dpr = effectiveDpr;
     const pw = Math.max(1, Math.round(cssWidth * effectiveDpr));
     const ph = Math.max(1, Math.round(cssHeight * effectiveDpr));

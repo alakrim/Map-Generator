@@ -1079,8 +1079,11 @@ void main() {
           vec3 soil=mix(vec3(.48,.38,.26),vec3(.89,.76,.53),paper.b);
           soil*=.96+.16*(reeds.a-.5)+.28*(.18-reeds.r);
           soil=mix(soil,vec3(.42,.37,.31),.48*smoothstep(.39,.8,reeds.g));
-          baseCol=mix(baseCol,soil*tint,dry*marks.g*.96);
-          baseCol*=1.+dry*((paper.r-.5)*.23-.63*marks.r);
+          float setts=smoothstep(.88,.985,marks.g);
+          soil=mix(soil,vec3(.63,.59,.51)*(.78+.46*paper.b),setts*.84);
+          baseCol=mix(baseCol,soil*tint,dry*smoothstep(.055,.91,marks.g));
+          baseCol*=1.+dry*((paper.r-.5)*.22-.63*marks.r);
+          baseCol+=dry*tint*(reeds.b-reeds.g)*vec3(.18,.21,.115)*(1.-marks.g);
           baseCol+=vec3(.98,.52,.12)*marks.b*dry*uNightFactor;
         }
       }
@@ -1263,7 +1266,7 @@ void main() {
     alpha *= uSeaLaneColor.a * dash * edgeMask * clamp(0.65 + uZoom * 0.35, 0.65, 1.0);
   } else if (uGroundRoads) {
     // The local street plan takes over at the outermost fields.
-    float bridge=uFlow ? smoothstep(.04,.19,textureLod(uChannel,vUv,0.).a) : 0.;
+    float bridge=uFlow ? smoothstep(.21,.41,textureLod(uChannel,vUv,0.).a) : 0.;
     if(uSite.z>0.) alpha *= max(bridge,smoothstep(.355,.476,length((vWorldPos.xz-uSite.xy)*uSite.z)));
     float near = 1.-smoothstep(.28,1.15,span);
     float lane = step(1.5,kind);
@@ -1496,14 +1499,14 @@ void main(){
     p.xz+=wind*bend*root.w*smoothstep(.15,1.,local.y);
     float up=clamp(local.y,0.,1.);
     float tip=smoothstep(.2,.82,up);
-    if(kind==2 && up>.12){
+    if(kind==2 && up>.12 && paint.g>=0.){
       float flower=season.x*(1.-smoothstep(.16,.39,variant));
       ink=mix(ink,vec3(1.,.64,.58)*(.51+.45*up)*(.48+.92*ink.g),flower*.88);
-      ink*=1.+season.y*vec3(-.14,.095,.01);
+      ink*=1.+season.y*vec3(-.12,.025,.02);
       vec3 copper=mix(vec3(.81,.17,.07),vec3(1.,.74,.17),variant);
       ink=mix(ink,copper*(.54+.49*up)*(.41+.85*ink.g),smoothstep(.06,.98,season.z+.26*(variant-.5)));
     }
-    ink=mix(ink,vec3(.86,.91,.92)*(.48+ink.g*.69),season.w*tip);
+    if(paint.g>=0.) ink=mix(ink,vec3(.86,.91,.92)*(.48+ink.g*.69),season.w*tip);
   } else if(kind==3) {
     ink=mix(ink,vec3(.32,.68,.26),season.y*.55);
     ink=mix(ink,vec3(.99,.71,.21),season.z*.79);
@@ -1542,7 +1545,9 @@ void main(){
   }
   if(kind==1 || kind==2) {
     float leaf=fract(52.982*fract(dot(floor(position.xz*93.+position.y*53.),vec2(.06711,.00583))));
-    pigment*=.84+.32*leaf;
+    float cluster=fract(52.982*fract(dot(floor(position.xz*32.+position.y*14.),vec2(.06711,.00583))));
+    pigment*=.78+.22*leaf+.22*cluster;
+    pigment+=vec3(.08,.063,.029)*smoothstep(.77,1.,leaf)*cluster;
   }
   color=vec4(pigment,1.);
 }`;
